@@ -40,6 +40,9 @@ const TIPOS_ARVORE_EXATA = new Set<TipoProp>([
   'baoba',
   'cipreste',
   'arvore_morta',
+  'arvore_nobre',
+  'arvore_outonal',
+  'arvore_salgueiro',
 ]);
 
 /** Linha das árvores (em blocos) por índice de bioma. */
@@ -202,6 +205,67 @@ export function gerarPropsChunk(
         continue;
       }
 
+      // 1b) Pontos de mineração na superfície (grandes rochas, carvão, cobre, ferro) e arbustos com espinhos
+      if (!temAgua && hLajes > 0 && dados.escarpa[i] === 0 && (!def.prop || !TIPOS_ARVORE_EXATA.has(def.prop))) {
+        const yNWm = getCanto(lx, lz, 0);
+        const ySWm = getCanto(lx, lz, 1);
+        const ySEm = getCanto(lx, lz, 2);
+        const yNEm = getCanto(lx, lz, 3);
+        const spanM = Math.max(yNWm, ySWm, ySEm, yNEm) - Math.min(yNWm, ySWm, ySEm, yNEm);
+        if (spanM <= ALTURA_LAJE + 0.04) {
+          auxGeo.yNW = yNWm;
+          auxGeo.ySW = ySWm;
+          auxGeo.ySE = ySEm;
+          auxGeo.yNE = yNEm;
+          const bInfoM = LISTA_BIOMAS[bIdx];
+          const ventoM = bInfoM ? bInfoM.ventoIntensidade : 0.6;
+
+          // Pontos de mineração (espaçamento de célula 10×10, mais densos em montanhas/terreno alto)
+          const ehMontanhaOuAlto = bIdx === 7 || bIdx === 6 || hBlocos >= 9;
+          if (ehAncoraCelula(gx, gz, ehMontanhaOuAlto ? 8 : 11, seedNum, 0x3a91c5, 0x8f12d7)) {
+            const rMin = hash2D(gx * 19 + 3, gz * 23 + 7, seedNum ^ 0x55e19a);
+            const chanceMin = ehMontanhaOuAlto ? 0.58 : 0.34;
+            if (rMin < chanceMin) {
+              const rTipo = hash2D(gx * 7 + 13, gz * 11 + 29, seedNum ^ 0x9934c2);
+              let tipoMin: TipoProp = 'rocha_grande';
+              let corMin = '#7c828b';
+              if (ehMontanhaOuAlto && rTipo < 0.30) {
+                tipoMin = 'veio_ferro';
+                corMin = '#8b95a6';
+              } else if (rTipo < 0.55) {
+                tipoMin = 'veio_cobre';
+                corMin = '#cf7038';
+              } else if (rTipo < 0.78) {
+                tipoMin = 'veio_carvao';
+                corMin = '#434852';
+              } else {
+                tipoMin = 'rocha_grande';
+                corMin = bIdx === 3 ? '#b59469' : bIdx === 7 ? '#7b6d8c' : '#7f8690';
+              }
+              const rotM = hash2D(gx + 31, gz + 17, seedNum ^ 0x4129) * Math.PI * 2;
+              const escM = 0.92 + hash2D(gx + 9, gz + 27, seedNum ^ 0x7712) * 0.36;
+              const [mr, mg, mb] = hexParaRgb(corMin);
+              const pyM = avaliarAlturaNaSuperficie(auxGeo, 0.5, 0.5) - 0.05;
+              addProp(tipoMin, gx + 0.5, pyM, gz + 0.5, escM, rotM, mr / 255, mg / 255, mb / 255, 0);
+              continue;
+            }
+          }
+
+          // Arbustos com espinhos (florestas, planícies, savana e pântano — exigem foice para colher sem dano)
+          if ((bIdx === 0 || bIdx === 1 || bIdx === 2 || bIdx === 4 || bIdx === 5) &&
+              ehAncoraCelula(gx, gz, 9, seedNum, 0x7c3e11, 0x29b4a5)) {
+            const rEsp = hash2D(gx * 5 + 17, gz * 13 + 3, seedNum ^ 0x219f3d);
+            if (rEsp < 0.32) {
+              const rotE = hash2D(gx + 7, gz + 19, seedNum ^ 0x8231) * Math.PI * 2;
+              const escE = 0.9 + hash2D(gx + 11, gz + 23, seedNum ^ 0x6142) * 0.28;
+              const pyE = avaliarAlturaNaSuperficie(auxGeo, 0.5, 0.5) - 0.03;
+              addProp('arbusto_espinhos', gx + 0.5, pyE, gz + 0.5, escE, rotE, 1, 1, 1, ventoM);
+              continue;
+            }
+          }
+        }
+      }
+
       // 2) Fora de cluster especial: todos os recursos seguem o espaçamento N×N das árvores
       if (!def.prop || !def.densidadeProp) continue;
 
@@ -281,22 +345,51 @@ export function gerarPropsChunk(
             ? yAgua + 0.015
             : yAgua - 0.12;
 
-      // Neve em pinheiros somente abaixo de TEMP_MAX_NEVE
-      const tipoProp: TipoProp =
+      // Neve em pinheiros somente abaixo de TEMP_MAX_NEVE + maior variedade de espécies de árvores
+      let tipoProp: TipoProp =
         def.prop === 'pinheiro_neve' && temperatura[i] > TEMP_MAX_NEVE
           ? 'pinheiro'
           : def.prop;
+      let rFinal = clamp((pr0 / 255) * corVar, 0, 1);
+      let gFinal = clamp((pg0 / 255) * corVar, 0, 1);
+      let bFinal = clamp((pb0 / 255) * corVar, 0, 1);
+      let escFinal = esc;
+
+      if (ehArvore && tipoProp !== 'palmeira' && tipoProp !== 'bambu' && tipoProp !== 'arvore_morta') {
+        const rEsp = hash2D(gx * 13 + 7, gz * 17 + 11, seedNum ^ 0x62a9d1);
+        if (rEsp < 0.16 && (bIdx === 0 || bIdx === 1 || bIdx === 6 || bIdx === 7)) {
+          tipoProp = 'arvore_nobre';
+          escFinal = 1.12 + hash2D(gx + 3, gz + 5, seedNum ^ 0x91c3) * 0.24;
+          const [nr, ng, nb] = hexParaRgb(bIdx === 6 ? '#264f36' : '#2b5e2e');
+          rFinal = clamp((nr / 255) * corVar, 0, 1);
+          gFinal = clamp((ng / 255) * corVar, 0, 1);
+          bFinal = clamp((nb / 255) * corVar, 0, 1);
+        } else if (rEsp >= 0.16 && rEsp < 0.30 && (bIdx === 0 || bIdx === 4)) {
+          tipoProp = 'arvore_outonal';
+          const corOut = rEsp < 0.23 ? '#c96b2b' : '#d6972e';
+          const [or0, og0, ob0] = hexParaRgb(corOut);
+          rFinal = clamp((or0 / 255) * corVar, 0, 1);
+          gFinal = clamp((og0 / 255) * corVar, 0, 1);
+          bFinal = clamp((ob0 / 255) * corVar, 0, 1);
+        } else if (rEsp >= 0.30 && rEsp < 0.42 && (bIdx === 0 || bIdx === 4 || bIdx === 5)) {
+          tipoProp = 'arvore_salgueiro';
+          const [sr0, sg0, sb0] = hexParaRgb('#5a8f49');
+          rFinal = clamp((sr0 / 255) * corVar, 0, 1);
+          gFinal = clamp((sg0 / 255) * corVar, 0, 1);
+          bFinal = clamp((sb0 / 255) * corVar, 0, 1);
+        }
+      }
 
       addProp(
         tipoProp,
         gx + 0.5 + jx,
         py,
         gz + 0.5 + jz,
-        esc,
+        escFinal,
         rot,
-        clamp((pr0 / 255) * corVar, 0, 1),
-        clamp((pg0 / 255) * corVar, 0, 1),
-        clamp((pb0 / 255) * corVar, 0, 1),
+        rFinal,
+        gFinal,
+        bFinal,
         ventoBioma,
       );
     }

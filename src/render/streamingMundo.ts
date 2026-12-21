@@ -246,7 +246,7 @@ export class StreamingMundo {
         nivelMar: number,
         tamanhoPlanicies: number,
       ) => THREE.Group | null;
-      aoCarregarPropsChunk?: (chave: string, lotes: LotePropInstancias[], offsetX: number, offsetZ: number) => void;
+      aoCarregarPropsChunk?: (chave: string, lotes: LotePropInstancias[], offsetX: number, offsetZ: number, grupoProps?: THREE.Group) => void;
       aoRemoverChunk?: (chave: string) => void;
     },
   ) {
@@ -918,12 +918,7 @@ export class StreamingMundo {
       const raioPropsUpload = Math.max(3, this.raioRender * 0.58);
       const raioGramaUpload = Math.max(2, this.raioRender * 0.42);
       if (entrada.pendenteProps && entrada.pendenteProps.length > 0) {
-        this.callbacksMundo?.aoCarregarPropsChunk?.(
-          entrada.chave,
-          entrada.pendenteProps,
-          this.offsetMundoX,
-          this.offsetMundoZ,
-        );
+        let grupoPropsCriado: THREE.Group | undefined;
         if (this.criarGrupoProps) {
           const resProps = this.criarGrupoProps(entrada.pendenteProps, this.usarSombras);
           resProps.grupo.visible = dist <= raioPropsUpload;
@@ -931,7 +926,15 @@ export class StreamingMundo {
           entrada.propsDisposables = resProps.disposables;
           this.grupo.add(resProps.grupo);
           this.geometriasVivas += resProps.disposables.length;
+          grupoPropsCriado = resProps.grupo;
         }
+        this.callbacksMundo?.aoCarregarPropsChunk?.(
+          entrada.chave,
+          entrada.pendenteProps,
+          this.offsetMundoX,
+          this.offsetMundoZ,
+          grupoPropsCriado,
+        );
       } else {
         this.callbacksMundo?.aoRemoverChunk?.(entrada.chave);
       }

@@ -107,7 +107,15 @@ export type TipoProp =
   | 'conchas'
   | 'banco_argila'
   | 'erva_medicinal'
-  | 'veio_minerio';
+  | 'veio_minerio'
+  | 'arvore_nobre'
+  | 'arvore_outonal'
+  | 'arvore_salgueiro'
+  | 'rocha_grande'
+  | 'veio_carvao'
+  | 'veio_cobre'
+  | 'veio_ferro'
+  | 'arbusto_espinhos';
 
 export type CamadaAgua =
   | 'mar_profundo'

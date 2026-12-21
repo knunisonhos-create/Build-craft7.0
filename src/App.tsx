@@ -68,7 +68,9 @@ import { BarraEnergia } from './ui/BarraEnergia';
 import { BarraProgresso } from './ui/BarraProgresso';
 import { BarraVida } from './ui/BarraVida';
 import { MenuBau } from './ui/MenuBau';
+import { MenuForja, type EstadoForjaDados } from './ui/MenuForja';
 import { MenuForno, type EstadoFornoDados } from './ui/MenuForno';
+import { fabricarNaForja, type ReceitaForja, type TipoForja } from './jogo/recursosForjasLogica';
 import { MenuInventario } from './ui/MenuInventario';
 import { Minimapa, type HandleMinimapa, type MarcadoresMinimapa } from './ui/Minimapa';
 import {
@@ -102,6 +104,10 @@ interface SaveLimpo {
   horaDia: number;
   energia: number;
   atualizadoEm: number;
+  forjas?: EstadoForjaDados[];
+  nodosEsgotados?: string[];
+  moitasRespawn?: Record<string, number>;
+  recursosChaoColetados?: string[];
 }
 
 function sortearSeed(prefixo?: string): string {
@@ -133,6 +139,10 @@ function carregarSaveLimpo(): SaveLimpo | null {
       horaDia: typeof data.horaDia === 'number' ? data.horaDia : HORA_INICIAL_JOGO,
       energia: typeof data.energia === 'number' ? data.energia : 100,
       atualizadoEm: typeof data.atualizadoEm === 'number' ? data.atualizadoEm : Date.now(),
+      forjas: Array.isArray(data.forjas) ? data.forjas : [],
+      nodosEsgotados: Array.isArray(data.nodosEsgotados) ? data.nodosEsgotados : [],
+      moitasRespawn: data.moitasRespawn && typeof data.moitasRespawn === 'object' ? data.moitasRespawn : {},
+      recursosChaoColetados: Array.isArray(data.recursosChaoColetados) ? data.recursosChaoColetados : [],
     };
   } catch {
     return null;
@@ -184,6 +194,8 @@ export default function App() {
   const [inventarioAberto, setInventarioAberto] = useState(false);
   const [fornos, setFornos] = useState<Record<string, EstadoFornoDados>>({});
   const [fornoAbertoId, setFornoAbertoId] = useState<string | null>(null);
+  const [forjas, setForjas] = useState<Record<string, EstadoForjaDados>>({});
+  const [forjaAbertoId, setForjaAbertoId] = useState<string | null>(null);
   const [alvoMira, setAlvoMira] = useState<AlvoMiraFP>({ tipo: 'nenhum' });
   const [avisoHud, setAvisoHud] = useState<string | null>(null);
   const [modalDormirAberto, setModalDormirAberto] = useState(false);
@@ -210,6 +222,7 @@ export default function App() {
   const timerAvisoRef = useRef<number | null>(null);
   const rafSonoRef = useRef<number | null>(null);
   const contadorFornoRef = useRef(1);
+  const contadorForjaRef = useRef(1);
   const [saveExistente, setSaveExistente] = useState<SaveLimpo | null>(null);
   const [biomaAtual, setBiomaAtual] = useState<{ id: string; nome: string }>({
     id: BIOMAS_SELECIONAVEIS[0].id,
@@ -245,6 +258,8 @@ export default function App() {
   const inventarioAbertoRef = useRef(inventarioAberto);
   const fornosRef = useRef(fornos);
   const fornoAbertoIdRef = useRef(fornoAbertoId);
+  const forjasRef = useRef(forjas);
+  const forjaAbertoIdRef = useRef(forjaAbertoId);
   const modalDormirRef = useRef(modalDormirAberto);
   const dormindoRef = useRef(dormindo);
   const vidaMortaRef = useRef(vida.morto);
@@ -272,6 +287,8 @@ export default function App() {
   useEffect(() => { inventarioAbertoRef.current = inventarioAberto; }, [inventarioAberto]);
   useEffect(() => { fornosRef.current = fornos; }, [fornos]);
   useEffect(() => { fornoAbertoIdRef.current = fornoAbertoId; }, [fornoAbertoId]);
+  useEffect(() => { forjasRef.current = forjas; }, [forjas]);
+  useEffect(() => { forjaAbertoIdRef.current = forjaAbertoId; }, [forjaAbertoId]);
   useEffect(() => { modalDormirRef.current = modalDormirAberto; }, [modalDormirAberto]);
   useEffect(() => { dormindoRef.current = dormindo; }, [dormindo]);
   useEffect(() => { vidaMortaRef.current = vida.morto; }, [vida.morto]);
@@ -402,6 +419,7 @@ export default function App() {
             inventarioAbertoRef.current ||
             bauAbertoRef.current ||
             fornoAbertoIdRef.current !== null ||
+            forjaAbertoIdRef.current !== null ||
             vidaMortaRef.current
           ) {
             return;
@@ -414,11 +432,50 @@ export default function App() {
             inventarioAbertoRef.current ||
             modalDormirRef.current ||
             fornoAbertoIdRef.current !== null ||
+            forjaAbertoIdRef.current !== null ||
             vidaMortaRef.current
           ) {
             return;
           }
           setBauAberto(true);
+        },
+        onInteragirForja: (forjaId) => {
+          if (
+            dormindoRef.current ||
+            inventarioAbertoRef.current ||
+            bauAbertoRef.current ||
+            fornoAbertoIdRef.current !== null ||
+            modalDormirRef.current ||
+            vidaMortaRef.current
+          ) {
+            return;
+          }
+          if (!forjasRef.current[forjaId]) return;
+          setForjaAbertoId(forjaId);
+        },
+        onColetarDropsNodo: (drops) => {
+          let inv = inventarioRef.current;
+          const partes: string[] = [];
+          for (const d of drops) {
+            const add = adicionarItemNaMochila(inv, d.itemId, d.quantidade);
+            if (add.adicionados > 0) {
+              inv = add.inv;
+              partes.push(`+${add.adicionados} ${CATALOGO_ITENS[d.itemId].nome}`);
+            }
+          }
+          if (partes.length > 0) {
+            tocarSfxUi('gather');
+            inventarioRef.current = inv;
+            setInventario(inv);
+            mostrarAvisoHud(partes.join(' · '));
+          } else {
+            tocarSfxUi('denied');
+            mostrarAvisoHud('Mochila cheia');
+          }
+        },
+        onAvisoColeta: (mensagem) => {
+          tocarSfxUi('denied');
+          mostrarAvisoHud(mensagem);
         },
         onInteragirForno: (fornoId) => {
           if (
@@ -439,6 +496,7 @@ export default function App() {
             inventarioAbertoRef.current ||
             bauAbertoRef.current ||
             fornoAbertoIdRef.current !== null ||
+            forjaAbertoIdRef.current !== null ||
             modalDormirRef.current ||
             vidaMortaRef.current
           ) {
@@ -461,6 +519,7 @@ export default function App() {
             inventarioAbertoRef.current ||
             bauAbertoRef.current ||
             fornoAbertoIdRef.current !== null ||
+            forjaAbertoIdRef.current !== null ||
             modalDormirRef.current ||
             vidaMortaRef.current
           ) {
@@ -506,6 +565,7 @@ export default function App() {
             inventarioAbertoRef.current ||
             bauAbertoRef.current ||
             fornoAbertoIdRef.current !== null ||
+            forjaAbertoIdRef.current !== null ||
             modalDormirRef.current ||
             vidaMortaRef.current
           ) {
@@ -531,6 +591,7 @@ export default function App() {
             inventarioAbertoRef.current ||
             bauAbertoRef.current ||
             fornoAbertoIdRef.current !== null ||
+            forjaAbertoIdRef.current !== null ||
             modalDormirRef.current ||
             vidaMortaRef.current
           ) {
@@ -622,6 +683,10 @@ export default function App() {
         },
         onBotaoDireito: () => {
           if (dormindoRef.current || vidaMortaRef.current) return;
+          if (forjaAbertoIdRef.current !== null) {
+            setForjaAbertoId(null);
+            return;
+          }
           if (fornoAbertoIdRef.current !== null) {
             setFornoAbertoId(null);
             return;
@@ -687,6 +752,7 @@ export default function App() {
       inventarioAbertoRef.current ||
         bauAbertoRef.current ||
         fornoAbertoIdRef.current !== null ||
+            forjaAbertoIdRef.current !== null ||
         modalDormirRef.current ||
         dormindoRef.current ||
         vidaMortaRef.current,
@@ -731,6 +797,22 @@ export default function App() {
         setFornos({});
         fornosRef.current = {};
         setFornoAbertoId(null);
+        const mapaForjas: Record<string, EstadoForjaDados> = {};
+        if (Array.isArray(s.forjas)) {
+          for (const fj of s.forjas) {
+            mapaForjas[fj.id] = fj;
+            engine.restaurarForja(fj.id, fj.tipo, fj.x, fj.y, fj.z, fj.yaw);
+          }
+          contadorForjaRef.current = s.forjas.length + 1;
+        }
+        setForjas(mapaForjas);
+        forjasRef.current = mapaForjas;
+        setForjaAbertoId(null);
+        engine.importarEstadoColeta({
+          nodosEsgotados: s.nodosEsgotados,
+          moitasRespawn: s.moitasRespawn,
+          recursosChaoColetados: s.recursosChaoColetados,
+        });
         setAlvoMira({ tipo: 'nenhum' });
         setInventarioAberto(false);
         setModalDormirAberto(false);
@@ -760,6 +842,9 @@ export default function App() {
         setFornos({});
         fornosRef.current = {};
         setFornoAbertoId(null);
+        setForjas({});
+        forjasRef.current = {};
+        setForjaAbertoId(null);
         setAlvoMira({ tipo: 'nenhum' });
         setBauAberto(false);
         setInventarioAberto(false);
@@ -1033,6 +1118,56 @@ export default function App() {
     return { ok: true };
   }, []);
 
+  const handleColocarForjaSlot = useCallback((slotIdx: number, tipo: TipoForja) => {
+    const slot = inventarioRef.current.mochila[slotIdx];
+    if (!slot || slot.itemId !== tipo) return;
+    const engine = engineRef.current;
+    if (!engine) return;
+
+    const forjaId = `forja_${contadorForjaRef.current}`;
+    const pos = engine.colocarForjaNaFrente(forjaId, tipo);
+    if (!pos) {
+      tocarSfxUi('denied');
+      mostrarAvisoHud('Coloque a forja em terra firme');
+      return;
+    }
+
+    tocarSfxUi('craft');
+    contadorForjaRef.current += 1;
+    const rem = removerItemDaMochila(inventarioRef.current, tipo, 1);
+    if (rem.ok) {
+      inventarioRef.current = rem.inv;
+      setInventario(rem.inv);
+    }
+    const novaForja: EstadoForjaDados = {
+      id: forjaId,
+      tipo,
+      x: pos.x,
+      y: pos.y,
+      z: pos.z,
+      yaw: pos.yaw,
+    };
+    setForjas((prev) => {
+      const next = { ...prev, [forjaId]: novaForja };
+      forjasRef.current = next;
+      return next;
+    });
+    setInventarioAberto(false);
+    mostrarAvisoHud(`${CATALOGO_ITENS[tipo].nome} posicionada!`);
+  }, [mostrarAvisoHud]);
+
+  const handleForjarItem = useCallback((receita: ReceitaForja): { ok: boolean; erro?: string } => {
+    const res = fabricarNaForja(inventarioRef.current, receita);
+    if (!res.ok) {
+      tocarSfxUi('denied');
+      return { ok: false, erro: res.erro };
+    }
+    tocarSfxUi('craft');
+    inventarioRef.current = res.inv;
+    setInventario(res.inv);
+    return { ok: true };
+  }, []);
+
   const handleColocarFornoSlot = useCallback((slotIdx: number) => {
     const slot = inventarioRef.current.mochila[slotIdx];
     if (!slot || slot.itemId !== 'forno_tijolos') return;
@@ -1179,6 +1314,7 @@ export default function App() {
         inventarioAbertoRef.current ||
         bauAbertoRef.current ||
         fornoAbertoIdRef.current !== null ||
+            forjaAbertoIdRef.current !== null ||
         modalDormirRef.current
       ) {
         return;
@@ -1358,6 +1494,8 @@ export default function App() {
         horaDia: horaRef.current,
         energia: energiaRef.current,
         atualizadoEm: Date.now(),
+        forjas: Object.values(forjasRef.current),
+        ...(engineRef.current ? engineRef.current.exportarEstadoColeta() : {}),
       };
       gravarSaveLimpo(save);
       setSaveExistente(save);
@@ -1613,6 +1751,10 @@ export default function App() {
                       ? ` (${fornos[alvoMira.fornoId]!.prontos} pronto${fornos[alvoMira.fornoId]!.prontos > 1 ? 's' : ''})`
                       : ''
                   }`}
+                {alvoMira.tipo === 'forja' &&
+                  `Clique esquerdo: Abrir ${alvoMira.forjaTipo === 'forja_ferro' ? 'Forja de Ferro' : 'Forja de Cobre'}`}
+                {alvoMira.tipo === 'nodo_coleta' &&
+                  `${alvoMira.nome} (${alvoMira.vida}/${alvoMira.vidaMax}) · ${alvoMira.dica}`}
                 {alvoMira.tipo === 'bau' && 'Clique esquerdo: Abrir baú'}
                 {alvoMira.tipo === 'saco_dormir' && 'Clique esquerdo: Dormir'}
               </div>
@@ -1622,6 +1764,15 @@ export default function App() {
             <div className="pointer-events-none fixed left-1/2 top-16 z-40 -translate-x-1/2 rounded-lg border border-[#f4c668]/45 bg-[#0e161e]/92 px-3.5 py-1.5 text-xs font-semibold text-[#f4c668] shadow-xl">
               {avisoHud}
             </div>
+          )}
+
+          {forjaAbertoId && forjas[forjaAbertoId] && !vida.morto && !dormindo && (
+            <MenuForja
+              forja={forjas[forjaAbertoId]!}
+              inventario={inventario}
+              onForjar={handleForjarItem}
+              onFechar={() => setForjaAbertoId(null)}
+            />
           )}
 
           {inventarioAberto && !vida.morto && !dormindo && (
@@ -1648,6 +1799,7 @@ export default function App() {
               }}
               onCriarItem={handleCriarItem}
               onColocarFornoSlot={handleColocarFornoSlot}
+              onColocarForjaSlot={handleColocarForjaSlot}
             />
           )}
 

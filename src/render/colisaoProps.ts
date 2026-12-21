@@ -40,8 +40,13 @@ function dimensoesColisao(tipo: TipoProp, escala: number): { raio: number; altur
       return { raio: 0.48 * escala, altura: 1.00 * escala };
     case 'cristal':
       return { raio: 0.30 * escala, altura: 1.04 * escala };
+    case 'rocha_grande':
+      return { raio: 0.66 * escala, altura: 0.85 * escala };
     case 'veio_minerio':
-      return { raio: 0.42 * escala, altura: 0.64 * escala };
+    case 'veio_carvao':
+    case 'veio_cobre':
+    case 'veio_ferro':
+      return { raio: 0.56 * escala, altura: 0.78 * escala };
     case 'ruina':
       return { raio: 0.42 * escala, altura: 0.94 * escala };
     case 'tronco':
@@ -228,5 +233,30 @@ export class ColisaoProps3D {
       }
     }
     return melhor;
+  }
+
+  /** Remove o cilindro de colisão de um prop coletado/derrubado próximo a (x, z). */
+  removerCilindroProximo(x: number, z: number, raioBusca = 0.85): boolean {
+    const cx0 = Math.floor(x / CELULA);
+    const cz0 = Math.floor(z / CELULA);
+    let removido = false;
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const k = chaveCel(cx0 + dx, cz0 + dz);
+        const arr = this.celulas.get(k);
+        if (!arr) continue;
+        for (let i = arr.length - 1; i >= 0; i--) {
+          const c = arr[i];
+          if (c.subivel) continue;
+          if (Math.hypot(c.x - x, c.z - z) <= raioBusca) {
+            const last = arr.pop()!;
+            if (i < arr.length) arr[i] = last;
+            removido = true;
+          }
+        }
+        if (arr.length === 0) this.celulas.delete(k);
+      }
+    }
+    return removido;
   }
 }

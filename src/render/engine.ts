@@ -42,6 +42,15 @@ import { criarMaterialAgua, criarOceanoInfinito, type UniformsAgua } from './agu
 import { criarAtlasTexturas } from './atlas';
 import { SistemaConstrucao, type ModoConstrucao } from './construcao';
 import { GerenciadorFornos } from './forno';
+import { GerenciadorForjas } from './forjas';
+import { GerenciadorNodosColeta } from './nodosColeta';
+import {
+  avaliarColetaNodo,
+  calcularDropsColetaNodo,
+  obterInfoNodoColeta,
+  type DropColeta,
+  type TipoForja,
+} from '../jogo/recursosForjasLogica';
 import {
   CATALOGO_ITENS,
   ehTileDeTerra,
@@ -105,6 +114,8 @@ export type AlvoMiraFP =
   | { tipo: 'recurso_chao'; id: number; subtipo: SubtipoRecursoChao }
   | { tipo: 'drop'; id: number; itemId: TipoItemId; quantidade: number }
   | { tipo: 'forno'; fornoId: string }
+  | { tipo: 'forja'; forjaId: string; forjaTipo: TipoForja }
+  | { tipo: 'nodo_coleta'; nome: string; dica: string; vida: number; vidaMax: number }
   | { tipo: 'bau' }
   | { tipo: 'saco_dormir' };
 
@@ -120,6 +131,9 @@ export interface CallbacksEngine {
   onInteragirSacoDormir?: () => void;
   onInteragirBau?: () => void;
   onInteragirForno?: (fornoId: string) => void;
+  onInteragirForja?: (forjaId: string) => void;
+  onColetarDropsNodo?: (drops: DropColeta[], nomeNodo: string) => void;
+  onAvisoColeta?: (mensagem: string) => void;
   onColetarTerra?: (gx: number, gz: number) => void;
   onColetarGrama?: () => boolean;
   onColetarRecursoChao?: (subtipo: SubtipoRecursoChao) => boolean;
@@ -414,6 +428,8 @@ export class EngineIlha {
   private readonly acampamento = new AcampamentoInicial();
   private readonly construcao = new SistemaConstrucao();
   private readonly fornos = new GerenciadorFornos();
+  private readonly forjas = new GerenciadorForjas();
+  private readonly nodosColeta = new GerenciadorNodosColeta();
   private readonly armaFP: ArmaPrimeiraPessoa;
   private armaEquipadaAtual: TipoItemId | null = null;
   private ultimoAlvoMiraChave = 'nenhum';
@@ -469,6 +485,7 @@ export class EngineIlha {
   private modo: ModoVisualizacao = ModoVisualizacao.TilesFinais;
   private qualidade: QualidadeGrafica = 'media';
   private hora = HORA_INICIAL_JOGO;
+  private horaTotalJogo = HORA_INICIAL_JOGO;
   private cicloAutomatico = false;
   private reduzMovimento = false;
   private ventoX = Math.cos((38 * Math.PI) / 180);
@@ -574,9 +591,15 @@ export class EngineIlha {
           this.coberturaGrama.criarMeshChunkStreaming(chave, dados, seedNum, ox, oz, nivelMar, tamanhoPlanicies),
         criarRecursosChunk: (chave, dados, lotesProps, ox, oz, seedNum, nivelMar, tamanhoPlanicies) =>
           this.recursosChao.criarGrupoRecursosChunk(chave, dados, lotesProps, ox, oz, seedNum, nivelMar, tamanhoPlanicies),
-        aoCarregarPropsChunk: (chave, lotes, ox, oz) => this.colisaoProps.registrarChunk(chave, lotes, ox, oz),
+        aoCarregarPropsChunk: (chave, lotes, ox, oz, grupoProps) => {
+          this.colisaoProps.registrarChunk(chave, lotes, ox, oz);
+          if (grupoProps) {
+            this.nodosColeta.registrarChunk(chave, lotes, grupoProps, this.horaTotalJogo);
+          }
+        },
         aoRemoverChunk: (chave) => {
           this.colisaoProps.removerGrupo(chave);
+          this.nodosColeta.removerChunk(chave);
           this.coberturaGrama.removerChunk(chave);
           this.recursosChao.removerChunk(chave);
         },
@@ -594,6 +617,7 @@ export class EngineIlha {
     this.scene.add(this.acampamento.grupo);
     this.scene.add(this.construcao.grupo);
     this.scene.add(this.fornos.grupo);
+    this.scene.add(this.forjas.grupo);
     this.scene.add(this.criaturas.grupo);
     this.scene.add(this.projeteis.grupo);
     this.armaFP = new ArmaPrimeiraPessoa(largura, altura);
@@ -971,12 +995,15 @@ export class EngineIlha {
     this.colisaoProps.limparTudo();
     this.colisaoProps.definirJanelaInicial(lotesCena);
     this.props.carregarLotes(lotesCena, usarSombras);
+    this.nodosColeta.limpar();
+    this.nodosColeta.registrarChunk('inicial', lotesCena, this.props.grupo, this.horaTotalJogo);
     this.coberturaGrama.carregarMapa(resultado);
     this.recursosChao.carregarMapa(resultado, lotesCena);
     this.vila.limpar();
     this.acampamento.limpar();
     this.construcao.limpar();
     this.fornos.limpar();
+    this.forjas.limpar();
     this.criaturas.limpar();
     this.projeteis.limpar();
 
@@ -1282,7 +1309,52 @@ export class EngineIlha {
     ];
   }
 
-  colocarFornoNaFrente(fornoId: string): boolean {
+  colocarForjaNaFrente(forjaId: string, tipo: TipoForja): { x: number; y: number; z: number; yaw: number } | null {
+    if (!this.modoJogo || !this.mapaAtual) return null;
+    this.cameraFP.obterFrenteHorizontal(this.frenteFPTemp);
+    const fx = this.cameraFP.posicao.x + this.frenteFPTemp.x * 2.6;
+    const fz = this.cameraFP.posicao.z + this.frenteFPTemp.z * 2.6;
+    const am = this.amostrarMundoCriatura(fx, fz);
+    if (!am || am.ehAgua) return null;
+    const yawForja = Math.atan2(this.cameraFP.posicao.x - fx, this.cameraFP.posicao.z - fz);
+    this.forjas.adicionarForja(forjaId, tipo, fx, am.altura, fz, yawForja);
+    this.colisaoProps.registrarCilindros(`forja_${forjaId}`, [
+      { x: fx, z: fz, yBase: am.altura, altura: 1.8, raio: 0.92 },
+    ]);
+    return { x: fx, y: am.altura, z: fz, yaw: yawForja };
+  }
+
+  restaurarForja(forjaId: string, tipo: TipoForja, x: number, y: number, z: number, yaw: number): void {
+    this.forjas.adicionarForja(forjaId, tipo, x, y, z, yaw);
+    this.colisaoProps.registrarCilindros(`forja_${forjaId}`, [
+      { x, z, yBase: y, altura: 1.8, raio: 0.92 },
+    ]);
+  }
+
+  exportarEstadoColeta(): {
+    nodosEsgotados: string[];
+    moitasRespawn: Record<string, number>;
+    recursosChaoColetados: string[];
+  } {
+    const est = this.nodosColeta.exportarEstado();
+    return {
+      nodosEsgotados: est.esgotados,
+      moitasRespawn: est.moitasRespawn,
+      recursosChaoColetados: this.recursosChao.exportarColetados(),
+    };
+  }
+
+  importarEstadoColeta(dados?: {
+    nodosEsgotados?: string[];
+    moitasRespawn?: Record<string, number>;
+    recursosChaoColetados?: string[];
+  }): void {
+    if (!dados) return;
+    this.nodosColeta.importarEstado(dados.nodosEsgotados, dados.moitasRespawn, this.horaTotalJogo);
+    this.recursosChao.importarColetados(dados.recursosChaoColetados);
+  }
+
+    colocarFornoNaFrente(fornoId: string): boolean {
     if (!this.modoJogo || !this.mapaAtual) return false;
     this.cameraFP.obterFrenteHorizontal(this.frenteFPTemp);
     const fx = this.cameraFP.posicao.x + this.frenteFPTemp.x * 2.4;
@@ -1357,7 +1429,27 @@ export class EngineIlha {
       return true;
     }
 
-    // 1b. Interação com fornos de tijolos simples posicionados no mundo
+    // 1a. Interação com forjas de cobre/ferro posicionadas no mundo
+    const alvosForja = this.forjas.obterAlvosRaycast();
+    if (alvosForja.length > 0) {
+      if (usarCentro) {
+        this.ndcInteracao.set(0, 0);
+      } else {
+        const rect = this.renderer.domElement.getBoundingClientRect();
+        this.ndcInteracao.set(
+          ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
+          -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1,
+        );
+      }
+      this.raycasterInteracao.setFromCamera(this.ndcInteracao, this.cameraFP.camera);
+      const alvoForja = this.forjas.buscarForjaAlvo(this.raycasterInteracao, 4.6);
+      if (alvoForja) {
+        this.callbacks.onInteragirForja?.(alvoForja.id);
+        return true;
+      }
+    }
+
+        // 1b. Interação com fornos de tijolos simples posicionados no mundo
     const alvosForno = this.fornos.obterAlvosInteracao();
     if (alvosForno.length > 0) {
       if (usarCentro) {
@@ -1478,7 +1570,56 @@ export class EngineIlha {
       return true;
     }
 
-    // 3. Coleta de terra seca com a pá de madeira apontando para um chão de terra
+    // 2c. Coleta ativa em árvores, rochas grandes, veios de carvão/cobre/ferro e arbustos (incluindo espinhos)
+    const alvoNodo = this.nodosColeta.buscarNodoAlvo(raioOrig, raioDir, 3.9);
+    if (alvoNodo) {
+      const aval = avaliarColetaNodo(alvoNodo.tipo, this.armaEquipadaAtual);
+      if (aval.danoJogador > 0) {
+        this.armaFP.dispararColetaMao();
+        this.callbacks.onDanoJogador?.(aval.danoJogador, aval.causaDano ?? 'Arbusto com espinhos');
+        if (aval.aviso) this.callbacks.onAvisoColeta?.(aval.aviso);
+        this.projeteis.emitirImpacto(alvoNodo.x, alvoNodo.y + 0.55, alvoNodo.z, 0xd93848, 8);
+        return true;
+      }
+      if (!aval.permitido) {
+        if (aval.aviso) this.callbacks.onAvisoColeta?.(aval.aviso);
+        return true;
+      }
+      const animOk = this.armaEquipadaAtual
+        ? this.armaFP.dispararAtaque()
+        : this.armaFP.dispararColetaMao();
+      if (animOk) {
+        if (this.armaEquipadaAtual) this.callbacks.onAtaqueArma?.();
+        const resHit = this.nodosColeta.atingirNodo(alvoNodo.id, aval.danoAoNodo, this.horaTotalJogo);
+        const corPart =
+          alvoNodo.tipo === 'veio_cobre'
+            ? 0xe67e36
+            : alvoNodo.tipo === 'veio_ferro'
+              ? 0xc2cfde
+              : alvoNodo.tipo === 'veio_carvao'
+                ? 0x262930
+                : alvoNodo.tipo === 'arbusto_espinhos' || alvoNodo.tipo === 'arbusto' || alvoNodo.tipo === 'arbusto_frutas'
+                  ? 0x52a84c
+                  : 0xb88652;
+        this.projeteis.emitirImpacto(
+          alvoNodo.x,
+          alvoNodo.y + Math.min(1.1, alvoNodo.altura * 0.45),
+          alvoNodo.z,
+          corPart,
+          resHit.esgotou ? 14 : 7,
+        );
+        if (resHit.esgotou && resHit.nodo) {
+          this.colisaoProps.removerCilindroProximo(resHit.nodo.x, resHit.nodo.z, 0.9);
+          const drops = calcularDropsColetaNodo(resHit.nodo.tipo, this.armaEquipadaAtual, Math.random());
+          const infoNodo = obterInfoNodoColeta(resHit.nodo.tipo);
+          this.callbacks.onColetarDropsNodo?.(drops, infoNodo?.nome ?? 'Recurso');
+        }
+        this.ultimoCheckMiraMs = 0;
+      }
+      return true;
+    }
+
+        // 3. Coleta de terra seca com a pá de madeira apontando para um chão de terra
     if (this.armaEquipadaAtual === 'pa_madeira') {
       const tileTerra = this.obterTileTerraAlcancavel(clientX, clientY, usarCentro);
       if (tileTerra) {
@@ -1669,7 +1810,21 @@ export class EngineIlha {
     this.ndcInteracao.set(0, 0);
     this.raycasterInteracao.setFromCamera(this.ndcInteracao, this.cameraFP.camera);
 
-    const alvosForno = this.fornos.obterAlvosInteracao();
+    const alvoForjaMira = this.forjas.buscarForjaAlvo(this.raycasterInteracao, 4.6);
+    if (alvoForjaMira) {
+      const chave = `forja:${alvoForjaMira.id}`;
+      if (this.ultimoAlvoMiraChave !== chave) {
+        this.ultimoAlvoMiraChave = chave;
+        this.callbacks.onAlvoMiraChange({
+          tipo: 'forja',
+          forjaId: alvoForjaMira.id,
+          forjaTipo: alvoForjaMira.tipo,
+        });
+      }
+      return;
+    }
+
+        const alvosForno = this.fornos.obterAlvosInteracao();
     if (alvosForno.length > 0) {
       this.raycasterInteracao.far = 4.6;
       const hitsForno = this.raycasterInteracao.intersectObjects(alvosForno, false);
@@ -1760,7 +1915,26 @@ export class EngineIlha {
       return;
     }
 
-    if (this.armaEquipadaAtual === 'pa_madeira') {
+    const alvoNodoMira = this.nodosColeta.buscarNodoAlvo(raioOrig, raioDir, 3.9);
+    if (alvoNodoMira) {
+      const infoN = obterInfoNodoColeta(alvoNodoMira.tipo);
+      if (infoN) {
+        const chave = `nodo:${alvoNodoMira.id}:${alvoNodoMira.vida}`;
+        if (this.ultimoAlvoMiraChave !== chave) {
+          this.ultimoAlvoMiraChave = chave;
+          this.callbacks.onAlvoMiraChange({
+            tipo: 'nodo_coleta',
+            nome: infoN.nome,
+            dica: infoN.dica,
+            vida: alvoNodoMira.vida,
+            vidaMax: alvoNodoMira.vidaMax,
+          });
+        }
+        return;
+      }
+    }
+
+        if (this.armaEquipadaAtual === 'pa_madeira') {
       const tileTerra = this.obterTileTerraAlcancavel(0, 0, true);
       if (tileTerra) {
         const chave = `terra:${tileTerra[0]},${tileTerra[1]}`;
@@ -2082,7 +2256,10 @@ export class EngineIlha {
 
     // Ciclo automático contínuo de dia e noite (10 min de dia / 10 min de noite)
     if (this.cicloAutomatico) {
+      const horaAntes = this.hora;
       this.hora = avancarHoraCiclo(this.hora, dt);
+      const deltaHoras = (this.hora - horaAntes + 24) % 24;
+      this.horaTotalJogo += deltaHoras;
       if (agora - this.ultimoSyncHoraMs > 1000) {
         this.ultimoSyncHoraMs = agora;
         this.callbacks.onHoraAuto?.(this.hora);
@@ -2199,6 +2376,8 @@ export class EngineIlha {
     this.vila.atualizarNoite(this.ceu.estado.fatorNoite, this.tempoAcumulado);
     this.acampamento.atualizar(this.tempoAcumulado, this.ceu.estado.fatorNoite, animar);
     this.fornos.atualizar(this.tempoAcumulado, animar);
+    if (animar) this.forjas.atualizar(this.tempoAcumulado);
+    this.nodosColeta.atualizarRespawns(this.horaTotalJogo);
     if (emFP) {
       this.atualizarAlvoMira(agora);
     }
@@ -2455,6 +2634,7 @@ export class EngineIlha {
     this.acampamento.dispose();
     this.construcao.dispose();
     this.fornos.dispose();
+    this.forjas.dispose();
     this.armaFP.dispose();
     this.criaturas.dispose();
     this.projeteis.dispose();

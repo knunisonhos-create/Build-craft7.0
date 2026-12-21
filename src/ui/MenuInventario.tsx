@@ -3,6 +3,7 @@ import { Hammer, Shield, X } from 'lucide-react';
 import {
   CATALOGO_ITENS,
   LABEL_APLICACAO,
+  LABEL_CATEGORIA_ECONOMIA,
   RECEITAS_MANUAIS,
   contarItemNaMochila,
   podeFabricarReceita,
@@ -25,6 +26,7 @@ interface MenuInventarioProps {
   onDescartarSlot: (slotIdx: number) => void;
   onCriarItem: (receita: ReceitaFabricacao) => { ok: boolean; erro?: string };
   onColocarFornoSlot: (slotIdx: number) => void;
+  onColocarForjaSlot?: (slotIdx: number, tipo: 'forja_cobre' | 'forja_ferro') => void;
 }
 
 interface SlotEquipProps {
@@ -43,14 +45,14 @@ function SlotEquip({ label, slotId, itemId, onDesequipar }: SlotEquipProps) {
         if (itemId) onDesequipar(slotId);
       }}
       title={def ? `${def.nome} (clique para desequipar)` : label}
-      className={`group relative flex h-14 w-14 flex-col items-center justify-center rounded-lg border transition ${
+      className={`group relative flex h-[72px] w-[72px] flex-col items-center justify-center rounded-xl border transition ${
         def
           ? 'border-[#f4c668]/55 bg-[#1b2733] hover:border-[#f4c668]'
           : 'border-white/15 bg-[#0b1219]/85 hover:border-white/30'
       }`}
     >
       {def ? (
-        <IconeItem itemId={def.id} className="h-7 w-7" />
+        <IconeItem itemId={def.id} className="h-12 w-12" />
       ) : (
         <span className="text-[9px] font-medium uppercase tracking-wide text-slate-400">
           {label}
@@ -76,12 +78,15 @@ export function MenuInventario({
   onDescartarSlot,
   onCriarItem,
   onColocarFornoSlot,
+  onColocarForjaSlot,
 }: MenuInventarioProps) {
   const [slotSel, setSlotSel] = useState<number>(0);
+  const [slotHover, setSlotHover] = useState<number | null>(null);
   const [abaEsquerda, setAbaEsquerda] = useState<'equipamentos' | 'criar'>('equipamentos');
   const [msgCraft, setMsgCraft] = useState<{ texto: string; erro: boolean } | null>(null);
 
-  const slotAtivo = inventario.mochila[slotSel] ?? null;
+  const idxDetalhe = slotHover !== null && inventario.mochila[slotHover] ? slotHover : slotSel;
+  const slotAtivo = inventario.mochila[idxDetalhe] ?? null;
   const defAtiva = slotAtivo ? CATALOGO_ITENS[slotAtivo.itemId] : null;
   const estaminaExibida = Math.min(Math.round(energiaAtual), atributos.estaminaMax);
 
@@ -93,7 +98,7 @@ export function MenuInventario({
         onFechar();
       }}
     >
-      <div className="w-full max-w-[780px] rounded-xl border border-slate-200/15 bg-[#0e161e]/96 p-5 text-slate-100 shadow-2xl">
+      <div className="w-full max-w-5xl max-h-[92vh] overflow-y-auto rounded-2xl border border-slate-200/15 bg-[#0e161e]/96 p-6 text-slate-100 shadow-2xl">
         <div className="mb-4 flex items-center justify-between border-b border-white/10 pb-3">
           <div>
             <h2 className="font-display text-lg font-semibold tracking-wide text-[#f4c668]">
@@ -291,8 +296,8 @@ export function MenuInventario({
                       className="flex items-center justify-between gap-2.5 rounded-lg border border-white/10 bg-[#0b1219]/90 p-2.5"
                     >
                       <div className="flex min-w-0 items-start gap-2.5">
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-white/15 bg-[#16222e]">
-                          <IconeItem itemId={def.id} className="h-7 w-7" />
+                        <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-[#16222e]">
+                          <IconeItem itemId={def.id} className="h-11 w-11" />
                         </div>
                         <div className="min-w-0">
                           <div className="truncate text-xs font-semibold text-slate-100">
@@ -365,7 +370,7 @@ export function MenuInventario({
                 </span>
               </div>
 
-              <div className="grid grid-cols-5 gap-2">
+              <div className="grid grid-cols-5 gap-2.5">
                 {inventario.mochila.map((slot, idx) => {
                   const def = slot ? CATALOGO_ITENS[slot.itemId] : null;
                   const pesoSlot = slot && def ? def.peso * slot.quantidade : 0;
@@ -376,12 +381,14 @@ export function MenuInventario({
                       key={idx}
                       type="button"
                       onClick={() => setSlotSel(idx)}
+                      onMouseEnter={() => setSlotHover(idx)}
+                      onMouseLeave={() => setSlotHover(null)}
                       onDoubleClick={() => {
                         if (!def) return;
                         if (def.categoria === 'consumivel') onUsarItemSlot(idx);
                         else if (def.categoria === 'equipamento') onEquiparSlot(idx);
                       }}
-                      className={`relative flex aspect-square flex-col items-center justify-center rounded-lg border transition ${
+                      className={`relative flex min-h-[68px] aspect-square flex-col items-center justify-center rounded-xl border p-1 transition ${
                         selecionado
                           ? 'border-[#f4c668] bg-[#223142]'
                           : def
@@ -391,10 +398,15 @@ export function MenuInventario({
                     >
                       {slot && def && (
                         <>
-                          <IconeItem itemId={def.id} className="h-8 w-8" />
-                          <span className="absolute right-1 top-0.5 text-[10px] font-bold text-[#f4c668]">
+                          <IconeItem itemId={def.id} className="h-12 w-12" />
+                          <span className="absolute right-1.5 top-1 rounded bg-black/65 px-1 text-[11px] font-bold leading-tight text-[#f4c668]">
                             {slot.quantidade}
                           </span>
+                          {def.tierFerramenta && (
+                            <span className="absolute left-1 top-1 rounded bg-sky-900/80 px-1 text-[9px] font-bold text-sky-200">
+                              T{def.tierFerramenta}
+                            </span>
+                          )}
                           <span className="absolute bottom-1 left-1 text-[8px] font-medium text-slate-400">
                             {pesoSlot.toFixed(1)}kg
                           </span>
@@ -434,12 +446,25 @@ export function MenuInventario({
                 <div className="flex flex-col gap-2">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-2.5">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-md border border-white/15 bg-[#16222e]">
-                        <IconeItem itemId={defAtiva.id} className="h-7 w-7" />
+                      <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl border border-[#f4c668]/30 bg-[#16222e]">
+                        <IconeItem itemId={defAtiva.id} className="h-14 w-14" />
                       </div>
                       <div>
-                        <div className="text-sm font-semibold text-slate-100">
-                          {defAtiva.nome}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-base font-semibold text-slate-100">
+                            {defAtiva.nome}
+                          </span>
+                          <span className="rounded border border-emerald-400/30 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200">
+                            {LABEL_CATEGORIA_ECONOMIA[defAtiva.categoriaEconomia]}
+                          </span>
+                          <span className="rounded border border-amber-400/30 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">
+                            Valor: {defAtiva.valorBase}
+                          </span>
+                          {defAtiva.tierFerramenta && (
+                            <span className="rounded border border-sky-400/35 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200">
+                              Tier {defAtiva.tierFerramenta} · Coleta ×{defAtiva.multiplicadorColeta ?? defAtiva.tierFerramenta}
+                            </span>
+                          )}
                         </div>
                         <div className="text-[10px] text-slate-400">
                           {slotAtivo.quantidade}/{defAtiva.maxStack} ·{' '}
@@ -496,10 +521,19 @@ export function MenuInventario({
                     {defAtiva.id === 'forno_tijolos' && (
                       <button
                         type="button"
-                        onClick={() => onColocarFornoSlot(slotSel)}
+                        onClick={() => onColocarFornoSlot(idxDetalhe)}
                         className="rounded-md border border-amber-300/50 bg-amber-500/20 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/30"
                       >
-                        Colocar no chão
+                        Colocar forno no chão
+                      </button>
+                    )}
+                    {(defAtiva.id === 'forja_cobre' || defAtiva.id === 'forja_ferro') && onColocarForjaSlot && (
+                      <button
+                        type="button"
+                        onClick={() => onColocarForjaSlot(idxDetalhe, defAtiva.id as 'forja_cobre' | 'forja_ferro')}
+                        className="rounded-md border border-orange-300/50 bg-orange-500/20 px-3 py-1.5 text-xs font-semibold text-orange-200 transition hover:bg-orange-500/30"
+                      >
+                        Colocar {defAtiva.nome} no chão
                       </button>
                     )}
                     <button

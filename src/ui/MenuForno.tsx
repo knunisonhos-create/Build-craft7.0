@@ -56,7 +56,7 @@ export function MenuForno({
         <div className="mb-4 flex items-center justify-between border-b border-white/10 pb-3">
           <div className="flex items-center gap-2.5">
             <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-amber-300/35 bg-[#1b242e]">
-              <IconeItem itemId="forno_tijolos" className="h-7 w-7" />
+              <IconeItem itemId="forno_tijolos" className="h-10 w-10" />
             </div>
             <div>
               <h2 className="font-display text-lg font-semibold tracking-wide text-[#f4c668]">
@@ -250,7 +250,7 @@ export function MenuForno({
 
           <div className="mt-3 flex items-center justify-between">
             <div className="flex items-center gap-2 text-xs text-slate-300">
-              <IconeItem itemId="tijolo_argila" className="h-6 w-6" />
+              <IconeItem itemId="tijolo_argila" className="h-9 w-9" />
               <span>
                 Prontos:{' '}
                 <strong className="text-[#f4c668]">{forno.prontos}</strong>

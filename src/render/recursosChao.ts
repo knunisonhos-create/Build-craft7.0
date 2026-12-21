@@ -880,4 +880,18 @@ export class RecursosChao {
     for (const m of this.matDrops.values()) m.dispose();
     this.matDrops.clear();
   }
+
+  /** Exporta chaves dos galhos/pedregulhos do chão já coletados (nunca reaparecem). */
+  exportarColetados(): string[] {
+    return Array.from(this.coletadosChunk);
+  }
+
+  /** Restaura chaves dos galhos/pedregulhos já coletados ao carregar save. */
+  importarColetados(chaves?: string[]): void {
+    this.coletadosChunk.clear();
+    if (!Array.isArray(chaves)) return;
+    for (const c of chaves) {
+      this.coletadosChunk.add(c);
+    }
+  }
 }

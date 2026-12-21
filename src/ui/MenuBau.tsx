@@ -52,7 +52,7 @@ export function MenuBau({
         onFechar();
       }}
     >
-      <div className="w-full max-w-[780px] rounded-xl border border-amber-300/25 bg-[#0e161e]/96 p-5 text-slate-100 shadow-2xl">
+      <div className="w-full max-w-4xl rounded-xl border border-amber-300/25 bg-[#0e161e]/96 p-5 text-slate-100 shadow-2xl">
         <div className="mb-4 flex items-center justify-between border-b border-white/10 pb-3">
           <div>
             <h2 className="font-display text-lg font-semibold tracking-wide text-[#f4c668]">
@@ -120,7 +120,7 @@ export function MenuBau({
                   >
                     {slot && def && (
                       <>
-                        <IconeItem itemId={def.id} className="h-8 w-8" />
+                        <IconeItem itemId={def.id} className="h-11 w-11" />
                         <span className="absolute bottom-2 right-1 text-[8px] font-medium text-slate-400">
                           {def.peso.toFixed(1)}kg
                         </span>
@@ -175,7 +175,7 @@ export function MenuBau({
                   >
                     {slot && def && (
                       <>
-                        <IconeItem itemId={def.id} className="h-7 w-7" />
+                        <IconeItem itemId={def.id} className="h-10 w-10" />
                         {slot.quantidade > 1 && (
                           <span className="absolute right-1 top-0.5 text-[9px] font-bold text-[#f4c668]">
                             {slot.quantidade}

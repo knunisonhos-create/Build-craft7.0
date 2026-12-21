@@ -51,6 +51,9 @@ const TIPOS_ARVORE_EXATA = new Set<TipoProp>([
   'baoba',
   'cipreste',
   'arvore_morta',
+  'arvore_nobre',
+  'arvore_outonal',
+  'arvore_salgueiro',
 ]);
 
 const _tmpCor = new THREE.Color();
@@ -475,6 +478,110 @@ function criarBibliotecaModelos(): Record<TipoProp, ModeloProp> {
         prepararPeca(ico0, '#b8c3d4', [0.26, 0.24, -0.12], [0.1, 1.4, 0.3], [0.090, 0.080, 0.085], 0.90),
       ]),
     },
+    arvore_nobre: {
+      ehPequeno: false,
+      rigido: unir([
+        // Tronco grosso hexagonal escuro de madeira nobre com raízes largas
+        prepararPeca(cylHex, '#4d2c19', [0, 3.8, 0], [0, 0, 0], [1.26, 7.8, 1.26], 0.80),
+        prepararPeca(cylHex, '#3d2112', [0, 0.55, 0], [0, 0.5, 0], [1.55, 1.2, 1.55], 0.72),
+        prepararPeca(cyl6, '#59331d', [0.75, 5.2, 0.3], [0.25, 0.4, -0.58], [0.34, 2.2, 0.34], 0.85),
+        prepararPeca(cyl6, '#59331d', [-0.72, 5.5, -0.35], [-0.22, -0.3, 0.55], [0.32, 2.1, 0.32], 0.85),
+      ]),
+      folhagem: unir([
+        prepararPeca(ico1, '#ffffff', [0, 7.4, 0], [0, 0.3, 0], [2.45, 1.65, 2.45], 0.96),
+        prepararPeca(ico1, '#ffffff', [1.35, 6.6, 0.75], [0.1, 1.1, 0], [1.65, 1.25, 1.65], 0.92),
+        prepararPeca(ico1, '#ffffff', [-1.30, 6.8, -0.65], [-0.1, 2.0, 0], [1.60, 1.22, 1.60], 0.90),
+        prepararPeca(ico1, '#ffffff', [0.25, 8.75, -0.2], [0, 0.7, 0], [1.75, 1.20, 1.75], 1.00),
+      ]),
+    },
+    arvore_outonal: {
+      ehPequeno: false,
+      rigido: unir([
+        prepararPeca(cylHex, '#633c22', [0, 3.1, 0], [0, 0, 0], [0.95, 6.4, 0.95], 0.82),
+        prepararPeca(cyl6, '#704528', [0.45, 4.3, 0.25], [0.2, 0.5, -0.45], [0.22, 1.5, 0.22], 0.86),
+      ]),
+      folhagem: unir([
+        prepararPeca(ico1, '#ffffff', [0, 5.9, 0], [0, 0.4, 0], [1.85, 1.30, 1.85], 0.98),
+        prepararPeca(ico1, '#ffffff', [0.95, 5.3, -0.45], [0.1, 1.2, 0], [1.28, 1.02, 1.28], 0.93),
+        prepararPeca(ico1, '#ffffff', [-0.85, 5.5, 0.55], [-0.1, 2.4, 0], [1.25, 0.98, 1.25], 0.95),
+      ]),
+    },
+    arvore_salgueiro: {
+      ehPequeno: false,
+      rigido: unir([
+        prepararPeca(cylHex, '#594a38', [0, 2.9, 0], [0.06, 0, -0.05], [1.05, 6.0, 1.05], 0.80),
+        prepararPeca(cyl6, '#665643', [0.55, 4.2, 0.2], [0.3, 0.2, -0.55], [0.24, 1.6, 0.24], 0.84),
+        prepararPeca(cyl6, '#665643', [-0.52, 4.0, -0.25], [-0.28, -0.2, 0.52], [0.24, 1.5, 0.24], 0.84),
+      ]),
+      folhagem: unir([
+        prepararPeca(ico1, '#ffffff', [0, 5.6, 0], [0, 0.2, 0], [2.10, 1.05, 2.10], 0.96),
+        prepararPeca(cone6, '#ffffff', [1.25, 3.85, 0.55], [Math.PI, 0.4, 0], [0.68, 2.45, 0.68], 0.88),
+        prepararPeca(cone6, '#ffffff', [-1.20, 3.75, -0.55], [Math.PI, 1.9, 0], [0.65, 2.35, 0.65], 0.86),
+        prepararPeca(cone6, '#ffffff', [0.35, 3.95, -1.20], [Math.PI, 3.1, 0], [0.62, 2.25, 0.62], 0.88),
+        prepararPeca(cone6, '#ffffff', [-0.40, 3.90, 1.18], [Math.PI, 4.5, 0], [0.62, 2.25, 0.62], 0.88),
+      ]),
+    },
+    rocha_grande: {
+      ehPequeno: false,
+      tingirRigido: true,
+      rigido: unir([
+        prepararPeca(dode, '#ffffff', [0, 0.46, 0], [0.15, 0.5, -0.1], [0.76, 0.58, 0.72], 0.88),
+        prepararPeca(dode, '#ffffff', [-0.44, 0.28, 0.26], [-0.2, 1.6, 0.15], [0.46, 0.36, 0.42], 0.78),
+        prepararPeca(dode, '#ffffff', [0.42, 0.26, -0.22], [0.1, 2.4, -0.2], [0.44, 0.34, 0.40], 0.74),
+      ]),
+    },
+    veio_carvao: {
+      ehPequeno: false,
+      rigido: unir([
+        prepararPeca(dode, '#616770', [0, 0.36, 0], [0.12, 0.4, -0.1], [0.62, 0.46, 0.58], 0.80),
+        prepararPeca(dode, '#4f545c', [-0.32, 0.22, 0.20], [-0.1, 1.3, 0.2], [0.36, 0.28, 0.34], 0.72),
+        // Veios escuros brilhantes de carvão mineral
+        prepararPeca(ico0, '#1e2128', [0.18, 0.44, 0.24], [0.2, 0.6, 0.1], [0.19, 0.16, 0.18], 0.92),
+        prepararPeca(ico0, '#272c36', [-0.20, 0.38, -0.16], [0.4, 1.8, 0.3], [0.18, 0.15, 0.17], 0.90),
+        prepararPeca(ico0, '#1a1d24', [0.05, 0.56, -0.05], [0.1, 2.5, 0.2], [0.16, 0.14, 0.16], 0.95),
+      ]),
+    },
+    veio_cobre: {
+      ehPequeno: false,
+      rigido: unir([
+        prepararPeca(dode, '#6e6a65', [0, 0.38, 0], [0.15, 0.8, -0.1], [0.64, 0.48, 0.60], 0.82),
+        prepararPeca(dode, '#5c5854', [0.30, 0.22, -0.18], [-0.1, 1.9, 0.2], [0.36, 0.28, 0.34], 0.74),
+        // Cristais e veios de cobre alaranjado com pátina verde
+        prepararPeca(ico0, '#e67e36', [0.18, 0.46, 0.24], [0.3, 0.7, 0.2], [0.18, 0.16, 0.17], 0.96),
+        prepararPeca(ico0, '#cf6729', [-0.24, 0.36, 0.14], [0.2, 1.6, 0.4], [0.17, 0.15, 0.16], 0.94),
+        prepararPeca(ico0, '#52a384', [-0.04, 0.56, -0.08], [0.4, 0.4, 0.1], [0.14, 0.12, 0.14], 0.90),
+        prepararPeca(ico0, '#f29b4b', [0.26, 0.32, -0.14], [0.1, 1.2, 0.3], [0.15, 0.13, 0.14], 0.95),
+      ]),
+    },
+    veio_ferro: {
+      ehPequeno: false,
+      rigido: unir([
+        prepararPeca(dode, '#5a606b', [0, 0.44, 0], [0.18, 0.3, -0.12], [0.68, 0.54, 0.64], 0.82),
+        prepararPeca(dode, '#494e57', [-0.34, 0.24, 0.22], [-0.2, 1.4, 0.1], [0.38, 0.30, 0.36], 0.74),
+        // Veios metálicos aço-prata e ferrugem de ferro
+        prepararPeca(ico0, '#c2cfde', [0.16, 0.52, 0.26], [0.3, 0.9, 0.2], [0.20, 0.17, 0.19], 0.98),
+        prepararPeca(ico0, '#9fb0c4', [-0.24, 0.42, 0.10], [0.2, 1.8, 0.3], [0.18, 0.15, 0.17], 0.95),
+        prepararPeca(ico0, '#d8e3f0', [-0.06, 0.64, -0.08], [0.5, 0.2, 0.1], [0.18, 0.15, 0.16], 1.00),
+        prepararPeca(ico0, '#8f5236', [0.28, 0.32, -0.15], [0.1, 1.5, 0.2], [0.15, 0.13, 0.14], 0.88),
+      ]),
+    },
+    arbusto_espinhos: {
+      ehPequeno: true,
+      rigido: unir([
+        // Ramos escuros entrelaçados com espinhos visíveis e pequenas bagas rubras
+        prepararPeca(ico1, '#263b22', [0, 0.36, 0], [0.1, 0.4, 0], [0.58, 0.42, 0.58], 0.88),
+        prepararPeca(ico1, '#1e301b', [0.30, 0.26, 0.22], [0.2, 1.5, 0], [0.38, 0.30, 0.38], 0.82),
+        prepararPeca(ico1, '#1e301b', [-0.28, 0.28, -0.20], [-0.1, 2.3, 0], [0.36, 0.28, 0.36], 0.82),
+        // Espinhos claros pontiagudos saindo da moita
+        prepararPeca(cone6, '#c7b88b', [0.36, 0.52, 0.18], [0.6, 0.2, -0.8], [0.06, 0.30, 0.06], 0.95),
+        prepararPeca(cone6, '#c7b88b', [-0.34, 0.50, 0.22], [0.5, 1.1, 0.7], [0.06, 0.28, 0.06], 0.95),
+        prepararPeca(cone6, '#c7b88b', [0.12, 0.62, -0.32], [-0.7, 0.4, -0.2], [0.06, 0.28, 0.06], 0.95),
+        prepararPeca(cone6, '#c7b88b', [-0.18, 0.58, -0.28], [-0.6, -0.5, 0.6], [0.06, 0.28, 0.06], 0.95),
+        // Bagas rubras medicinais
+        prepararPeca(ico0, '#d93848', [0.18, 0.46, 0.34], [0, 0, 0], [0.075, 0.075, 0.075], 0.98),
+        prepararPeca(ico0, '#d93848', [-0.22, 0.42, 0.28], [0, 0, 0], [0.070, 0.070, 0.070], 0.98),
+      ]),
+    },
   };
 
   ico0.dispose();
@@ -657,6 +764,7 @@ export class GerenciadorProps {
         }
 
         const im = new THREE.InstancedMesh(geo, mat, qtd);
+        im.userData.propTipo = lote.tipo;
         for (let i = 0; i < qtd; i++) {
           const o = i * 9;
           _dummy.position.set(dados[o], dados[o + 1], dados[o + 2]);
@@ -779,6 +887,7 @@ export class GerenciadorProps {
           geo.setAttribute('aVento', new THREE.InstancedBufferAttribute(ventos, 1));
         }
         const im = new THREE.InstancedMesh(geo, mat, qtd);
+        im.userData.propTipo = lote.tipo;
         for (let i = 0; i < qtd; i++) {
           const o = i * 9;
           _dummy.position.set(dados[o], dados[o + 1], dados[o + 2]);

@@ -94,21 +94,31 @@ function resolverModelo(itemId: TipoItemId | null): ModeloArma {
     case 'adaga_ferro':
       return 'adaga';
     case 'espada':
+    case 'espada_cobre':
     case 'espada_ferro':
       return 'espada';
     case 'machado_pedra':
+    case 'machado_cobre':
+    case 'machado_ferro':
       return 'machado_pedra';
     case 'pa_madeira':
       return 'pa_madeira';
     case 'pederneira_pedra':
       return 'pederneira_pedra';
+    case 'picareta_pedra':
     case 'martelo_pedra':
       return 'martelo_pedra';
+    case 'picareta_cobre':
+    case 'picareta_ferro':
+    case 'martelo_cobre':
     case 'martelo_ferro':
       return 'martelo_ferro';
+    case 'foice_pedra':
+    case 'foice_cobre':
     case 'foice_ferro':
       return 'foice_ferro';
     case 'lanca_madeira':
+    case 'lanca_cobre':
       return 'lanca_madeira';
     case 'lanca_militar':
       return 'lanca_militar';

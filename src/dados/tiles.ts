@@ -470,6 +470,9 @@ export const TIPOS_ARVORE_PROP = new Set<TipoProp>([
   'baoba',
   'cipreste',
   'arvore_morta',
+  'arvore_nobre',
+  'arvore_outonal',
+  'arvore_salgueiro',
 ]);
 
 /** Indica se a definição de tile usa um prop de árvore sujeito à densidade N×N. */
