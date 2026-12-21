@@ -58,12 +58,12 @@ export interface AmostraCampoRio {
   atracaoVale: number;
 }
 
-const F_PRINCIPAL = 0.0048;
-const F_AFLUENTE = 0.0112;
-const F_WARP_LONGO = 0.0036;
-const F_WARP_CURVAS = 0.0135;
-const F_LARGURA = 0.0085;
-const F_DETALHE = 0.052;
+const F_PRINCIPAL = 0.0030;
+const F_AFLUENTE = 0.0072;
+const F_WARP_LONGO = 0.0028;
+const F_WARP_CURVAS = 0.0105;
+const F_LARGURA = 0.0075;
+const F_DETALHE = 0.036;
 
 function avaliarCampoPrincipal(
   ctx: ContextoCampoRios,
@@ -71,11 +71,11 @@ function avaliarCampoPrincipal(
   gz: number,
 ): number {
   // Baixa frequência: grandes meandros globais
-  const w1x = ctx.ruidoWarpLongoX.fbmSigned(gx * F_WARP_LONGO, gz * F_WARP_LONGO, 2, 2.0, 0.5) * 44.0;
-  const w1z = ctx.ruidoWarpLongoZ.fbmSigned(gx * F_WARP_LONGO + 19.3, gz * F_WARP_LONGO - 11.7, 2, 2.0, 0.5) * 44.0;
-  // Média frequência: curvas naturais
-  const w2x = ctx.ruidoWarpCurvasX.fbmSigned(gx * F_WARP_CURVAS - 7.1, gz * F_WARP_CURVAS + 5.4, 2, 2.0, 0.5) * 12.5;
-  const w2z = ctx.ruidoWarpCurvasZ.fbmSigned(gx * F_WARP_CURVAS + 13.8, gz * F_WARP_CURVAS - 9.2, 2, 2.0, 0.5) * 12.5;
+  const w1x = ctx.ruidoWarpLongoX.fbmSigned(gx * F_WARP_LONGO, gz * F_WARP_LONGO, 2, 2.0, 0.5) * 48.0;
+  const w1z = ctx.ruidoWarpLongoZ.fbmSigned(gx * F_WARP_LONGO + 19.3, gz * F_WARP_LONGO - 11.7, 2, 2.0, 0.5) * 48.0;
+  // Média frequência: curvas naturais suaves
+  const w2x = ctx.ruidoWarpCurvasX.fbmSigned(gx * F_WARP_CURVAS - 7.1, gz * F_WARP_CURVAS + 5.4, 2, 2.0, 0.5) * 11.0;
+  const w2z = ctx.ruidoWarpCurvasZ.fbmSigned(gx * F_WARP_CURVAS + 13.8, gz * F_WARP_CURVAS - 9.2, 2, 2.0, 0.5) * 11.0;
   return ctx.ruidoPrincipal.fbmSigned((gx + w1x + w2x) * F_PRINCIPAL, (gz + w1z + w2z) * F_PRINCIPAL, 2, 2.0, 0.5);
 }
 
@@ -84,8 +84,8 @@ function avaliarCampoAfluente(
   gx: number,
   gz: number,
 ): number {
-  const wx = ctx.ruidoWarpCurvasX.fbmSigned(gx * 0.016 + 31.2, gz * 0.016 - 17.5, 2, 2.0, 0.5) * 9.5;
-  const wz = ctx.ruidoWarpCurvasZ.fbmSigned(gx * 0.016 - 23.4, gz * 0.016 + 41.1, 2, 2.0, 0.5) * 9.5;
+  const wx = ctx.ruidoWarpCurvasX.fbmSigned(gx * 0.013 + 31.2, gz * 0.013 - 17.5, 2, 2.0, 0.5) * 8.5;
+  const wz = ctx.ruidoWarpCurvasZ.fbmSigned(gx * 0.013 - 23.4, gz * 0.013 + 41.1, 2, 2.0, 0.5) * 8.5;
   return ctx.ruidoAfluente.fbmSigned((gx + wx) * F_AFLUENTE, (gz + wz) * F_AFLUENTE, 2, 2.0, 0.5);
 }
 
@@ -116,69 +116,62 @@ export function avaliarCampoRio(
     };
   }
 
-  // Escala do usuário: mais rios => canais ligeiramente mais largos e rede de afluentes mais ativa
-  const fatorQtd = clamp(0.75 + numRios * 0.06, 0.78, 1.42);
+  // Escala moderada do usuário para evitar saturação excessiva de rios pelo mapa
+  const fatorQtd = clamp(0.65 + numRios * 0.04, 0.65, 1.15);
 
-  // Montanhas muito altas funcionam como divisores de bacias hidrográficas
-  const fatorDivisor = 1.0 - smoothstep(24.0, 44.0, envelopeBlocos);
+  // Encostas altas e montanhas atuam como divisores de bacias (evita rios cortando penhascos íngremes)
+  const fatorDivisor = 1.0 - smoothstep(14.0, 28.0, envelopeBlocos);
 
-  // Rios alargam naturalmente perto da costa (foz/estuário) e estreitam no interior
-  const fatorCosta = margemCosta >= 0 ? 1.0 + (1.0 - smoothstep(0.0, 36.0, margemCosta)) * 0.55 : 1.55;
+  // Rios alargam suavemente perto da costa (foz/estuário) e mantêm largura contínua no interior
+  const fatorCosta = margemCosta >= 0 ? 1.0 + (1.0 - smoothstep(0.0, 32.0, margemCosta)) * 0.45 : 1.45;
 
-  // Variação orgânica de largura + alta frequência para irregularidade das margens
+  // Variação de largura apenas em baixa frequência para não estrangular o canal em poças soltas de 1-2 tiles
   const nLarg = ctx.ruidoLargura.fbm(gx * F_LARGURA + 4.3, gz * F_LARGURA - 8.1, 2, 2.0, 0.5);
   const nDet = ctx.ruidoDetalheMargem.fbmSigned(gx * F_DETALHE - 11.4, gz * F_DETALHE + 6.7, 2, 2.0, 0.5);
-  const larguraMod = clamp(0.78 + nLarg * 0.52 + nDet * 0.14, 0.58, 1.48);
+  const larguraMod = clamp(0.84 + nLarg * 0.40, 0.78, 1.26);
 
   const valMain = avaliarCampoPrincipal(ctx, gx, gz);
   const dMain = Math.abs(valMain);
 
-  // Limiar em espaço de ruído (canal do rio principal ~3–7 tiles; vale amplo ~22–34 tiles)
-  const canalMain = (0.024 + 0.011 * fatorCosta) * fatorQtd * larguraMod * (0.35 + 0.65 * fatorDivisor);
-  const valeMain = (0.145 + 0.03 * fatorCosta) * fatorQtd * lerp(0.85, 1.15, nLarg);
-  const margemMain = canalMain + 0.032 * fatorQtd;
+  // Limiar em espaço de ruído calibrado para rios bem espaçados e contínuos (~2%–4% da terra)
+  const canalMain = (0.0135 + 0.0055 * fatorCosta) * fatorQtd * larguraMod * (0.55 + 0.45 * fatorDivisor);
+  const valeMain = (0.115 + 0.025 * fatorCosta) * fatorQtd * lerp(0.9, 1.12, nLarg) + nDet * 0.004;
+  const margemMain = canalMain + 0.028 * fatorQtd;
 
-  const infValeMain = fatorDivisor > 0.02
+  const infValeMain = fatorDivisor > 0.04
     ? (1.0 - smoothstep(canalMain, valeMain, dMain)) * fatorDivisor
     : 0;
-  const infCanalMain = fatorDivisor > 0.12 && dMain < canalMain
+  const infCanalMain = fatorDivisor > 0.25 && dMain < canalMain
     ? clamp(1.0 - dMain / Math.max(0.001, canalMain), 0, 1)
     : 0;
-  const infMargemMain = fatorDivisor > 0.08
+  const infMargemMain = fatorDivisor > 0.12
     ? (1.0 - smoothstep(canalMain * 0.85, margemMain, dMain)) * fatorDivisor
     : 0;
 
-  // Afluentes (rios menores que nascem nas encostas/vales e deságuam nos rios maiores)
-  // Suprimidos em deserto puro (bioma 3) e longe de qualquer bacia úmida
-  const permiteAfluente = bioma !== 3 && fatorDivisor > 0.15 && envelopeBlocos < 34;
+  // Afluentes raros e somente próximos a bacias de rios principais (sem teia de córregos por todo o continente)
+  const permiteAfluente = bioma !== 3 && fatorDivisor > 0.35 && envelopeBlocos < 22;
   let infValeTrib = 0;
   let infCanalTrib = 0;
   let infMargemTrib = 0;
 
   if (permiteAfluente) {
-    // Máscara de bacia: afluentes ficam mais fortes perto de grandes vales ou planícies médias
-    const pesoBaciaTrib = clamp(
-      smoothstep(0.0, 0.34, 1.0 - smoothstep(0.0, 0.42, dMain)) * 0.85 +
-        (envelopeBlocos >= 4 && envelopeBlocos <= 26 ? 0.38 : 0.12),
-      0,
-      1,
-    );
-    if (pesoBaciaTrib > 0.18) {
+    const pesoBaciaTrib = 1.0 - smoothstep(0.02, 0.26, dMain);
+    if (pesoBaciaTrib > 0.35) {
       const valTrib = avaliarCampoAfluente(ctx, gx, gz);
       const dTrib = Math.abs(valTrib);
-      const canalTrib = 0.0175 * fatorQtd * clamp(0.82 + nDet * 0.22, 0.65, 1.25) * pesoBaciaTrib;
-      const valeTrib = 0.092 * fatorQtd * pesoBaciaTrib;
-      const margemTrib = canalTrib + 0.024 * fatorQtd;
+      const canalTrib = 0.0115 * fatorQtd * pesoBaciaTrib * larguraMod;
+      const valeTrib = 0.068 * fatorQtd * pesoBaciaTrib;
+      const margemTrib = canalTrib + 0.020 * fatorQtd;
 
       infValeTrib = (1.0 - smoothstep(canalTrib, valeTrib, dTrib)) * fatorDivisor * pesoBaciaTrib;
-      if (dTrib < canalTrib && canalTrib > 0.006) {
+      if (dTrib < canalTrib && canalTrib > 0.0075) {
         infCanalTrib = clamp(1.0 - dTrib / canalTrib, 0, 1);
       }
       infMargemTrib = (1.0 - smoothstep(canalTrib * 0.85, margemTrib, dTrib)) * fatorDivisor * pesoBaciaTrib;
     }
   }
 
-  const ehRioPrincipal = infCanalMain > 0.0 && fatorDivisor > 0.12;
+  const ehRioPrincipal = infCanalMain > 0.0 && fatorDivisor > 0.25;
   const ehAfluente = !ehRioPrincipal && infCanalTrib > 0.0 && permiteAfluente;
 
   const influenciaVale = Math.max(infValeMain, infValeTrib * 0.88);

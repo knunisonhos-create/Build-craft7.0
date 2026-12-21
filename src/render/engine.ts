@@ -545,9 +545,16 @@ export class EngineIlha {
       this.matAgua,
       (lotes, sombras) => this.props.criarGrupoPropsChunk(lotes, sombras),
       {
-        criarGramaChunk: (dados, seedNum) => this.coberturaGrama.criarMeshChunkStreaming(dados, seedNum),
+        criarGramaChunk: (chave, dados, seedNum, ox, oz, nivelMar, tamanhoPlanicies) =>
+          this.coberturaGrama.criarMeshChunkStreaming(chave, dados, seedNum, ox, oz, nivelMar, tamanhoPlanicies),
+        criarRecursosChunk: (chave, dados, lotesProps, ox, oz, seedNum, nivelMar, tamanhoPlanicies) =>
+          this.recursosChao.criarGrupoRecursosChunk(chave, dados, lotesProps, ox, oz, seedNum, nivelMar, tamanhoPlanicies),
         aoCarregarPropsChunk: (chave, lotes, ox, oz) => this.colisaoProps.registrarChunk(chave, lotes, ox, oz),
-        aoRemoverChunk: (chave) => this.colisaoProps.removerGrupo(chave),
+        aoRemoverChunk: (chave) => {
+          this.colisaoProps.removerGrupo(chave);
+          this.coberturaGrama.removerChunk(chave);
+          this.recursosChao.removerChunk(chave);
+        },
       },
     );
     this.scene.add(this.streaming.grupo);

@@ -1215,7 +1215,18 @@ export function construirMalhaChunk(
             const pisoMinLajes = Math.max(minDropLaje + 0.5, maxBedLaje + 0.35);
             hFinal = Math.max(pisoMinLajes, Math.min(hMedia, hMedia - rebaixoCrista));
           }
-          cantosAguaH[idxs[s] * 4 + cornerSlot[s]] = hFinal * alturaDegrau;
+          // Contenção estrita na malha: impede que vértices de água fiquem flutuando acima de cantos secos adjacentes
+          let yFinal = hFinal * alturaDegrau;
+          let minDryCornerY = Infinity;
+          for (let m = 0; m < 4; m++) {
+            if (w[m]) continue;
+            const dryY = cantosH[idxs[m] * 4 + cornerSlot[m]];
+            if (dryY < minDryCornerY) minDryCornerY = dryY;
+          }
+          if (minDryCornerY < Infinity && yFinal > minDryCornerY) {
+            yFinal = minDryCornerY;
+          }
+          cantosAguaH[idxs[s] * 4 + cornerSlot[s]] = yFinal;
         }
       }
     }

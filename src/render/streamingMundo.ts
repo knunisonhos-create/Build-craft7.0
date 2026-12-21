@@ -72,6 +72,7 @@ interface EntradaChunk {
   malhaTerreno: THREE.Mesh | null;
   malhaAgua: THREE.Mesh | null;
   malhaGrama: THREE.InstancedMesh | null;
+  grupoRecursos: THREE.Group | null;
   grupoProps: THREE.Group | null;
   propsDisposables: THREE.BufferGeometry[];
   pendenteTerreno: BufferChunkTerreno | null;
@@ -221,7 +222,25 @@ export class StreamingMundo {
       sombras: boolean,
     ) => { grupo: THREE.Group; disposables: THREE.BufferGeometry[] },
     private readonly callbacksMundo?: {
-      criarGramaChunk?: (dados: DadosChunkPuro, seedNum: number) => THREE.InstancedMesh | null;
+      criarGramaChunk?: (
+        chave: string,
+        dados: DadosChunkPuro,
+        seedNum: number,
+        offsetX: number,
+        offsetZ: number,
+        nivelMar: number,
+        tamanhoPlanicies: number,
+      ) => THREE.InstancedMesh | null;
+      criarRecursosChunk?: (
+        chave: string,
+        dados: DadosChunkPuro,
+        lotesProps: LotePropInstancias[] | null,
+        offsetX: number,
+        offsetZ: number,
+        seedNum: number,
+        nivelMar: number,
+        tamanhoPlanicies: number,
+      ) => THREE.Group | null;
       aoCarregarPropsChunk?: (chave: string, lotes: LotePropInstancias[], offsetX: number, offsetZ: number) => void;
       aoRemoverChunk?: (chave: string) => void;
     },
@@ -406,6 +425,15 @@ export class StreamingMundo {
       c.malhaGrama = null;
       this.geometriasVivas = Math.max(0, this.geometriasVivas - 1);
     }
+    if (c.grupoRecursos) {
+      this.grupo.remove(c.grupoRecursos);
+      c.grupoRecursos.traverse((obj) => {
+        if (obj instanceof THREE.InstancedMesh) {
+          obj.dispose();
+        }
+      });
+      c.grupoRecursos = null;
+    }
     if (c.grupoProps) {
       this.grupo.remove(c.grupoProps);
       c.grupoProps.traverse((obj) => {
@@ -420,11 +448,11 @@ export class StreamingMundo {
       c.grupoProps = null;
       c.propsDisposables = [];
     }
+    this.callbacksMundo?.aoRemoverChunk?.(c.chave);
     if (limparPendentes) {
       c.pendenteTerreno = null;
       c.pendenteAgua = null;
       c.pendenteProps = null;
-      this.callbacksMundo?.aoRemoverChunk?.(c.chave);
     }
   }
 
@@ -624,6 +652,7 @@ export class StreamingMundo {
             malhaTerreno: null,
             malhaAgua: null,
             malhaGrama: null,
+            grupoRecursos: null,
             grupoProps: null,
             propsDisposables: [],
             pendenteTerreno: null,
@@ -723,8 +752,9 @@ export class StreamingMundo {
       if (entrada.malhaTerreno) entrada.malhaTerreno.visible = true;
       if (entrada.malhaAgua) entrada.malhaAgua.visible = true;
       if (entrada.grupoProps) entrada.grupoProps.visible = dist <= raioProps;
-        if (entrada.malhaGrama) entrada.malhaGrama.visible = dist <= raioGrama;
-      }
+      if (entrada.grupoRecursos) entrada.grupoRecursos.visible = dist <= raioProps;
+      if (entrada.malhaGrama) entrada.malhaGrama.visible = dist <= raioGrama;
+    }
 
       if (this.fila.length > 1) {
         this.fila.sort((a, b) => a.prioridade - b.prioridade);
@@ -895,14 +925,37 @@ export class StreamingMundo {
 
       if (entrada.lodAtual === 1 && entrada.dados && this.callbacksMundo?.criarGramaChunk) {
         const meshGrama = this.callbacksMundo.criarGramaChunk(
+          entrada.chave,
           entrada.dados,
           hashSeed(this.seedAtual) ^ 0x51a7c3d1,
+          this.offsetMundoX,
+          this.offsetMundoZ,
+          this.parametros?.nivelMar ?? 0.2,
+          this.parametros?.tamanhoPlanicies ?? 0.35,
         );
         if (meshGrama) {
           meshGrama.visible = dist <= raioGramaUpload;
           entrada.malhaGrama = meshGrama;
           this.grupo.add(meshGrama);
           this.geometriasVivas++;
+        }
+      }
+
+      if (entrada.lodAtual === 1 && entrada.dados && this.callbacksMundo?.criarRecursosChunk) {
+        const grupoRec = this.callbacksMundo.criarRecursosChunk(
+          entrada.chave,
+          entrada.dados,
+          entrada.pendenteProps,
+          this.offsetMundoX,
+          this.offsetMundoZ,
+          hashSeed(this.seedAtual),
+          this.parametros?.nivelMar ?? 0.2,
+          this.parametros?.tamanhoPlanicies ?? 0.35,
+        );
+        if (grupoRec) {
+          grupoRec.visible = dist <= raioPropsUpload;
+          entrada.grupoRecursos = grupoRec;
+          this.grupo.add(grupoRec);
         }
       }
 

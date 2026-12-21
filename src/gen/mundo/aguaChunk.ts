@@ -131,7 +131,7 @@ export interface ResultadoAguaChunk {
 
 const DX4 = [1, -1, 0, 0];
 const DZ4 = [0, 0, 1, -1];
-const CELULA_NASCENTE = 36;
+const CELULA_NASCENTE = 64;
 const MAX_PASSOS_RIO = 72;
 const PROF_CANAL_LAJES = 2;
 const MAX_CACHE_NASCENTES = 256;
@@ -151,7 +151,7 @@ function gerarRioNascenteMacro(
   seedNum: number,
   amostrar: (gx: number, gz: number) => AmostraMacroAgua,
 ): RioNascente | null {
-  const chance = clamp(0.45 + numRios * 0.05, 0.45, 0.96);
+  const chance = clamp(0.28 + numRios * 0.03, 0.25, 0.62);
   const hSpawn = hash2D(mx * 13 + 7, mz * 17 + 11, (seedNum ^ 0x6c8e9cf5) >>> 0);
   if (hSpawn > chance) return null;
 
@@ -820,29 +820,50 @@ export function calcularAguaChunkHalo(
     }
   }
 
-  // 5b. Contenção de margem cardinal e diagonal em encostas (raio = 1)
+  // 5b. Contenção de margem cardinal e diagonal em encostas e remoção de pontas sobre penhascos (raio = 1)
   const aguaPos5b = new Int16Array(aguaLajes);
+  const tipoPos5b = new Uint8Array(tipoAgua);
   for (let lz = 1; lz < dim - 1; lz++) {
     const row = lz * dim;
     for (let lx = 1; lx < dim - 1; lx++) {
       const i = row + lx;
-      const ta = tipoAgua[i];
+      const ta = tipoPos5b[i];
       if (ta !== AGUA_RIO && ta !== AGUA_LAGOA && ta !== AGUA_OASIS) continue;
       let minVizSeco = Number.POSITIVE_INFINITY;
       for (let d = 0; d < 4; d++) {
         const ni = i + DX4[d] + DZ4[d] * dim;
-        if (tipoAgua[ni] === AGUA_NENHUMA && lajes[ni] < minVizSeco) {
+        if (tipoPos5b[ni] === AGUA_NENHUMA && lajes[ni] < minVizSeco) {
           minVizSeco = lajes[ni];
         }
       }
+      let penhascoDiag = false;
       for (const [ox, oz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
         const ni = (lz + oz) * dim + (lx + ox);
-        if (tipoAgua[ni] !== AGUA_NENHUMA) continue;
+        if (tipoPos5b[ni] !== AGUA_NENHUMA) continue;
         const lDiag = lajes[ni];
-        if (lDiag <= aguaPos5b[i] && aguaPos5b[i] - lDiag <= LIMITE_RAMPA) {
-          const alvo = lDiag - 1;
-          if (alvo < minVizSeco) minVizSeco = alvo;
+        if (lDiag < aguaPos5b[i]) {
+          if (aguaPos5b[i] - lDiag <= LIMITE_RAMPA) {
+            const alvo = lDiag - 1;
+            if (alvo < minVizSeco) minVizSeco = alvo;
+          } else {
+            penhascoDiag = true;
+          }
         }
+      }
+      // Se um tile de água encostar diagonalmente num penhasco seco muito mais baixo (> LIMITE_RAMPA),
+      // remove o tile saliente para não gerar lâmina de água flutuando fora da encosta.
+      if (penhascoDiag && ta === AGUA_RIO && !ehNascente[i]) {
+        tipoAgua[i] = AGUA_NENHUMA;
+        aguaLajes[i] = -1;
+        let maxVizAgua = 0;
+        for (let d = 0; d < 4; d++) {
+          const ni = i + DX4[d] + DZ4[d] * dim;
+          if (tipoPos5b[ni] !== AGUA_NENHUMA && aguaPos5b[ni] > maxVizAgua) {
+            maxVizAgua = aguaPos5b[ni];
+          }
+        }
+        if (maxVizAgua > lajes[i]) lajes[i] = maxVizAgua;
+        continue;
       }
       const contido = conterNivelAguaPorMargem(aguaPos5b[i], minVizSeco);
       if (contido < aguaLajes[i]) {
@@ -851,47 +872,78 @@ export function calcularAguaChunkHalo(
     }
   }
 
-  // 5c + 5d. Remove picos isolados de água e micro-poças 1×1 isoladas (raio = 1, leitura em snapshot)
-  const aguaSnap5c = new Int16Array(aguaLajes);
-  const tipoSnap5c = new Uint8Array(tipoAgua);
-  for (let lz = 1; lz < dim - 1; lz++) {
-    const row = lz * dim;
-    for (let lx = 1; lx < dim - 1; lx++) {
-      const i = row + lx;
-      const ta = tipoSnap5c[i];
-      if (ta !== AGUA_RIO && ta !== AGUA_LAGOA && ta !== AGUA_OASIS) continue;
-      let maxVizAgua = -1;
-      let contVizAgua = 0;
-      for (let d = 0; d < 4; d++) {
-        const ni = i + DX4[d] + DZ4[d] * dim;
-        const taV = tipoSnap5c[ni];
-        if (taV === AGUA_NENHUMA) continue;
-        const hV = taV === AGUA_MAR || taV === AGUA_FOZ ? 0 : aguaSnap5c[ni];
-        if (hV > maxVizAgua) maxVizAgua = hV;
-        contVizAgua++;
-      }
-      const ehEsporaoLago = contVizAgua <= 1 && (ta === AGUA_LAGOA || ta === AGUA_OASIS);
-      if ((contVizAgua === 0 && !ehNascente[i]) || ehEsporaoLago) {
-        tipoAgua[i] = AGUA_NENHUMA;
-        aguaLajes[i] = -1;
-        let minSeco = Number.POSITIVE_INFINITY;
+  // 5c + 5d. Remove picos isolados, poças soltas de 1–2 tiles e esporões laterais de 1 tile (raio = 2 no total)
+  const limparPoçasSoltas = () => {
+    const tipoSnap = new Uint8Array(tipoAgua);
+    const aguaSnap = new Int16Array(aguaLajes);
+    const deg4 = new Uint8Array(n);
+    for (let lz = 1; lz < dim - 1; lz++) {
+      const row = lz * dim;
+      for (let lx = 1; lx < dim - 1; lx++) {
+        const i = row + lx;
+        if (tipoSnap[i] === AGUA_NENHUMA) continue;
+        let c = 0;
         for (let d = 0; d < 4; d++) {
-          const nIdx = i + DX4[d] + DZ4[d] * dim;
-          if (tipoSnap5c[nIdx] === AGUA_NENHUMA && lajes[nIdx] < minSeco) {
-            minSeco = lajes[nIdx];
-          }
+          if (tipoSnap[i + DX4[d] + DZ4[d] * dim] !== AGUA_NENHUMA) c++;
         }
-        if (minSeco !== Number.POSITIVE_INFINITY && lajes[i] < minSeco) {
-          lajes[i] = minSeco;
-        }
-        continue;
-      }
-      const hNivel = nivelSemPicoIsolado(aguaSnap5c[i], maxVizAgua, contVizAgua);
-      if (hNivel < aguaLajes[i]) {
-        aguaLajes[i] = hNivel;
+        deg4[i] = c;
       }
     }
-  }
+    for (let lz = 2; lz < dim - 2; lz++) {
+      const row = lz * dim;
+      for (let lx = 2; lx < dim - 2; lx++) {
+        const i = row + lx;
+        const ta = tipoSnap[i];
+        if (ta !== AGUA_RIO && ta !== AGUA_LAGOA && ta !== AGUA_OASIS) continue;
+        let maxVizAgua = -1;
+        let soleNb = -1;
+        let contVizAgua = 0;
+        for (let d = 0; d < 4; d++) {
+          const ni = i + DX4[d] + DZ4[d] * dim;
+          const taV = tipoSnap[ni];
+          if (taV === AGUA_NENHUMA) continue;
+          const hV = taV === AGUA_MAR || taV === AGUA_FOZ ? 0 : aguaSnap[ni];
+          if (hV > maxVizAgua) maxVizAgua = hV;
+          soleNb = ni;
+          contVizAgua++;
+        }
+        const ehPoca1 = contVizAgua === 0 && !ehNascente[i];
+        const ehEsporaoLago = contVizAgua <= 1 && (ta === AGUA_LAGOA || ta === AGUA_OASIS);
+        // Remove poças isoladas de 2 tiles (ambos deg4 === 1) e esporões soltos laterais de rio (deg4 === 1 colado em rio largo deg4 >= 3)
+        const ehPoca2 = contVizAgua === 1 && !ehNascente[i] && soleNb >= 0 && deg4[soleNb] <= 1;
+        const ehEsporaoRio =
+          contVizAgua === 1 &&
+          ta === AGUA_RIO &&
+          !ehNascente[i] &&
+          soleNb >= 0 &&
+          tipoSnap[soleNb] === AGUA_RIO &&
+          deg4[soleNb] >= 3;
+        if (ehPoca1 || ehEsporaoLago || ehPoca2 || ehEsporaoRio) {
+          tipoAgua[i] = AGUA_NENHUMA;
+          aguaLajes[i] = -1;
+          let minSeco = Number.POSITIVE_INFINITY;
+          let maxVizAguaNivel = 0;
+          for (let d = 0; d < 4; d++) {
+            const nIdx = i + DX4[d] + DZ4[d] * dim;
+            if (tipoSnap[nIdx] === AGUA_NENHUMA) {
+              if (lajes[nIdx] < minSeco) minSeco = lajes[nIdx];
+            } else if (aguaSnap[nIdx] > maxVizAguaNivel) {
+              maxVizAguaNivel = aguaSnap[nIdx];
+            }
+          }
+          const piso = minSeco !== Number.POSITIVE_INFINITY ? minSeco : lajes[i];
+          const alvoTerra = Math.max(piso, maxVizAguaNivel);
+          if (lajes[i] < alvoTerra) lajes[i] = alvoTerra;
+          continue;
+        }
+        const hNivel = nivelSemPicoIsolado(aguaSnap[i], maxVizAgua, contVizAgua);
+        if (hNivel < aguaLajes[i]) {
+          aguaLajes[i] = hNivel;
+        }
+      }
+    }
+  };
+  limparPoçasSoltas();
 
   const nivelarSecoesRio = (alcance: number) => {
     const aguaSnap = new Int16Array(aguaLajes);
@@ -1045,10 +1097,10 @@ export function calcularAguaChunkHalo(
     }
   };
 
-  // Orçamento estrito para H=32 (terreno=13 + 5b=1 + 5c5d=1 + 5f_sec=1 + 5f_patamar=1 + 5f_prop=12 + detecPatamar=2 -> raio 31 <= 31):
+  // Orçamento estrito para H=32 (terreno=13 + 5b=1 + 5c5d=2 + 5f_sec=1 + 5f_patamar=1 + 5f_prop=11 + detecPatamar=2 -> raio 31 <= 31):
   nivelarSecoesRio(1);
   nivelarPatamaresDiagonais();
-  propagarMonotonicidadeRio(12);
+  propagarMonotonicidadeRio(11);
 
   // Detecta patamares horizontais (>= 3 tiles cardinais conectados no mesmo nível) em trechos diagonais
   const ehHubPatamar = new Uint8Array(n);

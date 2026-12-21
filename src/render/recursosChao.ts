@@ -12,6 +12,7 @@ import { LISTA_TILES } from '../dados/tiles';
 import {
   avaliarAlturaNaSuperficie,
   calcularGeometriaTopTile,
+  calcularGeometriaTopTileHalo,
   criarGeometriaTopTileVazia,
   extrairDadosRelevoMapa,
 } from '../gen/relevoSuperficie';
@@ -20,6 +21,8 @@ import { hash2D, hashSeed } from '../gen/ruido';
 import {
   ALTURA_AGUA_MAR,
   ALTURA_LAJE,
+  TAMANHO_CHUNK,
+  type DadosChunkPuro,
   type LotePropInstancias,
   type ResultadoGeracaoWorker,
   type TipoProp,
@@ -37,7 +40,9 @@ interface ItemRecursoChao {
   id: number;
   subtipo: SubtipoRecursoChao;
   mesh: THREE.InstancedMesh;
+  grupoVis?: THREE.Group;
   instanceIdx: number;
+  chaveColeta: string;
   x: number;
   y: number;
   z: number;
@@ -180,7 +185,10 @@ export class RecursosChao {
   private readonly matGraveto: THREE.MeshStandardMaterial;
   private meshPedregulhos: THREE.InstancedMesh | null = null;
   private meshGravetos: THREE.InstancedMesh | null = null;
-  private itens: ItemRecursoChao[] = [];
+  private itens = new Map<number, ItemRecursoChao>();
+  private itensPorChunk = new Map<string, number[]>();
+  private coletadosChunk = new Set<string>();
+  private nextId = 1;
 
   constructor() {
     this.geoPedregulho = criarGeometriaPedregulho();
@@ -213,7 +221,19 @@ export class RecursosChao {
       this.meshGravetos.dispose();
       this.meshGravetos = null;
     }
-    this.itens = [];
+    this.itens.clear();
+    this.itensPorChunk.clear();
+    this.coletadosChunk.clear();
+    this.nextId = 1;
+  }
+
+  removerChunk(chave: string): void {
+    const ids = this.itensPorChunk.get(chave);
+    if (!ids) return;
+    for (let i = 0; i < ids.length; i++) {
+      this.itens.delete(ids[i]);
+    }
+    this.itensPorChunk.delete(chave);
   }
 
   carregarMapa(mapa: ResultadoGeracaoWorker, lotesCena: LotePropInstancias[]): void {
@@ -369,11 +389,13 @@ export class RecursosChao {
         _cor.set(it.cor);
         im.setColorAt(i, _cor);
 
-        this.itens.push({
-          id: this.itens.length,
+        const id = this.nextId++;
+        this.itens.set(id, {
+          id,
           subtipo,
           mesh: im,
           instanceIdx: i,
+          chaveColeta: `j:${subtipo}:${i}`,
           x: it.x,
           y: it.y,
           z: it.z,
@@ -395,13 +417,230 @@ export class RecursosChao {
     this.meshGravetos = montar('madeira', this.geoGraveto, this.matGraveto, posGravetos);
   }
 
+  /**
+   * Cria pedras pequenas e gravetos coletáveis para um chunk infinito em streaming.
+   * As malhas ficam em coordenadas de mundo (pois `streaming.grupo` aplica o offset),
+   * enquanto os alvos de mira são indexados em coordenadas de cena (+offsetX, +offsetZ).
+   */
+  criarGrupoRecursosChunk(
+    chave: string,
+    dados: DadosChunkPuro,
+    lotesProps: LotePropInstancias[] | null,
+    offsetX: number,
+    offsetZ: number,
+    seedNum: number,
+    nivelMar = 0.2,
+    tamanhoPlanicies = 0.35,
+  ): THREE.Group | null {
+    this.removerChunk(chave);
+
+    const { cx, cz, tile, bioma, tipoAgua } = dados;
+    const origX = cx * TAMANHO_CHUNK;
+    const origZ = cz * TAMANHO_CHUNK;
+    const seedRec = seedNum ^ 0x73b91a45;
+
+    const haloRef = {
+      dimHalo1: dados.dimHalo1,
+      haloLajes: dados.haloLajes,
+      haloAguaLajes: dados.haloAguaLajes,
+      haloElevacao: dados.haloElevacao,
+      haloAltitude: dados.haloAltitude,
+      haloTipoAgua: dados.haloTipoAgua,
+      haloTile: dados.haloTile,
+      nivelMar,
+      tamanhoPlanicies,
+    };
+    const geoP = criarGeometriaTopTileVazia();
+
+    const proxRocha = new Uint8Array(TAMANHO_CHUNK * TAMANHO_CHUNK);
+    const proxArvore = new Uint8Array(TAMANHO_CHUNK * TAMANHO_CHUNK);
+    const ocupadoProp = new Uint8Array(TAMANHO_CHUNK * TAMANHO_CHUNK);
+
+    if (lotesProps) {
+      for (let l = 0; l < lotesProps.length; l++) {
+        const lote = lotesProps[l];
+        const ehRocha = PROPS_ROCHA.has(lote.tipo);
+        const ehArvore = PROPS_ARVORE.has(lote.tipo);
+        for (let i = 0; i < lote.dados.length; i += 9) {
+          const lx = Math.floor(lote.dados[i] - origX);
+          const lz = Math.floor(lote.dados[i + 2] - origZ);
+          if (lx < 0 || lz < 0 || lx >= TAMANHO_CHUNK || lz >= TAMANHO_CHUNK) continue;
+          ocupadoProp[lz * TAMANHO_CHUNK + lx] = 1;
+          if (ehRocha) marcarRaio(proxRocha, TAMANHO_CHUNK, lx, lz, 4);
+          if (ehArvore) marcarRaio(proxArvore, TAMANHO_CHUNK, lx, lz, 3);
+        }
+      }
+    }
+
+    const coresPedra = ['#8b9199', '#999ea6', '#7d838c', '#a39f98', '#85898f'];
+    const coresGraveto = ['#7c502b', '#8d5d35', '#6b4322', '#996a41', '#734b2b'];
+
+    const posPedregulhos: Array<{ x: number; y: number; z: number; esc: number; rot: number; cor: string; key: string }> = [];
+    const posGravetos: Array<{ x: number; y: number; z: number; esc: number; rot: number; cor: string; key: string }> = [];
+
+    for (let lz = 0; lz < TAMANHO_CHUNK; lz++) {
+      const gz = origZ + lz;
+      for (let lx = 0; lx < TAMANHO_CHUNK; lx++) {
+        const gx = origX + lx;
+        const idx = lz * TAMANHO_CHUNK + lx;
+        if (tipoAgua[idx] !== AGUA_NENHUMA) continue;
+        if (ocupadoProp[idx] === 1) continue;
+
+        const def = LISTA_TILES[tile[idx]];
+        if (
+          def.ehAgua ||
+          def.detalhe === 'agua' ||
+          def.detalhe === 'espuma' ||
+          def.detalhe === 'recife' ||
+          def.detalhe === 'gelo' ||
+          def.detalhe === 'caverna' ||
+          def.detalhe === 'ruina'
+        ) {
+          continue;
+        }
+
+        calcularGeometriaTopTileHalo(haloRef, lx, lz, geoP, ALTURA_LAJE);
+        const span =
+          Math.max(geoP.yNW, geoP.ySW, geoP.ySE, geoP.yNE) -
+          Math.min(geoP.yNW, geoP.ySW, geoP.ySE, geoP.yNE);
+        if (span > ALTURA_LAJE + 0.03) continue;
+
+        const bIdx = bioma[idx];
+        const pedreg = dados.pedregosidade[idx];
+        const veg = dados.vegetacao[idx];
+        const ehTileRochoso =
+          def.detalhe === 'pedras' ||
+          def.detalhe === 'cascalho' ||
+          def.detalhe === 'rocha_veios' ||
+          def.detalhe === 'rachaduras';
+        const ehBiomaRochoso = bIdx === 7 || bIdx === 3 || bIdx === 8;
+
+        let chancePedra = 0;
+        if (proxRocha[idx] === 1) chancePedra = 0.28;
+        else if (ehTileRochoso) chancePedra = 0.22;
+        else if (pedreg > 0.45) chancePedra = 0.14;
+        else if (ehBiomaRochoso) chancePedra = 0.07;
+
+        const hp = hash2D(gx * 11 + 3, gz * 13 + 7, seedRec ^ 0x2c1b3c6d);
+        if (chancePedra > 0 && hp < chancePedra) {
+          const key = `p:${gx},${gz}`;
+          if (!this.coletadosChunk.has(key)) {
+            const ox = 0.2 + hash2D(gx + 17, gz + 5, seedRec ^ 0x11aa22bb) * 0.6;
+            const oz = 0.2 + hash2D(gx + 9, gz + 23, seedRec ^ 0x33cc44dd) * 0.6;
+            const y = Math.max(ALTURA_AGUA_MAR, avaliarAlturaNaSuperficie(geoP, ox, oz)) + 0.008;
+            const esc = 0.85 + hash2D(gx * 3, gz * 5, seedRec ^ 0x55ee66ff) * 0.45;
+            const rot = hash2D(gx + 31, gz + 41, seedRec ^ 0x77118822) * Math.PI * 2;
+            const corIdx = Math.floor(hash2D(gx * 7, gz * 19, seedRec ^ 0x99330044) * coresPedra.length);
+            posPedregulhos.push({
+              x: gx + ox,
+              y,
+              z: gz + oz,
+              esc,
+              rot,
+              cor: coresPedra[corIdx % coresPedra.length],
+              key,
+            });
+          }
+          continue;
+        }
+
+        const ehBiomaFlorestal = bIdx === 0 || bIdx === 1 || bIdx === 5 || bIdx === 6;
+        const ehTileFloresta =
+          def.detalhe === 'folhagem' ||
+          def.detalhe === 'samambaias' ||
+          def.detalhe === 'grama_alta';
+
+        let chanceGraveto = 0;
+        if (proxArvore[idx] === 1) chanceGraveto = 0.26;
+        else if (ehTileFloresta && ehBiomaFlorestal) chanceGraveto = 0.14;
+        else if (ehBiomaFlorestal && veg > 0.3) chanceGraveto = 0.08;
+        else if (bIdx === 4 && veg > 0.45) chanceGraveto = 0.03;
+
+        const hg = hash2D(gx * 17 + 11, gz * 7 + 29, seedRec ^ 0x6a09e667);
+        if (chanceGraveto > 0 && hg < chanceGraveto) {
+          const key = `m:${gx},${gz}`;
+          if (!this.coletadosChunk.has(key)) {
+            const ox = 0.2 + hash2D(gx + 23, gz + 13, seedRec ^ 0xbb67ae85) * 0.6;
+            const oz = 0.2 + hash2D(gx + 19, gz + 37, seedRec ^ 0x3c6ef372) * 0.6;
+            const y = Math.max(ALTURA_AGUA_MAR, avaliarAlturaNaSuperficie(geoP, ox, oz)) + 0.015;
+            const esc = 0.88 + hash2D(gx * 5, gz * 11, seedRec ^ 0xa54ff53a) * 0.4;
+            const rot = hash2D(gx + 43, gz + 47, seedRec ^ 0x510e527f) * Math.PI * 2;
+            const corIdx = Math.floor(hash2D(gx * 13, gz * 3, seedRec ^ 0x9b05688c) * coresGraveto.length);
+            posGravetos.push({
+              x: gx + ox,
+              y,
+              z: gz + oz,
+              esc,
+              rot,
+              cor: coresGraveto[corIdx % coresGraveto.length],
+              key,
+            });
+          }
+        }
+      }
+    }
+
+    if (posPedregulhos.length === 0 && posGravetos.length === 0) return null;
+
+    const grupoChunk = new THREE.Group();
+    const idsChunk: number[] = [];
+
+    const montarChunk = (
+      subtipo: SubtipoRecursoChao,
+      geo: THREE.BufferGeometry,
+      mat: THREE.MeshStandardMaterial,
+      lista: Array<{ x: number; y: number; z: number; esc: number; rot: number; cor: string; key: string }>,
+    ) => {
+      if (lista.length === 0) return;
+      const im = new THREE.InstancedMesh(geo, mat, lista.length);
+      for (let i = 0; i < lista.length; i++) {
+        const it = lista[i];
+        _dummy.position.set(it.x, it.y, it.z);
+        _dummy.rotation.set(0, it.rot, 0);
+        _dummy.scale.setScalar(it.esc);
+        _dummy.updateMatrix();
+        im.setMatrixAt(i, _dummy.matrix);
+        _cor.set(it.cor);
+        im.setColorAt(i, _cor);
+
+        const id = this.nextId++;
+        idsChunk.push(id);
+        this.itens.set(id, {
+          id,
+          subtipo,
+          mesh: im,
+          grupoVis: grupoChunk,
+          instanceIdx: i,
+          chaveColeta: it.key,
+          x: it.x + offsetX,
+          y: it.y,
+          z: it.z + offsetZ,
+          alturaCentro: subtipo === 'pedra' ? 0.08 : 0.06,
+          raio: subtipo === 'pedra' ? 0.34 : 0.38,
+          coletado: false,
+        });
+      }
+      im.instanceMatrix.needsUpdate = true;
+      if (im.instanceColor) im.instanceColor.needsUpdate = true;
+      im.castShadow = false;
+      im.receiveShadow = true;
+      im.frustumCulled = false;
+      grupoChunk.add(im);
+    };
+
+    montarChunk('pedra', this.geoPedregulho, this.matPedregulho, posPedregulhos);
+    montarChunk('madeira', this.geoGraveto, this.matGraveto, posGravetos);
+    this.itensPorChunk.set(chave, idsChunk);
+    return grupoChunk;
+  }
+
   /** Localiza a pedra ou madeira mais próxima da linha de mira em primeira pessoa. */
   buscarRecursoAlvo(
     origem: THREE.Vector3,
     dir: THREE.Vector3,
     maxDist = 4.2,
   ): ResultadoAlvoRecursoChao | null {
-    if (this.itens.length === 0) return null;
+    if (this.itens.size === 0) return null;
     const lenDir = dir.length();
     if (lenDir < 1e-5) return null;
     const dxN = dir.x / lenDir;
@@ -412,9 +651,9 @@ export class RecursosChao {
     let melhorDist = Infinity;
     let melhorScore = Infinity;
 
-    for (let i = 0; i < this.itens.length; i++) {
-      const it = this.itens[i];
+    for (const it of this.itens.values()) {
       if (it.coletado) continue;
+      if (it.grupoVis ? !it.grupoVis.visible : !it.mesh.visible) continue;
 
       const rx = it.x - origem.x;
       const rz = it.z - origem.z;
@@ -443,10 +682,13 @@ export class RecursosChao {
 
   /** Remove visualmente o recurso coletado do tile. */
   coletarRecurso(id: number): SubtipoRecursoChao | null {
-    const it = this.itens[id];
+    const it = this.itens.get(id);
     if (!it || it.coletado) return null;
     it.coletado = true;
-    _dummy.position.set(it.x, -999, it.z);
+    if (!it.chaveColeta.startsWith('j:')) {
+      this.coletadosChunk.add(it.chaveColeta);
+    }
+    _dummy.position.set(0, -999, 0);
     _dummy.rotation.set(0, 0, 0);
     _dummy.scale.set(0, 0, 0);
     _dummy.updateMatrix();

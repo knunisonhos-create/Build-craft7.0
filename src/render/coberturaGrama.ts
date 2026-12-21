@@ -12,6 +12,7 @@ import { LISTA_TILES } from '../dados/tiles';
 import {
   avaliarAlturaNaSuperficie,
   calcularGeometriaTopTile,
+  calcularGeometriaTopTileHalo,
   criarGeometriaTopTileVazia,
   extrairDadosRelevoMapa,
 } from '../gen/relevoSuperficie';
@@ -195,6 +196,7 @@ interface TufoGramaColetavel {
   id: number;
   mesh: THREE.InstancedMesh;
   instanceIdx: number;
+  chaveColeta: string;
   x: number;
   y: number;
   z: number;
@@ -210,7 +212,10 @@ export class CoberturaGrama {
   private readonly material: THREE.MeshStandardMaterial;
   private readonly geoBase: THREE.BufferGeometry;
   private meshes: THREE.InstancedMesh[] = [];
-  private tufos: TufoGramaColetavel[] = [];
+  private tufos = new Map<number, TufoGramaColetavel>();
+  private tufosPorChunk = new Map<string, number[]>();
+  private coletadosChunk = new Set<string>();
+  private nextId = 1;
   private ultimoVisX = Number.NaN;
   private ultimoVisZ = Number.NaN;
   private ultimoVisFP = false;
@@ -239,7 +244,19 @@ export class CoberturaGrama {
       m.dispose();
     }
     this.meshes = [];
-    this.tufos = [];
+    this.tufos.clear();
+    this.tufosPorChunk.clear();
+    this.coletadosChunk.clear();
+    this.nextId = 1;
+  }
+
+  removerChunk(chave: string): void {
+    const ids = this.tufosPorChunk.get(chave);
+    if (!ids) return;
+    for (let i = 0; i < ids.length; i++) {
+      this.tufos.delete(ids[i]);
+    }
+    this.tufosPorChunk.delete(chave);
   }
 
   private montarInstanced(
@@ -379,10 +396,12 @@ export class CoberturaGrama {
           this.meshes.push(im);
           for (let i = 0; i < itens.length; i++) {
             const it = itens[i];
-            this.tufos.push({
-              id: this.tufos.length,
+            const id = this.nextId++;
+            this.tufos.set(id, {
+              id,
               mesh: im,
               instanceIdx: i,
+              chaveColeta: `j:${cx},${cz}:${i}`,
               x: it.x,
               y: it.y,
               z: it.z,
@@ -402,7 +421,7 @@ export class CoberturaGrama {
     dir: THREE.Vector3,
     maxDist = 3.8,
   ): { id: number; dist: number } | null {
-    if (this.tufos.length === 0) return null;
+    if (this.tufos.size === 0) return null;
     const lenDir = dir.length();
     if (lenDir < 1e-5) return null;
     const dxN = dir.x / lenDir;
@@ -413,8 +432,7 @@ export class CoberturaGrama {
     let melhorDist = Infinity;
     let melhorScore = Infinity;
 
-    for (let i = 0; i < this.tufos.length; i++) {
-      const t = this.tufos[i];
+    for (const t of this.tufos.values()) {
       if (t.coletado || !t.mesh.visible) continue;
 
       const rx = t.x - origem.x;
@@ -444,10 +462,13 @@ export class CoberturaGrama {
 
   /** Remove visualmente um tufo de grama coletado do tile. */
   coletarGrama(id: number): boolean {
-    const t = this.tufos[id];
+    const t = this.tufos.get(id);
     if (!t || t.coletado) return false;
     t.coletado = true;
-    _dummy.position.set(t.x, -999, t.z);
+    if (!t.chaveColeta.startsWith('j:')) {
+      this.coletadosChunk.add(t.chaveColeta);
+    }
+    _dummy.position.set(0, -999, 0);
     _dummy.rotation.set(0, 0, 0);
     _dummy.scale.set(0, 0, 0);
     _dummy.updateMatrix();
@@ -457,17 +478,36 @@ export class CoberturaGrama {
   }
 
   /**
-   * Gera sprites pixel-art de grama/flores para um chunk infinito em streaming (1 único draw call).
-   * Ao descarregar o chunk, basta chamar `dispose()` no mesh e geometria retornados.
+   * Gera sprites pixel-art de grama/flores para um chunk infinito em streaming (1 único draw call)
+   * e registra os tufos em coordenadas de cena para que possam ser arrancados fora da janela inicial.
    */
   criarMeshChunkStreaming(
+    chave: string,
     dados: DadosChunkPuro,
     seedNum: number,
+    offsetX = 0,
+    offsetZ = 0,
+    nivelMar = 0.2,
+    tamanhoPlanicies = 0.35,
   ): THREE.InstancedMesh | null {
-    const { cx, cz, tile, bioma, tipoAgua, elevacao, escarpa } = dados;
+    this.removerChunk(chave);
+
+    const { cx, cz, tile, bioma, tipoAgua } = dados;
     const origX = cx * TAMANHO_CHUNK;
     const origZ = cz * TAMANHO_CHUNK;
     const passoUv = 1 / ATLAS_GRAMA_COLS;
+    const haloRef = {
+      dimHalo1: dados.dimHalo1,
+      haloLajes: dados.haloLajes,
+      haloAguaLajes: dados.haloAguaLajes,
+      haloElevacao: dados.haloElevacao,
+      haloAltitude: dados.haloAltitude,
+      haloTipoAgua: dados.haloTipoAgua,
+      haloTile: dados.haloTile,
+      nivelMar,
+      tamanhoPlanicies,
+    };
+    const geoP = criarGeometriaTopTileVazia();
     const itens: Array<{
       x: number;
       y: number;
@@ -477,6 +517,7 @@ export class CoberturaGrama {
       uOff: number;
       vOff: number;
       cor: string;
+      key: string;
     }> = [];
     let minY = 999;
     let maxY = -999;
@@ -486,26 +527,17 @@ export class CoberturaGrama {
       for (let lx = 0; lx < TAMANHO_CHUNK; lx++) {
         const gx = origX + lx;
         const i = lz * TAMANHO_CHUNK + lx;
-        if (tipoAgua[i] !== AGUA_NENHUMA || escarpa[i] === 1) continue;
-        // Evita grama em tiles inclinados (ex.: rampas de 45° / diferença >= 2 lajes com vizinho)
-        const hx = lx + 1;
-        const hz = lz + 1;
-        const dH = dados.dimHalo1;
-        const hl = dados.haloLajes[hz * dH + hx];
-        const maxDelta = Math.max(
-          Math.abs(hl - dados.haloLajes[(hz - 1) * dH + hx]),
-          Math.abs(hl - dados.haloLajes[(hz + 1) * dH + hx]),
-          Math.abs(hl - dados.haloLajes[hz * dH + (hx - 1)]),
-          Math.abs(hl - dados.haloLajes[hz * dH + (hx + 1)]),
-        );
-        if (maxDelta >= 2) continue;
+        if (tipoAgua[i] !== AGUA_NENHUMA) continue;
         const def = LISTA_TILES[tile[i]];
         if (def.ehAgua) continue;
+
+        calcularGeometriaTopTileHalo(haloRef, lx, lz, geoP, ALTURA_LAJE);
+        const span = Math.max(geoP.yNW, geoP.ySW, geoP.ySE, geoP.yNE) - Math.min(geoP.yNW, geoP.ySW, geoP.ySE, geoP.yNE);
+        if (span > ALTURA_LAJE + 0.03) continue;
 
         const bIdx = bioma[i];
         const dens = densidadeGramaTile(bIdx, def.detalhe);
         const qtdMax = dens >= 0.85 ? 2 : 1;
-        const baseElev = Math.max(ALTURA_AGUA_MAR, elevacao[i]);
 
         for (let q = 0; q < qtdMax; q++) {
           const hr = hash2D(gx * 5 + q * 13, gz * 7 + q * 17, seedNum ^ 0x1a2b3c4d);
@@ -515,9 +547,12 @@ export class CoberturaGrama {
           const escolha = escolherSpriteBioma(bIdx, def.detalhe, def.id, h1, h2, def.cor);
           if (!escolha) continue;
 
-          const ox = 0.18 + hash2D(gx + q * 31, gz + 3, seedNum ^ 101) * 0.64;
-          const oz = 0.18 + hash2D(gx + 7, gz + q * 37, seedNum ^ 211) * 0.64;
-          const y = baseElev - 0.02;
+          const key = `g:${gx},${gz}:${q}`;
+          if (this.coletadosChunk.has(key)) continue;
+
+          const ox = clamp(0.18 + hash2D(gx + q * 31, gz + 3, seedNum ^ 101) * 0.64, 0.1, 0.9);
+          const oz = clamp(0.18 + hash2D(gx + 7, gz + q * 37, seedNum ^ 211) * 0.64, 0.1, 0.9);
+          const y = Math.max(ALTURA_AGUA_MAR, avaliarAlturaNaSuperficie(geoP, ox, oz)) - 0.02;
           if (y < minY) minY = y;
           if (y > maxY) maxY = y;
 
@@ -532,18 +567,41 @@ export class CoberturaGrama {
             uOff: colAtlas * passoUv,
             vOff: (ATLAS_GRAMA_COLS - 1 - linAtlas) * passoUv,
             cor: escolha.corHex,
+            key,
           });
         }
       }
     }
 
-    return this.montarInstanced(
+    const im = this.montarInstanced(
       itens,
       origX + TAMANHO_CHUNK * 0.5,
       origZ + TAMANHO_CHUNK * 0.5,
       minY === 999 ? 0 : minY,
       maxY === -999 ? 1 : maxY,
     );
+    if (im) {
+      const idsChunk: number[] = [];
+      for (let i = 0; i < itens.length; i++) {
+        const it = itens[i];
+        const id = this.nextId++;
+        idsChunk.push(id);
+        this.tufos.set(id, {
+          id,
+          mesh: im,
+          instanceIdx: i,
+          chaveColeta: it.key,
+          x: it.x + offsetX,
+          y: it.y,
+          z: it.z + offsetZ,
+          alturaCentro: 0.25 * it.esc,
+          raio: Math.max(0.32, 0.34 * it.esc),
+          coletado: false,
+        });
+      }
+      this.tufosPorChunk.set(chave, idsChunk);
+    }
+    return im;
   }
 
   atualizar(
