@@ -62,6 +62,7 @@ export class PipelinePosProcessamento {
   private readonly renderPass: RenderPass;
   private readonly bloomPass: UnrealBloomPass;
   private readonly correcaoPass: ShaderPass;
+  private readonly outputPass: OutputPass;
   private readonly fxaaPass: ShaderPass;
   private readonly tintAlvo = new THREE.Vector3(1, 1, 1);
 
@@ -87,7 +88,8 @@ export class PipelinePosProcessamento {
     this.correcaoPass = new ShaderPass(ShaderCorrecaoEVinheta);
     this.composer.addPass(this.correcaoPass);
 
-    this.composer.addPass(new OutputPass());
+    this.outputPass = new OutputPass();
+    this.composer.addPass(this.outputPass);
 
     this.fxaaPass = new ShaderPass(FXAAShader);
     this.atualizarResolucaoFxaa(largura, altura, renderer.getPixelRatio());
@@ -138,6 +140,9 @@ export class PipelinePosProcessamento {
 
   dispose(): void {
     this.bloomPass.dispose();
+    this.correcaoPass.dispose();
+    this.outputPass.dispose();
+    this.fxaaPass.dispose();
     this.composer.dispose();
   }
 }

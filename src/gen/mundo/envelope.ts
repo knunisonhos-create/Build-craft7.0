@@ -14,6 +14,7 @@
 
 import { ALTURA_MAX_BLOCOS } from '../../tipos';
 import { RuidoSimplex2D, clamp, lerp, smoothstep } from '../ruido';
+import { fatorBordaOceanoMundo } from './ilhas';
 import { ruido1DSuave, type IlhaMacro, type MacicoTectonico } from './macrocelulas';
 
 export interface AmostraEnvelope {
@@ -272,7 +273,8 @@ export function avaliarEnvelopeNoPonto(
   escalaRuido: number,
   tetoBiomaBlocos: number,
 ): AmostraEnvelope {
-  if (!ilha || mascaraTerra <= 0.24) {
+  const fatorBorda = fatorBordaOceanoMundo(x, z);
+  if (!ilha || mascaraTerra <= 0.24 || fatorBorda <= 0) {
     return {
       envelopeBlocos: 0,
       mascaraEscarpa: 0,
@@ -302,9 +304,9 @@ export function avaliarEnvelopeNoPonto(
   // Dureza da rocha (máscara de ruído para estratos e talude variável)
   const durezaRocha = ctx.ruidoEstrato.fbm(wx * 0.015 + 17.3, wz * 0.015 - 11.4, 2, 2.0, 0.5);
 
-  // Respeita estritamente o teto climático/altitudinal interpolado do bioma
+  // Respeita estritamente o teto climático/altitudinal interpolado do bioma e a descida suave na borda oceânica
   const tetoEfetivo = Math.min(ALTURA_MAX_BLOCOS, tetoBiomaBlocos);
-  const envelopeBlocos = clamp(Math.min(centro.E, tetoEfetivo), 0, ALTURA_MAX_BLOCOS);
+  const envelopeBlocos = clamp(Math.min(centro.E * fatorBorda, tetoEfetivo), 0, ALTURA_MAX_BLOCOS);
 
   return {
     envelopeBlocos,
@@ -330,9 +332,10 @@ export function avaliarEnvelopeMacroRapido(
   ctx: ContextoRuidoEnvelope,
 ): number {
   void ilhas;
-  if (!ilhaPrincipal || mascaraTerra <= 0.24) return 0;
+  const fatorBorda = fatorBordaOceanoMundo(x, z);
+  if (!ilhaPrincipal || mascaraTerra <= 0.24 || fatorBorda <= 0) return 0;
   const fw = 0.009 * escalaRuido;
   const wx = x + ctx.ruidoWarp.fbmSigned(x * fw + 4.3, z * fw - 6.1, 2, 2.0, 0.5) * 18;
   const wz = z + ctx.ruidoWarp.fbmSigned(x * fw - 9.7, z * fw + 2.8, 2, 2.0, 0.5) * 18;
-  return avaliarESimples(ilhaPrincipal, x, z, wx, wz, mascaraTerra, escalaRuido, ctx).E;
+  return avaliarESimples(ilhaPrincipal, x, z, wx, wz, mascaraTerra, escalaRuido, ctx).E * fatorBorda;
 }

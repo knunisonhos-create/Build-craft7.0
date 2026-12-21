@@ -26,7 +26,7 @@ interface BarraAcoesProps {
   };
   onAlternarArma: () => void;
   onSelecionarConsumivel: (idx: 0 | 1 | 2 | 3) => void;
-  onSelecionarConstrucao: (idx: 0 | 1 | 2 | 3, tipo: TipoBlocoConstrucao) => void;
+  onSelecionarConstrucao: (idx: 0 | 1 | 2 | 3 | 4, tipo: TipoBlocoConstrucao) => void;
 }
 
 export function BarraAcoes({
@@ -39,13 +39,19 @@ export function BarraAcoes({
 }: BarraAcoesProps) {
   const tipoConstrucaoAtivo = inventario.construcaoBarra[inventario.construcaoAtivaIdx];
   const nomeConstrucao = CATALOGO_ITENS[tipoConstrucaoAtivo].nome;
-  const labelModo = LABEL_MODO_CONSTRUCAO[infoConstrucao.modo];
+  const ehEscadaParede = tipoConstrucaoAtivo === 'escada_madeira_amarrada';
+  const labelModo = ehEscadaParede ? 'Escada vertical' : LABEL_MODO_CONSTRUCAO[infoConstrucao.modo];
   const qtdDisponivel =
     tipoConstrucaoAtivo === 'tijolo_argila'
       ? contarItemNaMochila(inventario, 'tijolo_argila')
-      : null;
+      : ehEscadaParede
+        ? contarItemNaMochila(inventario, 'escada_madeira_amarrada')
+        : null;
   const faltaRecurso =
-    qtdDisponivel !== null && infoConstrucao.ancorado && infoConstrucao.custo > qtdDisponivel;
+    qtdDisponivel !== null &&
+    (ehEscadaParede
+      ? qtdDisponivel < 1
+      : infoConstrucao.ancorado && infoConstrucao.custo > qtdDisponivel);
 
   const textoDim =
     infoConstrucao.modo === 'plano'
@@ -64,19 +70,34 @@ export function BarraAcoes({
               : 'border-[#f4c668]/45 text-[#f4c668]'
           }`}
         >
-          {labelModo} · {nomeConstrucao} · {textoDim}
-          {infoConstrucao.ancorado && infoConstrucao.custo > 0 && (
-            <span className={faltaRecurso ? ' font-bold text-red-300' : ' text-emerald-200'}>
-              {' '}
-              · Custo: {infoConstrucao.custo}
-              {qtdDisponivel !== null ? `/${qtdDisponivel}` : ''}
-            </span>
-          )}{' '}
-          <span className="text-slate-300">
-            (V modo · T altura · 3 trocar ·{' '}
-            {infoConstrucao.ancorado ? 'Mover/olhar · Clique confirmar' : 'Clique ancorar'} · C
-            sair)
-          </span>
+          {ehEscadaParede ? (
+            <>
+              {labelModo} · {nomeConstrucao}
+              <span className={faltaRecurso ? ' font-bold text-red-300' : ' text-emerald-200'}>
+                {' '}
+                · Qtd: {qtdDisponivel ?? 0}
+              </span>{' '}
+              <span className="text-slate-300">
+                (3 trocar · Mire na parede · Clique fixar/empilhar · C sair)
+              </span>
+            </>
+          ) : (
+            <>
+              {labelModo} · {nomeConstrucao} · {textoDim}
+              {infoConstrucao.ancorado && infoConstrucao.custo > 0 && (
+                <span className={faltaRecurso ? ' font-bold text-red-300' : ' text-emerald-200'}>
+                  {' '}
+                  · Custo: {infoConstrucao.custo}
+                  {qtdDisponivel !== null ? `/${qtdDisponivel}` : ''}
+                </span>
+              )}{' '}
+              <span className="text-slate-300">
+                (V modo · T altura · 3 trocar ·{' '}
+                {infoConstrucao.ancorado ? 'Mover/olhar · Clique confirmar' : 'Clique ancorar'} · C
+                sair)
+              </span>
+            </>
+          )}
         </div>
       )}
 
@@ -190,19 +211,25 @@ export function BarraAcoes({
         {/* Pequeno vão entre consumíveis e construção */}
         <div className="h-8 w-px bg-white/15" aria-hidden="true" />
 
-        {/* Grupo 3: 4 slots de construção (tecla C ativa modo, tecla 3 troca, T altura) */}
+        {/* Grupo 3: 5 slots de construção (tecla C ativa modo, tecla 3 troca, T altura) */}
         <div className="flex items-center gap-1.5" aria-label="Construção">
-          {([0, 1, 2, 3] as const).map((idx) => {
+          {([0, 1, 2, 3, 4] as const).map((idx) => {
             const tipo = inventario.construcaoBarra[idx];
             const ativo = modoConstrucao && inventario.construcaoAtivaIdx === idx;
-            const qtdTijolo =
-              tipo === 'tijolo_argila' ? contarItemNaMochila(inventario, 'tijolo_argila') : null;
+            const qtdConsumivel =
+              tipo === 'tijolo_argila' || tipo === 'escada_madeira_amarrada'
+                ? contarItemNaMochila(inventario, tipo)
+                : null;
             return (
               <button
                 key={idx}
                 type="button"
                 onClick={() => onSelecionarConstrucao(idx, tipo)}
-                title={`${CATALOGO_ITENS[tipo].nome} (C ativa · 3 troca · T altura)`}
+                title={
+                  tipo === 'escada_madeira_amarrada'
+                    ? `${CATALOGO_ITENS[tipo].nome} (C ativa · 3 troca · Fixar em paredes)`
+                    : `${CATALOGO_ITENS[tipo].nome} (C ativa · 3 troca · T altura)`
+                }
                 className={`relative flex h-12 w-12 items-center justify-center rounded-lg border transition ${
                   ativo
                     ? 'border-[#f4c668] bg-[#2a2217] shadow-[0_0_10px_rgba(244,198,104,0.3)]'
@@ -210,13 +237,13 @@ export function BarraAcoes({
                 }`}
               >
                 <IconeItem itemId={tipo} className="h-7 w-7" />
-                {qtdTijolo !== null && (
+                {qtdConsumivel !== null && (
                   <span
                     className={`absolute right-1 top-0.5 text-[10px] font-bold ${
-                      qtdTijolo > 0 ? 'text-[#f4c668]' : 'text-slate-500'
+                      qtdConsumivel > 0 ? 'text-[#f4c668]' : 'text-slate-500'
                     }`}
                   >
-                    {qtdTijolo}
+                    {qtdConsumivel}
                   </span>
                 )}
                 {idx === 0 && (

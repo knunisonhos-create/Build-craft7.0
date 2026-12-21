@@ -30,7 +30,12 @@ import { hashSeed, lerp } from '../gen/ruido';
 import {
   ALTURA_AGUA_MAR,
   ALTURA_LAJE,
+  MUNDO_MAX_X,
+  MUNDO_MAX_Z,
+  MUNDO_MIN_X,
+  MUNDO_MIN_Z,
   TAMANHO_CHUNK,
+  chunkForaDoMundo,
   type BufferChunkAgua,
   type BufferChunkTerreno,
   type DadosChunkPuro,
@@ -635,7 +640,7 @@ export class StreamingMundo {
           if (d2 > raioDescarteSq) continue;
         const cx = camCx + dx;
         const cz = camCz + dz;
-        if (this.dentroExclusao(cx, cz)) continue;
+        if (chunkForaDoMundo(cx, cz) || this.dentroExclusao(cx, cz)) continue;
 
         const dist = Math.sqrt(d2);
         const chave = chaveChunk(cx, cz);
@@ -718,7 +723,11 @@ export class StreamingMundo {
       const item = this.fila[i];
       const dx = item.cx - camCx;
       const dz = item.cz - camCz;
-      if (dx * dx + dz * dz > raioDescarteSq || this.dentroExclusao(item.cx, item.cz)) {
+      if (
+        dx * dx + dz * dz > raioDescarteSq ||
+        chunkForaDoMundo(item.cx, item.cz) ||
+        this.dentroExclusao(item.cx, item.cz)
+      ) {
         this.filaMap.delete(item.chave);
         this.fila.splice(i, 1);
       } else if (recalcularFila) {
@@ -741,7 +750,11 @@ export class StreamingMundo {
       const dx = entrada.cx - camCx;
       const dz = entrada.cz - camCz;
       const d2 = dx * dx + dz * dz;
-      if (d2 > (raioGen + 1.5) ** 2 || this.dentroExclusao(entrada.cx, entrada.cz)) {
+      if (
+        d2 > (raioGen + 1.5) ** 2 ||
+        chunkForaDoMundo(entrada.cx, entrada.cz) ||
+        this.dentroExclusao(entrada.cx, entrada.cz)
+      ) {
         entrada.estado = 'DESCARREGANDO';
         this.descartarMalhasEntrada(entrada);
         this.chunks.delete(chave);
@@ -1031,6 +1044,7 @@ export class StreamingMundo {
       const wz = baseZ + (gz + 0.5) * passo;
       for (let gx = 0; gx < lado; gx++) {
         const wx = baseX + (gx + 0.5) * passo;
+        if (wx <= MUNDO_MIN_X || wx >= MUNDO_MAX_X || wz <= MUNDO_MIN_Z || wz >= MUNDO_MAX_Z) continue;
         if (Math.hypot(wx - centroX, wz - centroZ) < internoMin) continue;
         const a = gz * (lado + 1) + gx;
         const b = a + 1;

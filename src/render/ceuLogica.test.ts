@@ -33,28 +33,34 @@ test('luz da lua à noite ilumina suavemente sem parecer dia', () => {
   const luzDia = calcularIntensidadesLuzHora(fatoresDia);
 
   assert.ok(
-    luzNoite.intensidadeSol >= 0.55 && luzNoite.intensidadeSol <= 0.85,
-    `luar direcional deve ser suave entre 0.55 e 0.85 (atual: ${luzNoite.intensidadeSol})`,
+    luzNoite.intensidadeSol >= 0.55 && luzNoite.intensidadeSol <= 0.95,
+    `luar direcional deve ser suave entre 0.55 e 0.95 (atual: ${luzNoite.intensidadeSol})`,
   );
   assert.ok(luzNoite.intensidadeSol < luzDia.intensidadeSol, 'luar deve permanecer bem mais suave que o sol do meio-dia');
   assert.ok(
-    luzNoite.intensidadeHemi >= 0.20 && luzNoite.intensidadeHemi < luzDia.intensidadeHemi,
+    luzNoite.intensidadeHemi >= 0.35 && luzNoite.intensidadeHemi < luzDia.intensidadeHemi,
     'hemisfério noturno deve ser visível sem igualar o dia',
   );
   assert.ok(
-    luzNoite.intensidadeAmbiente > luzDia.intensidadeAmbiente && luzNoite.intensidadeAmbiente >= 0.6,
-    'preenchimento ambiente noturno deve evitar sombras totalmente pretas',
+    luzNoite.intensidadeAmbiente >= 0.30 &&
+      luzNoite.intensidadeAmbiente <= 0.55 &&
+      luzNoite.intensidadeAmbiente < luzNoite.intensidadeSol,
+    'ambiente noturno deve evitar sombras pretas sem lavar o relevo dos blocos',
   );
   assert.ok(
-    luzNoite.intensidadeRim >= 0.08 && luzNoite.intensidadeRim < luzDia.intensidadeRim,
+    luzDia.intensidadeAmbiente >= 0.20 && luzDia.intensidadeAmbiente <= 0.40,
+    'ambiente diurno deve equilibrar sombras sem perder o contraste do sol',
+  );
+  assert.ok(
+    luzNoite.intensidadeRim >= 0.10 && luzNoite.intensidadeRim < luzDia.intensidadeRim,
     'luz de recorte noturna deve ser discreta',
   );
   assert.ok(
-    luzNoite.intensidadeEnv >= 0.08 && luzNoite.intensidadeEnv < luzDia.intensidadeEnv,
+    luzNoite.intensidadeEnv >= 0.10 && luzNoite.intensidadeEnv < luzDia.intensidadeEnv,
     'ambiente PBR noturno deve ser menor que o diurno',
   );
   assert.ok(
-    luzNoite.exposicao >= 0.90 && luzNoite.exposicao < luzDia.exposicao,
+    luzNoite.exposicao >= 0.94 && luzNoite.exposicao < luzDia.exposicao,
     'exposição noturna deve manter boa legibilidade sem ultrapassar a diurna',
   );
   assert.equal(fatoresNoite.noite, 1.0);

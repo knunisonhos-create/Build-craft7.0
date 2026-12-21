@@ -12,14 +12,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import { clamp } from '../gen/ruido';
 import type { ViewportMinimap } from '../render/engine';
 import { TAMANHO_CHUNK } from '../tipos';
-import type {
-  CanibalTribal,
-  CoordTile,
-  EstruturaConstruida,
-  PontoInteresse,
-  TriboIndigena,
-  ZonaChuva,
-} from '../jogo/tiposJogo';
+import type { CoordTile, ZonaChuva } from '../jogo/mundoAtivo';
 
 export type ResolverChunkMinimap = (
   cx: number,
@@ -37,16 +30,8 @@ export interface MarcadoresMinimapa {
   modoJogo: boolean;
   spawn: CoordTile | null;
   jogador: CoordTile | null;
-  pois: PontoInteresse[];
-  estruturas: EstruturaConstruida[];
-  aviao?: CoordTile | null;
-  torre?: CoordTile | null;
-  zonaResgate?: { centro: CoordTile; raio: number } | null;
-  helicoptero?: CoordTile | null;
   trajetoria?: CoordTile[];
   zonasChuva?: ZonaChuva[];
-  tribos?: TriboIndigena[];
-  canibais?: CanibalTribal[];
 }
 
 interface PropsMinimapa {

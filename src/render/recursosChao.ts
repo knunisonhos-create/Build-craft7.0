@@ -27,6 +27,7 @@ import {
   type ResultadoGeracaoWorker,
   type TipoProp,
 } from '../tipos';
+import { CATALOGO_ITENS, type TipoItemId } from '../jogo/inventarioLogica';
 
 export type SubtipoRecursoChao = 'pedra' | 'madeira';
 
@@ -48,6 +49,25 @@ interface ItemRecursoChao {
   z: number;
   alturaCentro: number;
   raio: number;
+  coletado: boolean;
+}
+
+export interface ResultadoAlvoDropChao {
+  id: number;
+  itemId: TipoItemId;
+  quantidade: number;
+  dist: number;
+}
+
+interface DropChaoItem {
+  id: number;
+  itemId: TipoItemId;
+  quantidade: number;
+  mesh: THREE.Mesh;
+  x: number;
+  yBase: number;
+  z: number;
+  fase: number;
   coletado: boolean;
 }
 
@@ -188,6 +208,9 @@ export class RecursosChao {
   private itens = new Map<number, ItemRecursoChao>();
   private itensPorChunk = new Map<string, number[]>();
   private coletadosChunk = new Set<string>();
+  private drops = new Map<number, DropChaoItem>();
+  private geoDrops = new Map<string, THREE.BufferGeometry>();
+  private matDrops = new Map<string, THREE.MeshStandardMaterial>();
   private nextId = 1;
 
   constructor() {
@@ -210,6 +233,151 @@ export class RecursosChao {
     });
   }
 
+  private obterGeoDrop(itemId: TipoItemId): THREE.BufferGeometry {
+    let chave = 'padrao';
+    if (itemId === 'carne_crua') chave = 'carne';
+    else if (itemId === 'couro') chave = 'couro';
+    else if (itemId === 'pena') chave = 'pena';
+    else if (itemId === 'osso') chave = 'osso';
+    else if (itemId === 'essencia_sombria') chave = 'essencia';
+    else if (itemId === 'pedra') return this.geoPedregulho;
+    else if (itemId === 'madeira') return this.geoGraveto;
+
+    let geo = this.geoDrops.get(chave);
+    if (!geo) {
+      if (chave === 'carne') {
+        geo = new THREE.BoxGeometry(0.28, 0.11, 0.22);
+      } else if (chave === 'couro') {
+        geo = new THREE.BoxGeometry(0.32, 0.07, 0.26);
+      } else if (chave === 'pena') {
+        geo = new THREE.BoxGeometry(0.11, 0.03, 0.32);
+      } else if (chave === 'osso') {
+        geo = new THREE.CylinderGeometry(0.038, 0.038, 0.34, 6);
+        geo.rotateZ(Math.PI * 0.5);
+      } else if (chave === 'essencia') {
+        geo = new THREE.OctahedronGeometry(0.14, 0);
+      } else {
+        geo = new THREE.DodecahedronGeometry(0.14, 0);
+      }
+      this.geoDrops.set(chave, geo);
+    }
+    return geo;
+  }
+
+  private obterMatDrop(itemId: TipoItemId): THREE.MeshStandardMaterial {
+    let mat = this.matDrops.get(itemId);
+    if (!mat) {
+      const def = CATALOGO_ITENS[itemId];
+      const emissive = itemId === 'essencia_sombria' ? 0x4b2fb8 : 0x000000;
+      mat = new THREE.MeshStandardMaterial({
+        color: def?.cor ?? '#d4a373',
+        emissive,
+        emissiveIntensity: itemId === 'essencia_sombria' ? 0.55 : 0,
+        roughness: itemId === 'essencia_sombria' ? 0.45 : 0.9,
+        metalness: 0.0,
+        flatShading: true,
+      });
+      this.matDrops.set(itemId, mat);
+    }
+    return mat;
+  }
+
+  /** Cria um item coletável caído no chão (ex.: drop de criatura derrotada). */
+  adicionarDrop(
+    itemId: TipoItemId,
+    quantidade: number,
+    x: number,
+    ySolo: number,
+    z: number,
+  ): number {
+    if (quantidade <= 0) return -1;
+    const mesh = new THREE.Mesh(this.obterGeoDrop(itemId), this.obterMatDrop(itemId));
+    mesh.position.set(x, ySolo + 0.2, z);
+    mesh.rotation.y = Math.random() * Math.PI * 2;
+    mesh.castShadow = false;
+    mesh.receiveShadow = true;
+    this.grupo.add(mesh);
+
+    const id = this.nextId++;
+    this.drops.set(id, {
+      id,
+      itemId,
+      quantidade,
+      mesh,
+      x,
+      yBase: ySolo + 0.2,
+      z,
+      fase: Math.random() * Math.PI * 2,
+      coletado: false,
+    });
+    return id;
+  }
+
+  atualizarDrops(tempo: number): void {
+    if (this.drops.size === 0) return;
+    for (const d of this.drops.values()) {
+      if (d.coletado) continue;
+      d.mesh.position.y = d.yBase + Math.sin(tempo * 2.8 + d.fase) * 0.055;
+      d.mesh.rotation.y = tempo * 1.1 + d.fase;
+    }
+  }
+
+  buscarDropAlvo(
+    origem: THREE.Vector3,
+    dir: THREE.Vector3,
+    maxDist = 4.2,
+  ): ResultadoAlvoDropChao | null {
+    if (this.drops.size === 0) return null;
+    const lenDir = dir.length();
+    if (lenDir < 1e-5) return null;
+    const dxN = dir.x / lenDir;
+    const dyN = dir.y / lenDir;
+    const dzN = dir.z / lenDir;
+
+    let melhor: DropChaoItem | null = null;
+    let melhorDist = Infinity;
+    let melhorScore = Infinity;
+
+    for (const d of this.drops.values()) {
+      if (d.coletado) continue;
+      const rx = d.x - origem.x;
+      const rz = d.z - origem.z;
+      if (Math.abs(rx) > maxDist + 0.5 || Math.abs(rz) > maxDist + 0.5) continue;
+      const ry = d.mesh.position.y - origem.y;
+
+      const proj = rx * dxN + ry * dyN + rz * dzN;
+      if (proj < 0.2 || proj > maxDist) continue;
+      const distSq = rx * rx + ry * ry + rz * rz;
+      const perpSq = distSq - proj * proj;
+      const raio = 0.42;
+      if (perpSq > raio * raio) continue;
+
+      const score = proj * 0.12 + Math.sqrt(Math.max(0, perpSq));
+      if (score < melhorScore) {
+        melhorScore = score;
+        melhor = d;
+        melhorDist = proj;
+      }
+    }
+
+    if (!melhor) return null;
+    return {
+      id: melhor.id,
+      itemId: melhor.itemId,
+      quantidade: melhor.quantidade,
+      dist: melhorDist,
+    };
+  }
+
+  coletarDrop(id: number): { itemId: TipoItemId; quantidade: number } | null {
+    const d = this.drops.get(id);
+    if (!d || d.coletado) return null;
+    d.coletado = true;
+    this.grupo.remove(d.mesh);
+    this.drops.delete(id);
+    return { itemId: d.itemId, quantidade: d.quantidade };
+  }
+
   limpar(): void {
     if (this.meshPedregulhos) {
       this.grupo.remove(this.meshPedregulhos);
@@ -221,6 +389,10 @@ export class RecursosChao {
       this.meshGravetos.dispose();
       this.meshGravetos = null;
     }
+    for (const d of this.drops.values()) {
+      this.grupo.remove(d.mesh);
+    }
+    this.drops.clear();
     this.itens.clear();
     this.itensPorChunk.clear();
     this.coletadosChunk.clear();
@@ -703,5 +875,9 @@ export class RecursosChao {
     this.geoGraveto.dispose();
     this.matPedregulho.dispose();
     this.matGraveto.dispose();
+    for (const g of this.geoDrops.values()) g.dispose();
+    this.geoDrops.clear();
+    for (const m of this.matDrops.values()) m.dispose();
+    this.matDrops.clear();
   }
 }

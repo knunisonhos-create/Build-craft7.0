@@ -55,6 +55,11 @@ export type TipoItemId =
   | 'terra_seca'
   | 'pedra'
   | 'madeira'
+  | 'carne_crua'
+  | 'couro'
+  | 'pena'
+  | 'osso'
+  | 'essencia_sombria'
   | 'adaga'
   | 'adaga_ferro'
   | 'espada'
@@ -79,13 +84,15 @@ export type TipoItemId =
   | 'tijolo_argila'
   | 'tijolo_barro'
   | 'bloco_pedra'
-  | 'tabua_madeira';
+  | 'tabua_madeira'
+  | 'escada_madeira_amarrada';
 
 export type TipoBlocoConstrucao =
   | 'tijolo_argila'
   | 'tijolo_barro'
   | 'bloco_pedra'
-  | 'tabua_madeira';
+  | 'tabua_madeira'
+  | 'escada_madeira_amarrada';
 
 export interface DefinicaoItem {
   id: TipoItemId;
@@ -123,8 +130,14 @@ export interface EstadoInventario {
   armaAtivaIdx: 0 | 1;
   consumiveisBarra: [TipoItemId | null, TipoItemId | null, TipoItemId | null, TipoItemId | null];
   consumivelAtivoIdx: 0 | 1 | 2 | 3;
-  construcaoBarra: [TipoBlocoConstrucao, TipoBlocoConstrucao, TipoBlocoConstrucao, TipoBlocoConstrucao];
-  construcaoAtivaIdx: 0 | 1 | 2 | 3;
+  construcaoBarra: [
+    TipoBlocoConstrucao,
+    TipoBlocoConstrucao,
+    TipoBlocoConstrucao,
+    TipoBlocoConstrucao,
+    TipoBlocoConstrucao,
+  ];
+  construcaoAtivaIdx: 0 | 1 | 2 | 3 | 4;
   fome: number;
   sono: number;
 }
@@ -219,6 +232,51 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     cor: '#8c5f38',
     descricao: 'Madeira e gravetos coletados do chão (5 un. = 1 kg). Usada em ferramentas, construções e combustível do forno.',
     nivelColeta: 1,
+  },
+  carne_crua: {
+    id: 'carne_crua',
+    nome: 'Carne crua',
+    categoria: 'recurso',
+    peso: 0.4,
+    maxStack: 99,
+    cor: '#c85a4c',
+    descricao: 'Carne obtida ao caçar animais.',
+  },
+  couro: {
+    id: 'couro',
+    nome: 'Couro',
+    categoria: 'recurso',
+    peso: 0.3,
+    maxStack: 99,
+    cor: '#8b5a34',
+    descricao: 'Couro resistente obtido de animais e feras.',
+  },
+  pena: {
+    id: 'pena',
+    nome: 'Pena',
+    categoria: 'recurso',
+    peso: 0.05,
+    maxStack: 99,
+    cor: '#e8e4da',
+    descricao: 'Pena leve obtida de aves.',
+  },
+  osso: {
+    id: 'osso',
+    nome: 'Osso',
+    categoria: 'recurso',
+    peso: 0.25,
+    maxStack: 99,
+    cor: '#dfd9c8',
+    descricao: 'Osso obtido de monstros e feras.',
+  },
+  essencia_sombria: {
+    id: 'essencia_sombria',
+    nome: 'Essência sombria',
+    categoria: 'recurso',
+    peso: 0.2,
+    maxStack: 99,
+    cor: '#6f58b8',
+    descricao: 'Material místico deixado por monstros derrotados.',
   },
   adaga: {
     id: 'adaga',
@@ -573,6 +631,15 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     cor: '#a47243',
     descricao: 'Tábuas de madeira para cercas e paredes (até 8×10).',
   },
+  escada_madeira_amarrada: {
+    id: 'escada_madeira_amarrada',
+    nome: 'Escada de madeira amarrada',
+    categoria: 'construcao',
+    peso: 1.5,
+    maxStack: 99,
+    cor: '#9c6e3f',
+    descricao: 'Pode ser fixada em paredes verticais e empilhada. Segure W andando em direção à escada para subir.',
+  },
 };
 
 export function criarSlotEquipamento(itemId: TipoItemId): SlotInventario {
@@ -651,7 +718,13 @@ export function criarEstadoInventarioInicial(): EstadoInventario {
     armaAtivaIdx: 0,
     consumiveisBarra: ['pao', null, null, null],
     consumivelAtivoIdx: 0,
-    construcaoBarra: ['tijolo_argila', 'tijolo_barro', 'bloco_pedra', 'tabua_madeira'],
+    construcaoBarra: [
+      'tijolo_argila',
+      'tijolo_barro',
+      'bloco_pedra',
+      'tabua_madeira',
+      'escada_madeira_amarrada',
+    ],
     construcaoAtivaIdx: 0,
     fome: 0,
     sono: 0,
@@ -1199,6 +1272,16 @@ export const RECEITAS_MANUAIS: ReceitaFabricacao[] = [
       { itemId: 'fibra_grama', quantidade: 4 },
     ],
     nota: 'Aumenta a proteção do personagem (+5).',
+  },
+  {
+    id: 'escada_madeira_amarrada',
+    resultadoId: 'escada_madeira_amarrada',
+    resultadoQtd: 2,
+    ingredientes: [
+      { itemId: 'madeira', quantidade: 4 },
+      { itemId: 'fibra_grama', quantidade: 3 },
+    ],
+    nota: 'Fixada em paredes verticais e empilhável. Segure W para subir.',
   },
 ];
 

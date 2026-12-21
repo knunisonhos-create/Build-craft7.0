@@ -191,6 +191,24 @@ export function IconeItem({ itemId, className = 'h-7 w-7' }: IconeItemProps) {
           <path d="M6.5 8.2h5M12.5 12h5.5M7 15.6h6" stroke="#d5a672" strokeWidth="1" opacity="0.55" />
         </svg>
       );
+    case 'escada_madeira_amarrada':
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+          {/* Hastes verticais */}
+          <rect x="6" y="3" width="2.4" height="18" rx="0.8" fill="#9c6e3f" stroke="#472d16" strokeWidth="1.1" />
+          <rect x="15.6" y="3" width="2.4" height="18" rx="0.8" fill="#9c6e3f" stroke="#472d16" strokeWidth="1.1" />
+          {/* Degraus horizontais */}
+          <rect x="6.5" y="5.6" width="11" height="2" rx="0.6" fill="#b98650" stroke="#472d16" strokeWidth="1" />
+          <rect x="6.5" y="9.6" width="11" height="2" rx="0.6" fill="#b98650" stroke="#472d16" strokeWidth="1" />
+          <rect x="6.5" y="13.6" width="11" height="2" rx="0.6" fill="#b98650" stroke="#472d16" strokeWidth="1" />
+          <rect x="6.5" y="17.6" width="11" height="2" rx="0.6" fill="#b98650" stroke="#472d16" strokeWidth="1" />
+          {/* Amarrações de fibra */}
+          <path d="M5.7 5.5 8.7 7.7M8.7 5.5 5.7 7.7M15.3 5.5l3 2.2M18.3 5.5l-3 2.2" stroke="#d6bc73" strokeWidth="1.1" strokeLinecap="round" />
+          <path d="M5.7 9.5 8.7 11.7M8.7 9.5 5.7 11.7M15.3 9.5l3 2.2M18.3 9.5l-3 2.2" stroke="#d6bc73" strokeWidth="1.1" strokeLinecap="round" />
+          <path d="M5.7 13.5 8.7 15.7M8.7 13.5 5.7 15.7M15.3 13.5l3 2.2M18.3 13.5l-3 2.2" stroke="#d6bc73" strokeWidth="1.1" strokeLinecap="round" />
+          <path d="M5.7 17.5 8.7 19.7M8.7 17.5 5.7 19.7M15.3 17.5l3 2.2M18.3 17.5l-3 2.2" stroke="#d6bc73" strokeWidth="1.1" strokeLinecap="round" />
+        </svg>
+      );
     case 'terra_seca':
       return (
         <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
@@ -277,6 +295,73 @@ export function IconeItem({ itemId, className = 'h-7 w-7' }: IconeItemProps) {
           <polygon points="4,12 12,8 20,12 12,16" fill="#d87f52" stroke="#5b2b18" strokeWidth="1.3" strokeLinejoin="round" />
           <polygon points="4,12 12,16 12,19.5 4,15.5" fill="#b45d36" stroke="#5b2b18" strokeWidth="1.3" strokeLinejoin="round" />
           <polygon points="20,12 12,16 12,19.5 20,15.5" fill="#9a4b28" stroke="#5b2b18" strokeWidth="1.3" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'carne_crua':
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+          <path
+            d="M6.5 16.5c-2.2-1.8-2.2-6 0.6-8.4 2.8-2.4 8.2-3.2 10.6-0.8 2.4 2.4 1.6 7.4-1.4 9.6-3 2.2-7.6 1.4-9.8-0.4Z"
+            fill="#c85a4c"
+            stroke="#5a211b"
+            strokeWidth="1.4"
+            strokeLinejoin="round"
+          />
+          <circle cx="11.5" cy="11.8" r="2.2" fill="#f3e9dc" stroke="#8a6d56" strokeWidth="1" />
+          <path d="M14.5 9.2c1.2.4 1.8 1.6 1.5 3.1" stroke="#f0a89a" strokeWidth="1.2" strokeLinecap="round" fill="none" />
+        </svg>
+      );
+    case 'couro':
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+          <path
+            d="M7 5.5 12 7l5-1.5 1.8 4.2-1.6 2.8 1.6 4.8-4.3 2.2-2.5-1.6-2.5 1.6-4.3-2.2 1.6-4.8-1.6-2.8L7 5.5Z"
+            fill="#9b6338"
+            stroke="#4a2b14"
+            strokeWidth="1.4"
+            strokeLinejoin="round"
+          />
+          <path d="M9.5 10.5c1.5 1 3.5 1 5 0M9 14.5c2 1 4 1 6 0" stroke="#c89262" strokeWidth="1.1" strokeLinecap="round" fill="none" opacity="0.7" />
+        </svg>
+      );
+    case 'pena':
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+          <path
+            d="M19 4.5c-4.5 0-9.2 3.2-11.5 8.5-.6 1.4-.4 2.5.4 3.2l2.1.3c5.2-1.2 9-6.4 9-12Z"
+            fill="#efeae0"
+            stroke="#6e6559"
+            strokeWidth="1.3"
+            strokeLinejoin="round"
+          />
+          <path d="M5.2 19.2 16.5 7.5" stroke="#8a7f70" strokeWidth="1.5" strokeLinecap="round" />
+          <path d="M11.2 9.2l1.8 2.2M13.6 7.4l1.5 1.8" stroke="#c2bab0" strokeWidth="1" strokeLinecap="round" />
+        </svg>
+      );
+    case 'osso':
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+          <path
+            d="M8.5 13.5 13.5 8.5c-.7-1.1-.4-2.5.6-3.2 1-.7 2.4-.5 3.1.5.7-.3 1.6-.1 2.2.5.8.8.8 2.2 0 3-.7.7-1.9.8-2.7.2l-5 5c.6.8.5 2-.2 2.7-.8.8-2.2.8-3 0-.6-.6-.8-1.5-.5-2.2-1-.7-1.2-2.1-.5-3.1.7-1 2.1-1.3 3.2-.6Z"
+            fill="#e8e2d2"
+            stroke="#6b6352"
+            strokeWidth="1.3"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+    case 'essencia_sombria':
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+          <path
+            d="M12 4.2c2.8 4.2 6.2 7.2 6.2 10.6a6.2 6.2 0 1 1-12.4 0c0-3.4 3.4-6.4 6.2-10.6Z"
+            fill="#6f58b8"
+            stroke="#2f225c"
+            strokeWidth="1.4"
+            strokeLinejoin="round"
+          />
+          <circle cx="10.2" cy="14" r="1.8" fill="#c4b5fd" opacity="0.85" />
+          <circle cx="14" cy="12.5" r="1" fill="#e9d5ff" opacity="0.7" />
         </svg>
       );
   }

@@ -243,11 +243,36 @@ export const LIMIARES_ALTITUDE = {
   colinas: 0.65,
 } as const;
 
+/** Centro padrão do continente no espaço global de tiles. */
+export const CENTRO_CONTINENTE_X = 256;
+export const CENTRO_CONTINENTE_Z = 256;
+
+/** Mapa jogável finito de 10.000 × 10.000 blocos centrado no continente (256, 256). */
+export const TAMANHO_MUNDO_BLOCOS = 10000;
+export const MUNDO_METADE_BLOCOS = TAMANHO_MUNDO_BLOCOS / 2;
+export const MUNDO_MIN_X = CENTRO_CONTINENTE_X - MUNDO_METADE_BLOCOS; // -4744
+export const MUNDO_MAX_X = CENTRO_CONTINENTE_X + MUNDO_METADE_BLOCOS; // 5256
+export const MUNDO_MIN_Z = CENTRO_CONTINENTE_Z - MUNDO_METADE_BLOCOS; // -4744
+export const MUNDO_MAX_Z = CENTRO_CONTINENTE_Z + MUNDO_METADE_BLOCOS; // 5256
+/** Faixa de transição suave para oceano profundo antes de cada borda do quadrado (em blocos). */
+export const FAIXA_BORDA_OCEANO = 400;
+/** Margem de segurança antes da borda onde o jogador é bloqueado (em blocos). */
+export const MARGEM_BLOQUEIO_BORDA = 8;
+
 /** Tamanho horizontal de cada chunk (16×16 blocos, seguindo o padrão do Minecraft). */
 export const TAMANHO_CHUNK = 16;
+
+/** Retorna true quando o chunk [cx*16, (cx+1)*16) × [cz*16, (cz+1)*16) está totalmente fora do mundo jogável. */
+export function chunkForaDoMundo(cx: number, cz: number): boolean {
+  const minX = cx * TAMANHO_CHUNK;
+  const maxX = minX + TAMANHO_CHUNK;
+  const minZ = cz * TAMANHO_CHUNK;
+  const maxZ = minZ + TAMANHO_CHUNK;
+  return maxX <= MUNDO_MIN_X || minX >= MUNDO_MAX_X || maxZ <= MUNDO_MIN_Z || minZ >= MUNDO_MAX_Z;
+}
 /** Raio do halo usado no pipeline puro por chunk para filtros morfológicos, rios e bordas. */
 export const HALO_CHUNK = 32;
-/** Tamanho da macrocélula do mundo infinito (512×512 tiles = 32×32 chunks). */
+/** Tamanho da macrocélula do mundo (512×512 tiles = 32×32 chunks). */
 export const TAMANHO_MACROCELULA = 512;
 /** Altura unitária de uma laje de terreno (0,25 bloco). */
 export const ALTURA_LAJE = 0.25;

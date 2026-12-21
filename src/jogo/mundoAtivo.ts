@@ -1,13 +1,87 @@
 /**
- * Seleção determinística do ponto de spawn do jogador dentro do bioma escolhido.
- * Sem tribos, sem torre de sinalização, sem avião, sem barco, sem baús/caixas e sem POIs.
+ * Tipos e funções ativas do mundo em primeira pessoa:
+ * coordenadas de tile, zonas regionais de chuva e escolha determinística do spawn.
  */
 
 import { LISTA_TILES, tileTemProp3D } from '../dados/tiles';
-import { AGUA_NENHUMA } from '../gen/rios';
-import { hashSeed, mulberry32 } from '../gen/ruido';
-import { LIMITE_RAMPA, calcularDegrauAltitude, type ResultadoGeracaoWorker } from '../tipos';
-import type { CoordTile, MundoJogoGerado } from './tiposJogo';
+import { AGUA_MAR, AGUA_NENHUMA } from '../gen/rios';
+import { hash2D, hashSeed, mulberry32 } from '../gen/ruido';
+import {
+  LIMITE_RAMPA,
+  TEMP_MAX_NEVE,
+  calcularDegrauAltitude,
+  type ResultadoGeracaoWorker,
+} from '../tipos';
+
+export interface CoordTile {
+  x: number;
+  y: number;
+}
+
+export interface ZonaChuva {
+  id: string;
+  x: number;
+  y: number;
+  raio: number;
+  intensidade: number;
+}
+
+export interface ResultadoSpawn {
+  spawn: CoordTile;
+}
+
+export const PERIODO_CHUVA_HORAS = 12;
+export const MAX_ZONAS_CHUVA = 4;
+
+/** Calcula as áreas regionais de chuva ativas para o período atual de 12 horas. */
+export function calcularZonasChuva(
+  mapa: ResultadoGeracaoWorker,
+  horaTotal: number,
+): ZonaChuva[] {
+  const tam = mapa.tamanho;
+  const periodo = Math.floor(Math.max(0, horaTotal) / PERIODO_CHUVA_HORAS);
+  const seedBase = hashSeed(`${mapa.parametros.seed}::chuva-v1`) ^ (periodo * 0x9e3779b1);
+  const numZonas = tam === 128 ? 2 : tam === 512 ? MAX_ZONAS_CHUVA : 3;
+  const raioMin = tam === 128 ? 16 : tam === 512 ? 38 : 24;
+  const raioMax = tam === 128 ? 23 : tam === 512 ? 56 : 34;
+
+  const candidatos: Array<{ x: number; y: number; nota: number }> = [];
+  const passo = tam === 128 ? 5 : tam === 512 ? 12 : 7;
+  for (let y = 10; y < tam - 10; y += passo) {
+    for (let x = 10; x < tam - 10; x += passo) {
+      const i = y * tam + x;
+      if (mapa.tipoAgua[i] === AGUA_MAR) continue;
+      if ((mapa.temperatura[i] ?? 0.5) <= TEMP_MAX_NEVE + 0.04) continue;
+      const umidade = mapa.umidade?.[i] ?? 0.5;
+      const r = hash2D(x + periodo * 13, y + periodo * 29, seedBase);
+      candidatos.push({
+        x,
+        y,
+        nota: umidade * 0.45 + r * 0.55,
+      });
+    }
+  }
+
+  candidatos.sort((a, b) => b.nota - a.nota);
+  const zonas: ZonaChuva[] = [];
+  const distMinCentros = tam * 0.25;
+
+  for (const c of candidatos) {
+    if (zonas.length >= numZonas) break;
+    if (zonas.some((z) => Math.hypot(z.x - c.x, z.y - c.y) < distMinCentros)) continue;
+    const rRaio = hash2D(c.x * 3, c.y * 5, seedBase ^ 0x45d9);
+    const rInt = hash2D(c.x * 7, c.y * 11, seedBase ^ 0x27d4);
+    zonas.push({
+      id: `chuva-${periodo}-${zonas.length}`,
+      x: c.x,
+      y: c.y,
+      raio: Math.round(raioMin + rRaio * (raioMax - raioMin)),
+      intensidade: 0.72 + rInt * 0.28,
+    });
+  }
+
+  return zonas;
+}
 
 const DIRS4: ReadonlyArray<readonly [number, number]> = [
   [1, 0],
@@ -67,10 +141,11 @@ function contarAlcancaveis(mapa: ResultadoGeracaoWorker, sx: number, sy: number,
   return conta;
 }
 
-export function gerarMundoJogo(
+/** Seleção determinística do ponto de spawn do jogador dentro do bioma escolhido. */
+export function escolherSpawnJogador(
   mapa: ResultadoGeracaoWorker,
   biomaInicialOpcional?: number,
-): MundoJogoGerado {
+): ResultadoSpawn {
   const tam = mapa.tamanho;
   const seedNum = hashSeed(mapa.parametros.seed);
   const rng = mulberry32(hashSeed(`${mapa.parametros.seed}::spawn-v2`));
@@ -151,16 +226,5 @@ export function gerarMundoJogo(
     spawn = { x: listaEscolhida[0].x, y: listaEscolhida[0].y };
   }
 
-  return {
-    spawn,
-    barco: spawn,
-    rotacaoBarco: 0,
-    aviao: spawn,
-    rotacaoAviao: 0,
-    torre: spawn,
-    pois: [],
-    fauna: [],
-    tribos: [],
-    canibais: [],
-  };
+  return { spawn };
 }

@@ -5,9 +5,34 @@
  * (faixa de 6–14 tiles) e plataforma submersa rasa (nunca terra encostando em mar profundo).
  */
 
+import {
+  FAIXA_BORDA_OCEANO,
+  MUNDO_MAX_X,
+  MUNDO_MAX_Z,
+  MUNDO_MIN_X,
+  MUNDO_MIN_Z,
+} from '../../tipos';
 import { RuidoSimplex2D, clamp, smoothstep } from '../ruido';
 import { avaliarFatorRadialContinente } from './continente';
 import type { IlhaMacro } from './macrocelulas';
+
+/**
+ * Fator suave [0, 1] da borda do mundo finito:
+ * - 1 no interior (distância >= FAIXA_BORDA_OCEANO até todas as 4 bordas)
+ * - smoothstep(0, FAIXA_BORDA_OCEANO, distBorda) na faixa de transição
+ * - 0 fora do quadrado [MUNDO_MIN_X, MUNDO_MAX_X] × [MUNDO_MIN_Z, MUNDO_MAX_Z]
+ */
+export function fatorBordaOceanoMundo(x: number, z: number): number {
+  const distBorda = Math.min(
+    x - MUNDO_MIN_X,
+    MUNDO_MAX_X - x,
+    z - MUNDO_MIN_Z,
+    MUNDO_MAX_Z - z,
+  );
+  if (distBorda >= FAIXA_BORDA_OCEANO) return 1;
+  if (distBorda <= 0) return 0;
+  return smoothstep(0, FAIXA_BORDA_OCEANO, distBorda);
+}
 
 export interface AmostraIlha {
   /** Máscara de terra suave em [0, 1]: 0 = mar profundo, 0.25 = linha de costa, >0.25 = terra. */
@@ -96,12 +121,19 @@ export function avaliarIlhasNoPonto(
   escalaRuido: number,
   nivelMar: number,
 ): AmostraIlha {
-  if (ilhas.length === 0) {
+  // Fora dos limites do mundo finito: sempre oceano profundo
+  const distBorda = Math.min(
+    x - MUNDO_MIN_X,
+    MUNDO_MAX_X - x,
+    z - MUNDO_MIN_Z,
+    MUNDO_MAX_Z - z,
+  );
+  if (distBorda <= 0 || ilhas.length === 0) {
     return {
       mascara: 0,
       ehTerra: false,
       profMar: 1,
-      margemCosta: -100,
+      margemCosta: distBorda <= 0 ? Math.min(-100, distBorda) : -100,
       ilhaPrincipal: null,
       pesoPrincipal: 0,
     };
@@ -166,6 +198,21 @@ export function avaliarIlhasNoPonto(
         ilhaPrincipal = il;
       }
     }
+  }
+
+  // Dentro da faixa de transição antes da borda, desce suavemente para oceano profundo (mar_profundo)
+  if (distBorda < FAIXA_BORDA_OCEANO) {
+    const fatorBorda = smoothstep(0, FAIXA_BORDA_OCEANO, distBorda);
+    const mascaraSubmersa = Math.min(somaMasc, limiar * 0.92) * fatorBorda;
+    const profMarBorda = clamp(1 - mascaraSubmersa / Math.max(0.05, limiar), 0, 1);
+    return {
+      mascara: mascaraSubmersa,
+      ehTerra: false,
+      profMar: Math.max(profMarBorda, 1 - fatorBorda),
+      margemCosta: Math.min(melhorMargem, -(FAIXA_BORDA_OCEANO - distBorda)),
+      ilhaPrincipal: null,
+      pesoPrincipal: 0,
+    };
   }
 
   const mascaraFinal = clamp(somaMasc, 0, 1);

@@ -16,6 +16,7 @@ import type { CilindroColisao3D } from './colisaoProps';
 export type ModoConstrucao = 'parede' | 'plano' | 'escada';
 
 export const ALTURA_TIJOLO = 0.42;
+export const ALTURA_ESCADA_VERTICAL = 1.0;
 export const MAX_ALTURA_TIJOLOS = 8;
 export const MAX_COMPRIMENTO_PAREDE = 10;
 export const MAX_COMPRIMENTO_PLANO = 5;
@@ -25,6 +26,29 @@ export const INTERVALO_COLUNA_ESCADA = 4;
 const MAX_COLUNA_ALTURA = 24;
 const MAX_PREVIEW_INSTANCIAS = 420;
 const ORDEM_MODOS: ModoConstrucao[] = ['parede', 'plano', 'escada'];
+const DIST_MAX_ESCADA_PAREDE = 8.0;
+const Y_DEGRAUS_ESCADA = [0.14, 0.38, 0.62, 0.86] as const;
+
+type TipoBlocoParede = Exclude<TipoBlocoConstrucao, 'escada_madeira_amarrada'>;
+
+export interface EscadaParede {
+  id: number;
+  x: number;
+  yBase: number;
+  yTopo: number;
+  z: number;
+  normalX: number;
+  normalZ: number;
+}
+
+export interface PoseEscadaParede {
+  x: number;
+  yBase: number;
+  yTopo: number;
+  z: number;
+  normalX: number;
+  normalZ: number;
+}
 
 interface BlocoInstancia {
   sx: number;
@@ -83,6 +107,7 @@ function criarTexturaBloco(
 export class SistemaConstrucao {
   readonly grupo = new THREE.Group();
   private readonly grupoParedes = new THREE.Group();
+  private readonly grupoEscadas = new THREE.Group();
   private readonly grupoPreview = new THREE.Group();
 
   private readonly geoTijolo = new THREE.BoxGeometry(1.0, ALTURA_TIJOLO, 1.0);
@@ -93,10 +118,30 @@ export class SistemaConstrucao {
   private readonly meshCursor: THREE.Mesh;
   private readonly dummy = new THREE.Object3D();
 
-  private readonly texturas: Record<TipoBlocoConstrucao, THREE.CanvasTexture>;
-  private readonly materiais: Record<TipoBlocoConstrucao, THREE.MeshPhongMaterial>;
+  // Geometrias e materiais compartilhados da escada de madeira amarrada
+  private readonly geoEscadaMontante = new THREE.BoxGeometry(0.08, ALTURA_ESCADA_VERTICAL, 0.08);
+  private readonly geoEscadaDegrau = new THREE.BoxGeometry(0.68, 0.065, 0.058);
+  private readonly geoEscadaAmarracao = new THREE.BoxGeometry(0.115, 0.105, 0.11);
+  private readonly geoEscadaHit = new THREE.BoxGeometry(0.86, ALTURA_ESCADA_VERTICAL, 0.18);
+  private readonly matEscadaMadeira: THREE.MeshStandardMaterial;
+  private readonly matEscadaCorda: THREE.MeshStandardMaterial;
+  private readonly matEscadaHit: THREE.MeshBasicMaterial;
+  private readonly matPreviewEscada: THREE.MeshBasicMaterial;
+  private readonly previewEscadaGrupo: THREE.Group;
+
+  private readonly texturas: Record<TipoBlocoParede, THREE.CanvasTexture>;
+  private readonly materiais: Record<TipoBlocoParede, THREE.MeshStandardMaterial>;
   private readonly meshesParedes: THREE.InstancedMesh[] = [];
+  private readonly escadasParede: EscadaParede[] = [];
+  private readonly gruposEscadasPorId = new Map<number, THREE.Group>();
+  private readonly meshesHitEscadas: THREE.Mesh[] = [];
+  private readonly raycasterProjetil = new THREE.Raycaster();
+  private readonly raycasterEscada = new THREE.Raycaster();
+  private readonly tmpNormalMat = new THREE.Matrix3();
+  private readonly tmpNormal = new THREE.Vector3();
   private proximoIdParede = 1;
+  private proximoIdEscada = 1;
+  private posePreviewEscada: PoseEscadaParede | null = null;
 
   ativo = false;
   modo: ModoConstrucao = 'parede';
@@ -111,6 +156,7 @@ export class SistemaConstrucao {
 
   constructor() {
     this.grupo.add(this.grupoParedes);
+    this.grupo.add(this.grupoEscadas);
     this.grupo.add(this.grupoPreview);
 
     this.texturas = {
@@ -120,11 +166,12 @@ export class SistemaConstrucao {
       tabua_madeira: criarTexturaBloco([162, 112, 66], [96, 62, 34], 'madeira'),
     };
     const mkMat = (map: THREE.CanvasTexture) =>
-      new THREE.MeshPhongMaterial({
+      new THREE.MeshStandardMaterial({
         map,
+        roughness: 0.92,
+        metalness: 0.0,
+        envMapIntensity: 0.55,
         flatShading: true,
-        shininess: 0,
-        specular: 0x000000,
       });
 
     this.materiais = {
@@ -133,6 +180,40 @@ export class SistemaConstrucao {
       bloco_pedra: mkMat(this.texturas.bloco_pedra),
       tabua_madeira: mkMat(this.texturas.tabua_madeira),
     };
+
+    this.matEscadaMadeira = new THREE.MeshStandardMaterial({
+      map: this.texturas.tabua_madeira,
+      color: 0xc89a64,
+      roughness: 0.9,
+      metalness: 0.0,
+      envMapIntensity: 0.55,
+      flatShading: true,
+    });
+    this.matEscadaCorda = new THREE.MeshStandardMaterial({
+      color: 0xc7a85c,
+      roughness: 0.95,
+      metalness: 0.0,
+      envMapIntensity: 0.4,
+      flatShading: true,
+    });
+    this.matEscadaHit = new THREE.MeshBasicMaterial({
+      colorWrite: false,
+      depthWrite: false,
+    });
+    this.matPreviewEscada = new THREE.MeshBasicMaterial({
+      color: 0xf4c668,
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+    });
+
+    this.previewEscadaGrupo = this.construirModeloEscada(
+      this.matPreviewEscada,
+      this.matPreviewEscada,
+      false,
+    );
+    this.previewEscadaGrupo.visible = false;
+    this.grupoPreview.add(this.previewEscadaGrupo);
 
     this.matPreview = new THREE.MeshBasicMaterial({
       color: 0xf4c668,
@@ -161,6 +242,55 @@ export class SistemaConstrucao {
     this.grupoPreview.add(this.meshCursor);
   }
 
+  private construirModeloEscada(
+    matMadeira: THREE.Material,
+    matCorda: THREE.Material,
+    incluirHit: boolean,
+    escadaId?: number,
+  ): THREE.Group {
+    const g = new THREE.Group();
+    const meiaLarg = 0.32;
+    const meiaAlt = ALTURA_ESCADA_VERTICAL * 0.5;
+
+    // Dois montantes verticais rente à face da parede (z ∈ [0, 0.09])
+    const montEsq = new THREE.Mesh(this.geoEscadaMontante, matMadeira);
+    montEsq.position.set(-meiaLarg, meiaAlt, 0.045);
+    montEsq.receiveShadow = incluirHit;
+    g.add(montEsq);
+
+    const montDir = new THREE.Mesh(this.geoEscadaMontante, matMadeira);
+    montDir.position.set(meiaLarg, meiaAlt, 0.045);
+    montDir.receiveShadow = incluirHit;
+    g.add(montDir);
+
+    // 4 degraus horizontais com amarrações de fibra nas junções
+    for (let i = 0; i < Y_DEGRAUS_ESCADA.length; i++) {
+      const yDeg = Y_DEGRAUS_ESCADA[i];
+      const deg = new THREE.Mesh(this.geoEscadaDegrau, matMadeira);
+      deg.position.set(0, yDeg, 0.072);
+      deg.receiveShadow = incluirHit;
+      g.add(deg);
+
+      const cordaEsq = new THREE.Mesh(this.geoEscadaAmarracao, matCorda);
+      cordaEsq.position.set(-meiaLarg, yDeg, 0.062);
+      g.add(cordaEsq);
+
+      const cordaDir = new THREE.Mesh(this.geoEscadaAmarracao, matCorda);
+      cordaDir.position.set(meiaLarg, yDeg, 0.062);
+      g.add(cordaDir);
+    }
+
+    if (incluirHit && escadaId !== undefined) {
+      const hit = new THREE.Mesh(this.geoEscadaHit, this.matEscadaHit);
+      hit.position.set(0, meiaAlt, 0.06);
+      hit.userData = { escadaId };
+      g.add(hit);
+      this.meshesHitEscadas.push(hit);
+    }
+
+    return g;
+  }
+
   limpar(): void {
     for (let i = 0; i < this.meshesParedes.length; i++) {
       const m = this.meshesParedes[i];
@@ -168,6 +298,12 @@ export class SistemaConstrucao {
       m.dispose();
     }
     this.meshesParedes.length = 0;
+    for (const g of this.gruposEscadasPorId.values()) {
+      this.grupoEscadas.remove(g);
+    }
+    this.gruposEscadasPorId.clear();
+    this.escadasParede.length = 0;
+    this.meshesHitEscadas.length = 0;
     this.cancelarSelecao();
   }
 
@@ -177,8 +313,11 @@ export class SistemaConstrucao {
     this.blocosPreview = [];
     this.colisoresPreview = [];
     this.comprimentoAtual = 0;
+    this.posePreviewEscada = null;
     this.meshPreview.visible = false;
+    this.previewEscadaGrupo.visible = false;
     this.matPreview.color.setHex(0xf4c668);
+    this.matPreviewEscada.color.setHex(0xf4c668);
   }
 
   definirAtivo(ativo: boolean): void {
@@ -186,10 +325,15 @@ export class SistemaConstrucao {
     if (!ativo) {
       this.cancelarSelecao();
       this.meshCursor.visible = false;
+      this.previewEscadaGrupo.visible = false;
     }
   }
 
   definirTipo(tipo: TipoBlocoConstrucao): void {
+    if (this.tipoAtual !== tipo) {
+      this.cancelarSelecao();
+      this.meshCursor.visible = false;
+    }
     this.tipoAtual = tipo;
   }
 
@@ -210,7 +354,9 @@ export class SistemaConstrucao {
 
   /** Altera a cor do preview para indicar se há recursos suficientes para confirmar. */
   definirPreviewInsuficiente(insuficiente: boolean): void {
-    this.matPreview.color.setHex(insuficiente ? 0xef4444 : 0xf4c668);
+    const cor = insuficiente ? 0xef4444 : 0xf4c668;
+    this.matPreview.color.setHex(cor);
+    this.matPreviewEscada.color.setHex(cor);
   }
 
   /** Retorna o comprimento atual da linha selecionada em tiles (0 quando não ancorado). */
@@ -254,7 +400,7 @@ export class SistemaConstrucao {
     metadeMapa: number,
     amostrarAltura: (sx: number, sz: number) => number,
   ): void {
-    if (!this.ativo) {
+    if (!this.ativo || this.tipoAtual === 'escada_madeira_amarrada') {
       this.meshPreview.visible = false;
       this.meshCursor.visible = false;
       return;
@@ -469,6 +615,9 @@ export class SistemaConstrucao {
       return { acao: 'bloqueado', quantidadeBlocos: totalInst, tipo: this.tipoAtual };
     }
 
+    if (this.tipoAtual === 'escada_madeira_amarrada') {
+      return { acao: 'bloqueado', quantidadeBlocos: 1, tipo: this.tipoAtual };
+    }
     const mat = this.materiais[this.tipoAtual];
     const im = new THREE.InstancedMesh(this.geoTijolo, mat, totalInst);
     im.castShadow = false;
@@ -498,14 +647,361 @@ export class SistemaConstrucao {
     };
   }
 
+  private obterTopoColunaEscada(
+    x: number,
+    z: number,
+    nx: number,
+    nz: number,
+    yRef: number,
+  ): number {
+    let topo = yRef;
+    let expandiu = true;
+    while (expandiu) {
+      expandiu = false;
+      for (let i = 0; i < this.escadasParede.length; i++) {
+        const e = this.escadasParede[i];
+        if (Math.hypot(e.x - x, e.z - z) > 0.35) continue;
+        if (e.normalX * nx + e.normalZ * nz < 0.9) continue;
+        if (e.yBase <= topo + 0.15 && e.yTopo > topo + 0.01) {
+          topo = e.yTopo;
+          expandiu = true;
+        }
+      }
+    }
+    return topo;
+  }
+
+  /**
+   * Atualiza o ghost/prévia da escada de madeira amarrada usando raycast contra
+   * escadas existentes, paredes construídas e faces verticais do terreno.
+   */
+  atualizarPreviewEscadaParede(
+    origem: THREE.Vector3,
+    direcaoNormalizada: THREE.Vector3,
+    gruposTerreno: readonly THREE.Object3D[],
+    amostrarAltura: (sx: number, sz: number) => number,
+    temRecurso: boolean,
+  ): PoseEscadaParede | null {
+    this.meshPreview.visible = false;
+    this.meshCursor.visible = false;
+
+    if (!this.ativo || this.tipoAtual !== 'escada_madeira_amarrada') {
+      this.previewEscadaGrupo.visible = false;
+      this.posePreviewEscada = null;
+      return null;
+    }
+
+    this.raycasterEscada.set(origem, direcaoNormalizada);
+    this.raycasterEscada.near = 0.2;
+    this.raycasterEscada.far = DIST_MAX_ESCADA_PAREDE;
+
+    let melhorDist = Infinity;
+    let melhorPose: PoseEscadaParede | null = null;
+
+    // 1. Escadas já colocadas (permite empilhar diretamente acima da coluna)
+    if (this.meshesHitEscadas.length > 0) {
+      const hitsEsc = this.raycasterEscada.intersectObjects(this.meshesHitEscadas, false);
+      if (hitsEsc.length > 0) {
+        const h = hitsEsc[0];
+        const idHit = (h.object.userData as { escadaId?: number }).escadaId;
+        const esc = this.escadasParede.find((item) => item.id === idHit);
+        if (esc) {
+          melhorDist = h.distance;
+          const yBase = this.obterTopoColunaEscada(
+            esc.x,
+            esc.z,
+            esc.normalX,
+            esc.normalZ,
+            esc.yTopo,
+          );
+          melhorPose = {
+            x: esc.x,
+            yBase,
+            yTopo: yBase + ALTURA_ESCADA_VERTICAL,
+            z: esc.z,
+            normalX: esc.normalX,
+            normalZ: esc.normalZ,
+          };
+        }
+      }
+    }
+
+    const testarHitSuperficie = (hits: THREE.Intersection[]) => {
+      for (let i = 0; i < hits.length; i++) {
+        const h = hits[i];
+        if (h.distance >= melhorDist) break;
+        if (!h.face) continue;
+
+        this.tmpNormalMat.getNormalMatrix(h.object.matrixWorld);
+        this.tmpNormal.copy(h.face.normal).applyMatrix3(this.tmpNormalMat).normalize();
+
+        // Exige face aproximadamente vertical
+        if (Math.abs(this.tmpNormal.y) >= 0.45) continue;
+
+        let nx = 0;
+        let nz = 0;
+        if (Math.abs(this.tmpNormal.x) >= Math.abs(this.tmpNormal.z)) {
+          nx = Math.sign(this.tmpNormal.x);
+        } else {
+          nz = Math.sign(this.tmpNormal.z);
+        }
+        if (nx === 0 && nz === 0) continue;
+
+        // Mantém a escada rente à parede e alinhada ao centro do bloco na tangente
+        let px = h.point.x + nx * 0.01;
+        let pz = h.point.z + nz * 0.01;
+        if (nx !== 0) {
+          pz = Math.floor(h.point.z) + 0.5;
+        } else {
+          px = Math.floor(h.point.x) + 0.5;
+        }
+
+        // Se já houver escada nessa face, empilha logo acima quando mirar no topo/acima
+        let escadaColuna: EscadaParede | null = null;
+        for (let k = 0; k < this.escadasParede.length; k++) {
+          const e = this.escadasParede[k];
+          if (Math.hypot(e.x - px, e.z - pz) < 0.45 && e.normalX * nx + e.normalZ * nz > 0.9) {
+            if (!escadaColuna || e.yTopo > escadaColuna.yTopo) escadaColuna = e;
+          }
+        }
+
+        const ySolo = amostrarAltura(px + nx * 0.32, pz + nz * 0.32);
+        let yBase: number;
+        if (escadaColuna && h.point.y >= escadaColuna.yBase - 0.1) {
+          yBase = this.obterTopoColunaEscada(
+            escadaColuna.x,
+            escadaColuna.z,
+            escadaColuna.normalX,
+            escadaColuna.normalZ,
+            escadaColuna.yTopo,
+          );
+          px = escadaColuna.x;
+          pz = escadaColuna.z;
+          nx = escadaColuna.normalX;
+          nz = escadaColuna.normalZ;
+        } else if (h.point.y - ySolo <= ALTURA_ESCADA_VERTICAL * 1.15) {
+          yBase = ySolo;
+        } else {
+          yBase =
+            ySolo +
+            Math.floor((h.point.y - ySolo) / ALTURA_ESCADA_VERTICAL) * ALTURA_ESCADA_VERTICAL;
+        }
+
+        melhorDist = h.distance;
+        melhorPose = {
+          x: px,
+          yBase,
+          yTopo: yBase + ALTURA_ESCADA_VERTICAL,
+          z: pz,
+          normalX: nx,
+          normalZ: nz,
+        };
+        break;
+      }
+    };
+
+    // 2. Paredes construídas
+    if (this.meshesParedes.length > 0) {
+      testarHitSuperficie(this.raycasterEscada.intersectObjects(this.meshesParedes, false));
+    }
+
+    // 3. Faces verticais do terreno
+    if (gruposTerreno.length > 0) {
+      testarHitSuperficie(this.raycasterEscada.intersectObjects([...gruposTerreno], true));
+    }
+
+    this.posePreviewEscada = melhorPose;
+    if (!melhorPose) {
+      this.previewEscadaGrupo.visible = false;
+      this.matPreviewEscada.color.setHex(0xef4444);
+      return null;
+    }
+
+    this.matPreviewEscada.color.setHex(temRecurso ? 0xf4c668 : 0xef4444);
+    this.previewEscadaGrupo.position.set(melhorPose.x, melhorPose.yBase, melhorPose.z);
+    this.previewEscadaGrupo.rotation.set(0, Math.atan2(melhorPose.normalX, melhorPose.normalZ), 0);
+    this.previewEscadaGrupo.visible = true;
+    return melhorPose;
+  }
+
+  /** Fixa 1 segmento de escada de madeira amarrada na prévia atual, se válida e houver recurso. */
+  colocarEscadaParede(
+    podeConfirmar?: () => boolean,
+  ): { acao: 'construido' | 'bloqueado' | 'invalido'; escada?: EscadaParede } {
+    const pose = this.posePreviewEscada;
+    if (!pose) return { acao: 'invalido' };
+
+    // Evita duplicar exatamente no mesmo espaço
+    for (let i = 0; i < this.escadasParede.length; i++) {
+      const e = this.escadasParede[i];
+      if (
+        Math.hypot(e.x - pose.x, e.z - pose.z) < 0.2 &&
+        Math.abs(e.yBase - pose.yBase) < 0.2 &&
+        e.normalX * pose.normalX + e.normalZ * pose.normalZ > 0.9
+      ) {
+        return { acao: 'invalido' };
+      }
+    }
+
+    if (podeConfirmar && !podeConfirmar()) {
+      return { acao: 'bloqueado' };
+    }
+
+    const escada = this.adicionarEscadaParedeInterna(pose);
+    return { acao: 'construido', escada };
+  }
+
+  private adicionarEscadaParedeInterna(pose: PoseEscadaParede, idForcado?: number): EscadaParede {
+    const id = idForcado ?? this.proximoIdEscada++;
+    if (id >= this.proximoIdEscada) this.proximoIdEscada = id + 1;
+    const escada: EscadaParede = {
+      id,
+      x: pose.x,
+      yBase: pose.yBase,
+      yTopo: pose.yTopo,
+      z: pose.z,
+      normalX: pose.normalX,
+      normalZ: pose.normalZ,
+    };
+    this.escadasParede.push(escada);
+    const grupo = this.construirModeloEscada(
+      this.matEscadaMadeira,
+      this.matEscadaCorda,
+      true,
+      id,
+    );
+    grupo.position.set(escada.x, escada.yBase, escada.z);
+    grupo.rotation.set(0, Math.atan2(escada.normalX, escada.normalZ), 0);
+    this.grupoEscadas.add(grupo);
+    this.gruposEscadasPorId.set(id, grupo);
+    return escada;
+  }
+
+  /** Remove uma escada pelo id (compatível com demolição futura). */
+  removerEscadaParede(id: number): boolean {
+    const idx = this.escadasParede.findIndex((e) => e.id === id);
+    if (idx < 0) return false;
+    this.escadasParede.splice(idx, 1);
+    const g = this.gruposEscadasPorId.get(id);
+    if (g) {
+      this.grupoEscadas.remove(g);
+      this.gruposEscadasPorId.delete(id);
+    }
+    const hitIdx = this.meshesHitEscadas.findIndex(
+      (m) => (m.userData as { escadaId?: number }).escadaId === id,
+    );
+    if (hitIdx >= 0) this.meshesHitEscadas.splice(hitIdx, 1);
+    return true;
+  }
+
+  obterEscadasParede(): readonly EscadaParede[] {
+    return this.escadasParede;
+  }
+
+  carregarEscadasParede(lista: readonly EscadaParede[]): void {
+    for (const g of this.gruposEscadasPorId.values()) {
+      this.grupoEscadas.remove(g);
+    }
+    this.gruposEscadasPorId.clear();
+    this.escadasParede.length = 0;
+    this.meshesHitEscadas.length = 0;
+    for (let i = 0; i < lista.length; i++) {
+      this.adicionarEscadaParedeInterna(lista[i], lista[i].id);
+    }
+  }
+
+  /**
+   * Consulta se o jogador está encostado e olhando na direção de uma escada vertical,
+   * retornando os limites [yBase, yTopo] de toda a coluna empilhada conectada.
+   */
+  consultarEscadaParaSubida(
+    x: number,
+    footY: number,
+    z: number,
+    dirFrenteX: number,
+    dirFrenteZ: number,
+  ): PoseEscadaParede | null {
+    if (this.escadasParede.length === 0) return null;
+
+    let melhor: EscadaParede | null = null;
+    let menorDist = 0.78;
+
+    for (let i = 0; i < this.escadasParede.length; i++) {
+      const e = this.escadasParede[i];
+      if (footY < e.yBase - 0.3 || footY > e.yTopo + 0.2) continue;
+      const dist = Math.hypot(x - e.x, z - e.z);
+      if (dist >= menorDist) continue;
+      // Verifica se o jogador está virado em direção à parede/escada (normal aponta para fora)
+      const dotFrente = dirFrenteX * -e.normalX + dirFrenteZ * -e.normalZ;
+      if (dotFrente < 0.25) continue;
+      menorDist = dist;
+      melhor = e;
+    }
+
+    if (!melhor) return null;
+
+    // Expande verticalmente para cobrir toda a coluna empilhada conectada
+    let yBaseMin = melhor.yBase;
+    let yTopoMax = melhor.yTopo;
+    let expandiu = true;
+    while (expandiu) {
+      expandiu = false;
+      for (let i = 0; i < this.escadasParede.length; i++) {
+        const o = this.escadasParede[i];
+        if (Math.hypot(o.x - melhor.x, o.z - melhor.z) > 0.32) continue;
+        if (o.normalX * melhor.normalX + o.normalZ * melhor.normalZ < 0.9) continue;
+        if (o.yTopo >= yBaseMin - 0.15 && o.yBase < yBaseMin - 0.01) {
+          yBaseMin = o.yBase;
+          expandiu = true;
+        }
+        if (o.yBase <= yTopoMax + 0.15 && o.yTopo > yTopoMax + 0.01) {
+          yTopoMax = o.yTopo;
+          expandiu = true;
+        }
+      }
+    }
+
+    return {
+      x: melhor.x,
+      yBase: yBaseMin,
+      yTopo: yTopoMax,
+      z: melhor.z,
+      normalX: melhor.normalX,
+      normalZ: melhor.normalZ,
+    };
+  }
+
+  /** Testa colisão de um segmento (ex.: flecha) contra todas as paredes construídas. */
+  intersecarParedes(
+    origem: THREE.Vector3,
+    direcaoNormalizada: THREE.Vector3,
+    distMax: number,
+  ): THREE.Vector3 | null {
+    if (this.meshesParedes.length === 0 || distMax <= 0) return null;
+    this.raycasterProjetil.set(origem, direcaoNormalizada);
+    this.raycasterProjetil.near = 0;
+    this.raycasterProjetil.far = distMax;
+    const hits = this.raycasterProjetil.intersectObjects(this.meshesParedes, false);
+    if (hits.length === 0) return null;
+    return hits[0].point;
+  }
+
   dispose(): void {
     this.limpar();
     this.geoTijolo.dispose();
     this.geoPreview.dispose();
+    this.geoEscadaMontante.dispose();
+    this.geoEscadaDegrau.dispose();
+    this.geoEscadaAmarracao.dispose();
+    this.geoEscadaHit.dispose();
+    this.matEscadaMadeira.dispose();
+    this.matEscadaCorda.dispose();
+    this.matEscadaHit.dispose();
+    this.matPreviewEscada.dispose();
     this.matPreview.dispose();
     this.matCursor.dispose();
     this.meshPreview.dispose();
-    (Object.keys(this.texturas) as TipoBlocoConstrucao[]).forEach((k) => {
+    (Object.keys(this.texturas) as TipoBlocoParede[]).forEach((k) => {
       this.texturas[k].dispose();
       this.materiais[k].dispose();
     });

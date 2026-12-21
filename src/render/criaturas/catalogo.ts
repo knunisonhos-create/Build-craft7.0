@@ -92,6 +92,10 @@ export interface DefinicaoCriatura {
   voa?: boolean;
   alturaVooMin?: number;
   alturaVooMax?: number;
+  /** Define se animais passivos permanecem calmos perto do jogador ('docil') ou fogem por proximidade ('arisco'). */
+  temperamento?: 'docil' | 'arisco';
+  /** Tempo máximo (s) perseguindo sem acertar golpe antes de desistir e voltar ao território. */
+  tempoDesistenciaSeg?: number;
   criarModelo: FabricaCriaturaHex;
 }
 
@@ -192,6 +196,7 @@ export const CATALOGO_CRIATURAS: Record<TipoCriatura, DefinicaoCriatura> = {
     voa: true,
     alturaVooMin: 2.4,
     alturaVooMax: 7.5,
+    temperamento: 'arisco',
     criarModelo: criar_pombo,
   },
   galinha: {
@@ -211,6 +216,7 @@ export const CATALOGO_CRIATURAS: Record<TipoCriatura, DefinicaoCriatura> = {
     raioAtaque: 1.0,
     cooldownAtaque: 1,
     escala: 0.85,
+    temperamento: 'docil',
     criarModelo: criar_galinha,
   },
   coelho: {
@@ -230,6 +236,7 @@ export const CATALOGO_CRIATURAS: Record<TipoCriatura, DefinicaoCriatura> = {
     raioAtaque: 1.0,
     cooldownAtaque: 1,
     escala: 0.78,
+    temperamento: 'arisco',
     criarModelo: criar_coelho,
   },
   vaca: {
@@ -249,6 +256,7 @@ export const CATALOGO_CRIATURAS: Record<TipoCriatura, DefinicaoCriatura> = {
     raioAtaque: 1.5,
     cooldownAtaque: 1,
     escala: 1.05,
+    temperamento: 'docil',
     criarModelo: criar_vaca,
   },
   cavalo: {
@@ -268,6 +276,7 @@ export const CATALOGO_CRIATURAS: Record<TipoCriatura, DefinicaoCriatura> = {
     raioAtaque: 1.5,
     cooldownAtaque: 1,
     escala: 1.08,
+    temperamento: 'docil',
     criarModelo: criar_cavalo,
   },
   raposa: {
@@ -287,6 +296,7 @@ export const CATALOGO_CRIATURAS: Record<TipoCriatura, DefinicaoCriatura> = {
     raioAtaque: 1.3,
     cooldownAtaque: 1,
     escala: 0.85,
+    temperamento: 'arisco',
     criarModelo: criar_raposa,
   },
   lagarto: {
@@ -306,6 +316,7 @@ export const CATALOGO_CRIATURAS: Record<TipoCriatura, DefinicaoCriatura> = {
     raioAtaque: 1.1,
     cooldownAtaque: 1,
     escala: 0.85,
+    temperamento: 'arisco',
     criarModelo: criar_lagarto,
   },
   formiga: {
@@ -321,7 +332,7 @@ export const CATALOGO_CRIATURAS: Record<TipoCriatura, DefinicaoCriatura> = {
     velocidadePerseguicao: 2.85,
     dano: 2,
     vida: 10,
-    raioDeteccao: 9,
+    raioDeteccao: 8,
     raioAtaque: 1.6,
     cooldownAtaque: 1.0,
     escala: 0.72,
@@ -340,7 +351,7 @@ export const CATALOGO_CRIATURAS: Record<TipoCriatura, DefinicaoCriatura> = {
     velocidadePerseguicao: 2.05,
     dano: 3,
     vida: 12,
-    raioDeteccao: 10,
+    raioDeteccao: 9,
     raioAtaque: 1.65,
     cooldownAtaque: 1.15,
     escala: 0.82,
@@ -361,7 +372,7 @@ export const CATALOGO_CRIATURAS: Record<TipoCriatura, DefinicaoCriatura> = {
     velocidadePerseguicao: 1.25,
     dano: 12, // forte (> 10: explode um coração imediatamente!)
     vida: 64,
-    raioDeteccao: 12,
+    raioDeteccao: 10,
     raioAtaque: 3.1,
     cooldownAtaque: 2.0,
     escala: 2.0,
@@ -384,6 +395,7 @@ export const CATALOGO_CRIATURAS: Record<TipoCriatura, DefinicaoCriatura> = {
     raioAtaque: 2.2,
     cooldownAtaque: 1.3,
     escala: 1.0,
+    tempoDesistenciaSeg: 20,
     criarModelo: criar_crocodilo,
   },
   javali: {
@@ -399,10 +411,11 @@ export const CATALOGO_CRIATURAS: Record<TipoCriatura, DefinicaoCriatura> = {
     velocidadePerseguicao: 3.4,
     dano: 5,
     vida: 22,
-    raioDeteccao: 12,
+    raioDeteccao: 11,
     raioAtaque: 1.9,
     cooldownAtaque: 1.15,
     escala: 0.96,
+    tempoDesistenciaSeg: 20,
     criarModelo: criar_javali,
   },
   goblin: {
@@ -418,10 +431,11 @@ export const CATALOGO_CRIATURAS: Record<TipoCriatura, DefinicaoCriatura> = {
     velocidadePerseguicao: 3.1,
     dano: 4,
     vida: 18,
-    raioDeteccao: 13,
+    raioDeteccao: 10,
     raioAtaque: 1.9,
     cooldownAtaque: 1.05,
     escala: 0.88,
+    tempoDesistenciaSeg: 30,
     criarModelo: criar_goblin,
   },
   goblin_neve: {
@@ -437,10 +451,11 @@ export const CATALOGO_CRIATURAS: Record<TipoCriatura, DefinicaoCriatura> = {
     velocidadePerseguicao: 3.0,
     dano: 5,
     vida: 20,
-    raioDeteccao: 13,
+    raioDeteccao: 10,
     raioAtaque: 1.9,
     cooldownAtaque: 1.1,
     escala: 0.9,
+    tempoDesistenciaSeg: 30,
     criarModelo: criar_goblin_neve,
   },
   harpia: {
@@ -511,6 +526,7 @@ export const CATALOGO_CRIATURAS: Record<TipoCriatura, DefinicaoCriatura> = {
     raioAtaque: 3.5,
     cooldownAtaque: 2.3,
     escala: 2.0,
+    tempoDesistenciaSeg: 38,
     criarModelo: criar_troll,
   },
   monstro_neves: {
@@ -566,10 +582,11 @@ export const CATALOGO_CRIATURAS: Record<TipoCriatura, DefinicaoCriatura> = {
     velocidadePerseguicao: 2.55,
     dano: 5,
     vida: 20,
-    raioDeteccao: 15,
+    raioDeteccao: 13,
     raioAtaque: 2.0,
     cooldownAtaque: 1.15,
     escala: 0.98,
+    tempoDesistenciaSeg: 30,
     criarModelo: criar_esqueleto,
   },
   gosma: {
@@ -585,7 +602,7 @@ export const CATALOGO_CRIATURAS: Record<TipoCriatura, DefinicaoCriatura> = {
     velocidadePerseguicao: 2.2,
     dano: 6,
     vida: 26,
-    raioDeteccao: 13,
+    raioDeteccao: 12,
     raioAtaque: 2.1,
     cooldownAtaque: 1.2,
     escala: 0.96,
@@ -627,6 +644,7 @@ export const CATALOGO_CRIATURAS: Record<TipoCriatura, DefinicaoCriatura> = {
     raioAtaque: 1.9,
     cooldownAtaque: 1.0,
     escala: 0.95,
+    tempoDesistenciaSeg: 30,
     criarModelo: criar_lobo,
   },
   lobisomem_quad: {
@@ -646,6 +664,7 @@ export const CATALOGO_CRIATURAS: Record<TipoCriatura, DefinicaoCriatura> = {
     raioAtaque: 2.4,
     cooldownAtaque: 1.25,
     escala: 1.05,
+    tempoDesistenciaSeg: 35,
     criarModelo: criar_lobisomem_quad,
   },
   lobisomem_bipe: {
@@ -661,10 +680,11 @@ export const CATALOGO_CRIATURAS: Record<TipoCriatura, DefinicaoCriatura> = {
     velocidadePerseguicao: 3.7,
     dano: 14, // > 10: explode um coração imediatamente!
     vida: 56,
-    raioDeteccao: 18,
+    raioDeteccao: 19,
     raioAtaque: 2.4,
     cooldownAtaque: 1.35,
     escala: 1.12,
+    tempoDesistenciaSeg: 40,
     criarModelo: criar_lobisomem_bipe,
   },
 };

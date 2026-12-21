@@ -48,26 +48,26 @@ const VEL_NUVENS_X = 4.2;
 const VEL_NUVENS_Z = 1.4;
 
 // Paleta de iluminação natural (sol/lua, hemisfério e solo)
-const COR_SOL_NOITE = new THREE.Color('#8bb4f2'); // luar prateado suave para iluminar levemente à noite
+const COR_SOL_NOITE = new THREE.Color('#8fb6f5'); // luar prateado suave para iluminar levemente à noite
 const COR_SOL_ALBA = new THREE.Color('#d79cf0'); // leve roxo/lavanda ao nascer do sol
-const COR_SOL_DIA = new THREE.Color('#fff5dc');
-const COR_SOL_OCASO = new THREE.Color('#ff8a30'); // laranja quente ao se pôr
+const COR_SOL_DIA = new THREE.Color('#fff4d8');
+const COR_SOL_OCASO = new THREE.Color('#ff9442'); // laranja quente ao se pôr
 
-const COR_CEU_NOITE = new THREE.Color('#294778');
+const COR_CEU_NOITE = new THREE.Color('#3a629e');
 const COR_CEU_ALBA = new THREE.Color('#9c7bd1');
-const COR_CEU_DIA = new THREE.Color('#6cb8ff');
-const COR_CEU_OCASO = new THREE.Color('#5a5fa8');
+const COR_CEU_DIA = new THREE.Color('#78beff');
+const COR_CEU_OCASO = new THREE.Color('#6a69ad');
 
-const COR_SOLO_NOITE = new THREE.Color('#1d304f');
+const COR_SOLO_NOITE = new THREE.Color('#213454');
 const COR_SOLO_ALBA = new THREE.Color('#4d3b63');
-const COR_SOLO_DIA = new THREE.Color('#33302b');
-const COR_SOLO_OCASO = new THREE.Color('#3d2d3b');
+const COR_SOLO_DIA = new THREE.Color('#574c3c');
+const COR_SOLO_OCASO = new THREE.Color('#453340');
 
-// Preenchimento ambiente uniforme (evita blocos, casas e árvores totalmente pretos em sombra)
-const COR_AMB_NOITE = new THREE.Color('#8fb2f0');
-const COR_AMB_ALBA = new THREE.Color('#b69bd9');
-const COR_AMB_DIA = new THREE.Color('#ffffff');
-const COR_AMB_OCASO = new THREE.Color('#c29ab0');
+// Preenchimento ambiente equilibrado (evita blocos pretos em sombra sem lavar a noite)
+const COR_AMB_NOITE = new THREE.Color('#6a8ec8');
+const COR_AMB_ALBA = new THREE.Color('#a68ec8');
+const COR_AMB_DIA = new THREE.Color('#dbe8fa');
+const COR_AMB_OCASO = new THREE.Color('#ba98ab');
 
 // Gradiente do domo do céu (zênite, meio, horizonte)
 const COR_ZENITE_NOITE = new THREE.Color('#050d1e');
@@ -341,8 +341,8 @@ export class ControladorCeuELuz {
   constructor(scene: THREE.Scene) {
     this.scene = scene;
 
-    // Luz chave direcional (sol com maior intensidade para alto contraste entre luz e sombra)
-    this.sol = new THREE.DirectionalLight('#fff5dc', 2.95);
+    // Luz chave direcional (sol/lua equilibrados com preenchimento para manter relevo legível)
+    this.sol = new THREE.DirectionalLight('#fff4d8', 2.35);
     this.sol.castShadow = true;
     this.sol.shadow.mapSize.set(1024, 1024);
     this.sol.shadow.camera.near = 20;
@@ -353,16 +353,16 @@ export class ControladorCeuELuz {
     scene.add(this.sol);
     scene.add(this.sol.target);
 
-    // Preenchimento hemisférico mais contido para aprofundar o contraste das sombras
-    this.hemisferio = new THREE.HemisphereLight('#6cb8ff', '#33302b', 0.36);
+    // Preenchimento hemisférico (céu/solo) para modelagem suave das faces verticais dos blocos
+    this.hemisferio = new THREE.HemisphereLight('#78beff', '#574c3c', 0.78);
     scene.add(this.hemisferio);
 
-    // Preenchimento ambiente suave para evitar faces em sombra 100% pretas (funciona em Standard e Phong)
-    this.ambiente = new THREE.AmbientLight('#ffffff', 0.12);
+    // Preenchimento ambiente equilibrado entre dia e noite
+    this.ambiente = new THREE.AmbientLight('#dbe8fa', 0.26);
     scene.add(this.ambiente);
 
-    // Luz de recorte bem sutil apenas para separar silhuetas sem lavar as sombras
-    this.rim = new THREE.DirectionalLight('#6cb8ff', 0.14);
+    // Luz de recorte suave para separar silhuetas sem lavar as sombras
+    this.rim = new THREE.DirectionalLight('#78beff', 0.24);
     this.rim.position.set(-140, 90, -160);
     scene.add(this.rim);
 
@@ -508,19 +508,19 @@ export class ControladorCeuELuz {
     scene.add(this.grupoCeu);
 
     this.estado = {
-      corSol: new THREE.Color('#fff5dc'),
-      intensidadeSol: 2.95,
-      corCeu: new THREE.Color('#6cb8ff'),
-      corSolo: new THREE.Color('#33302b'),
-      intensidadeHemi: 0.36,
-      intensidadeAmbiente: 0.12,
-      corRim: new THREE.Color('#6cb8ff'),
-      intensidadeRim: 0.14,
-      intensidadeEnv: 0.18,
+      corSol: new THREE.Color('#fff4d8'),
+      intensidadeSol: 2.35,
+      corCeu: new THREE.Color('#78beff'),
+      corSolo: new THREE.Color('#574c3c'),
+      intensidadeHemi: 0.78,
+      intensidadeAmbiente: 0.26,
+      corRim: new THREE.Color('#78beff'),
+      intensidadeRim: 0.24,
+      intensidadeEnv: 0.26,
       corFundo: new THREE.Color('#1a5596'),
       corNeblina: new THREE.Color('#1a5596'),
-      exposicao: 1.0,
-      brilhoAgua: 1.0,
+      exposicao: 1.02,
+      brilhoAgua: 0.98,
       fatorNoite: 0,
     };
 

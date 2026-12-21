@@ -17,6 +17,10 @@ import {
   ALTURA_LAJE,
   ALTURA_MAX_BLOCOS,
   ELEV_MAX_META,
+  MUNDO_MAX_X,
+  MUNDO_MAX_Z,
+  MUNDO_MIN_X,
+  MUNDO_MIN_Z,
   TAMANHO_CHUNK,
   type BufferChunkAgua,
   type BufferChunkTerreno,
@@ -121,6 +125,9 @@ export function amostrarEnvelopeMacro(
   ctx: ContextoGeracaoMundo,
   parametros: ParametrosGeracao,
 ): { alturaBlocos: number; mascara: number; ehTerra: boolean; biomaDom: number } {
+  if (x <= MUNDO_MIN_X || x >= MUNDO_MAX_X || z <= MUNDO_MIN_Z || z >= MUNDO_MAX_Z) {
+    return { alturaBlocos: -2.6, mascara: 0, ehTerra: false, biomaDom: 8 };
+  }
   const ilhas = ctx.cacheMacro.coletarIlhasNaRegiao(x - 16, z - 16, x + 16, z + 16);
   const am = avaliarIlhasNoPonto(ilhas, ctx.ctxIlhas, x, z, parametros.escalaRuido, parametros.nivelMar);
   if (!am.ehTerra || !am.ilhaPrincipal) {

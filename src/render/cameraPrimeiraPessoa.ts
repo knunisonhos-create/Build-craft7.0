@@ -47,6 +47,9 @@ const ALTURA_PULO = 3 * ALTURA_LAJE; // 3 tiles verticais (0.75 u)
 const ALTURA_MAX_ESCALADA = 6 * ALTURA_LAJE; // até 6 tiles verticais ao escalar pulando (1.50 u)
 const DURACAO_ESCALADA = 0.54;
 const ENERGIA_MIN_ESCALADA = 25;
+const VEL_SUBIDA_ESCADA = 3.2;
+const DURACAO_TOPO_ESCADA = 0.28;
+const PITCH_MIN_SUBIDA_ESCADA = THREE.MathUtils.degToRad(14);
 const GRAVIDADE = 22.0;
 const VEL_PULO = Math.sqrt(2 * GRAVIDADE * ALTURA_PULO);
 
@@ -73,6 +76,15 @@ export interface InfoTerrenoFP {
   lentoSubida: boolean;
 }
 
+export interface InfoEscadaParede {
+  x: number;
+  z: number;
+  yBase: number;
+  yTopo: number;
+  normalX: number;
+  normalZ: number;
+}
+
 export interface CallbacksPrimeiraPessoa {
   onHoverTile: (gx: number, gz: number) => void;
   onCliqueTile: (gx: number, gz: number) => void;
@@ -94,9 +106,17 @@ export interface CallbacksPrimeiraPessoa {
     footY: number,
     raioJogador: number,
   ) => number | null;
+  onConsultarEscadaParede?: (
+    x: number,
+    footY: number,
+    z: number,
+    dirFrenteX: number,
+    dirFrenteZ: number,
+  ) => InfoEscadaParede | null;
   onEnergiaChange?: (energia: number) => void;
   onBotaoDireito?: () => void;
   onCliqueEsquerdoEspecial?: (clientX: number, clientY: number, usarCentro: boolean) => boolean;
+  onAtingirLimiteMundo?: () => void;
 }
 
 export class ControladorPrimeiraPessoa {
@@ -122,6 +142,11 @@ export class ControladorPrimeiraPessoa {
   private elevacao: Float32Array | null = null;
   private largura = 1280;
   private altura = 720;
+  private limMinX = -100000;
+  private limMaxX = 100000;
+  private limMinZ = -100000;
+  private limMaxZ = 100000;
+  private ultimoAvisoLimiteMs = 0;
 
   private footY = 0;
   private velY = 0;
@@ -145,6 +170,18 @@ export class ControladorPrimeiraPessoa {
   private escAlvoFootY = 0;
   private escPitchOffset = 0;
   private escRollOffset = 0;
+
+  private subindoEscada = false;
+  private escadaAtiva: InfoEscadaParede | null = null;
+  private escadaAlinhandoTopo = false;
+  private escadaTopoT = 0;
+  private escadaTopoIniX = 0;
+  private escadaTopoIniZ = 0;
+  private escadaTopoIniY = 0;
+  private escadaTopoAlvoX = 0;
+  private escadaTopoAlvoZ = 0;
+  private escadaTopoAlvoY = 0;
+  private escadaPitchOffset = 0;
 
   private readonly teclas = new Set<string>();
   private arrastando = false;
@@ -211,6 +248,15 @@ export class ControladorPrimeiraPessoa {
     this.posicionarNoTile(Math.floor(metade), Math.floor(metade), this.yaw);
   }
 
+  definirLimitesMundo(minX: number, maxX: number, minZ: number, maxZ: number): void {
+    this.limMinX = Math.min(minX, maxX);
+    this.limMaxX = Math.max(minX, maxX);
+    this.limMinZ = Math.min(minZ, maxZ);
+    this.limMaxZ = Math.max(minZ, maxZ);
+    this.posicao.x = clamp(this.posicao.x, this.limMinX, this.limMaxX);
+    this.posicao.z = clamp(this.posicao.z, this.limMinZ, this.limMaxZ);
+  }
+
   definirAtivo(ativo: boolean): void {
     if (this.ativo === ativo) return;
     this.ativo = ativo;
@@ -223,6 +269,10 @@ export class ControladorPrimeiraPessoa {
     } else {
       this.dom.style.cursor = 'crosshair';
       this.escalando = false;
+      this.subindoEscada = false;
+      this.escadaAtiva = null;
+      this.escadaAlinhandoTopo = false;
+      this.escadaPitchOffset = 0;
       this.escPitchOffset = 0;
       this.escRollOffset = 0;
       this.energia = 100;
@@ -289,6 +339,10 @@ export class ControladorPrimeiraPessoa {
     this.naAguaAtual = naAgua;
     this.pesoAgua = naAgua ? 1 : 0;
     this.escalando = false;
+    this.subindoEscada = false;
+    this.escadaAtiva = null;
+    this.escadaAlinhandoTopo = false;
+    this.escadaPitchOffset = 0;
     this.escPitchOffset = 0;
     this.escRollOffset = 0;
     this.eyeYAtual = this.footY + OLHO_ALTURA;
@@ -365,7 +419,7 @@ export class ControladorPrimeiraPessoa {
     const hCentro = this.avaliarAlturaSolo(cx, cz);
     const cy = Math.max(this.posicao.y, hCentro + 0.36);
 
-    if (!this.escalando) {
+    if (!this.escalando && !this.subindoEscada && !this.escadaAlinhandoTopo) {
       const rClip = 0.22;
       const limY = cy - 0.06;
       const diag = rClip * 0.7071;
@@ -402,7 +456,7 @@ export class ControladorPrimeiraPessoa {
     }
 
     const pitchEfetivo = clamp(
-      this.pitch + this.escPitchOffset + this.sonoOffsetPitch,
+      this.pitch + this.escPitchOffset + this.escadaPitchOffset + this.sonoOffsetPitch,
       -PITCH_FP_MAX,
       PITCH_FP_MAX,
     );
@@ -698,6 +752,39 @@ export class ControladorPrimeiraPessoa {
       return;
     }
 
+    // Transição suave dando um passo para frente sobre a borda ao concluir a escada de parede
+    if (this.escadaAlinhandoTopo) {
+      this.escadaTopoT = Math.min(1, this.escadaTopoT + dtLim / DURACAO_TOPO_ESCADA);
+      const t = this.escadaTopoT;
+      const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      this.posicao.x = THREE.MathUtils.lerp(this.escadaTopoIniX, this.escadaTopoAlvoX, ease);
+      this.posicao.z = THREE.MathUtils.lerp(this.escadaTopoIniZ, this.escadaTopoAlvoZ, ease);
+      this.footY = THREE.MathUtils.lerp(
+        this.escadaTopoIniY,
+        this.escadaTopoAlvoY,
+        Math.min(1, t * 1.15),
+      );
+      this.eyeYAtual = this.footY + OLHO_ALTURA;
+      this.posicao.y = this.eyeYAtual;
+      this.escadaPitchOffset = THREE.MathUtils.lerp(
+        this.escadaPitchOffset,
+        0,
+        1 - Math.exp(-9 * dtLim),
+      );
+      this.aplicarOrientacao();
+
+      if (t >= 1) {
+        this.escadaAlinhandoTopo = false;
+        this.escadaAtiva = null;
+        this.footY = this.escadaTopoAlvoY;
+        this.eyeYAtual = this.footY + OLHO_ALTURA;
+        this.posicao.y = this.eyeYAtual;
+        this.velY = 0;
+        this.noChao = true;
+      }
+      return;
+    }
+
     let fwd = 0;
     let strafe = 0;
     if (this.teclas.has('KeyW') || this.teclas.has('ArrowUp')) fwd += 1;
@@ -707,6 +794,131 @@ export class ControladorPrimeiraPessoa {
     const querPular = this.teclas.has('Space');
     const querCorrer = this.teclas.has('ShiftLeft') || this.teclas.has('ShiftRight');
     const tentandoMover = fwd !== 0 || strafe !== 0;
+
+    // 0. Entrada e movimentação vertical na escada de madeira amarrada fixada na parede
+    if (!this.subindoEscada && fwd > 0 && !querPular && this.callbacks.onConsultarEscadaParede) {
+      _frente.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+      const esc = this.callbacks.onConsultarEscadaParede(
+        this.posicao.x,
+        this.footY,
+        this.posicao.z,
+        _frente.x,
+        _frente.z,
+      );
+      if (esc) {
+        this.subindoEscada = true;
+        this.escadaAtiva = esc;
+        this.velY = 0;
+        this.noChao = false;
+      }
+    }
+
+    if (this.subindoEscada && this.escadaAtiva) {
+      const esc = this.escadaAtiva;
+
+      // Soltar/pular ou recuar com S encerra a subida naturalmente
+      if (querPular) {
+        this.subindoEscada = false;
+        this.escadaAtiva = null;
+        this.velY = VEL_PULO * 0.78;
+        this.noChao = false;
+        this.posicao.x = clamp(this.posicao.x + esc.normalX * 0.14, this.limMinX, this.limMaxX);
+        this.posicao.z = clamp(this.posicao.z + esc.normalZ * 0.14, this.limMinZ, this.limMaxZ);
+      } else if (fwd < 0) {
+        this.subindoEscada = false;
+        this.escadaAtiva = null;
+        this.velY = 0;
+      } else {
+        // Permite deslocamento lateral suave; se afastar demais, sai da escada
+        if (strafe !== 0) {
+          _direita.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+          this.posicao.x = clamp(
+            this.posicao.x + _direita.x * strafe * 1.9 * dtLim,
+            this.limMinX,
+            this.limMaxX,
+          );
+          this.posicao.z = clamp(
+            this.posicao.z + _direita.z * strafe * 1.9 * dtLim,
+            this.limMinZ,
+            this.limMaxZ,
+          );
+        }
+
+        const distEsc = Math.hypot(this.posicao.x - esc.x, this.posicao.z - esc.z);
+        if (distEsc > 0.85 || this.footY < esc.yBase - 0.5) {
+          this.subindoEscada = false;
+          this.escadaAtiva = null;
+        } else {
+          // Mantém o jogador alinhado próximo à face da escada
+          const alvoAlinhaX = esc.x + esc.normalX * 0.42;
+          const alvoAlinhaZ = esc.z + esc.normalZ * 0.42;
+          const kAlinha = 1 - Math.exp(-8 * dtLim);
+          this.posicao.x = THREE.MathUtils.lerp(this.posicao.x, alvoAlinhaX, kAlinha);
+          this.posicao.z = THREE.MathUtils.lerp(this.posicao.z, alvoAlinhaZ, kAlinha);
+
+          // Sobe suavemente com W sem cair por gravidade
+          if (fwd > 0) {
+            this.footY += VEL_SUBIDA_ESCADA * dtLim;
+            this.fasePasso += dtLim * 9.0;
+          }
+          this.velY = 0;
+          this.noChao = false;
+
+          // Inclina suavemente a câmera para ~+14° acima do horizonte se estiver olhando reto/baixo,
+          // sem travar caso o jogador queira olhar ainda mais para cima
+          const alvoOffsetPitch = Math.max(0, PITCH_MIN_SUBIDA_ESCADA - this.pitch);
+          this.escadaPitchOffset = THREE.MathUtils.lerp(
+            this.escadaPitchOffset,
+            alvoOffsetPitch,
+            1 - Math.exp(-5.5 * dtLim),
+          );
+
+          // Ao atingir o topo da coluna empilhada, dá um pequeno passo sobre a borda
+          if (this.footY >= esc.yTopo - 0.08) {
+            const topoX = clamp(esc.x - esc.normalX * 0.58, this.limMinX, this.limMaxX);
+            const topoZ = clamp(esc.z - esc.normalZ * 0.58, this.limMinZ, this.limMaxZ);
+            const hSoloTopo = this.avaliarAlturaSolo(topoX, topoZ);
+            const topoObj =
+              this.callbacks.onObterTopoObjeto3D?.(topoX, topoZ, esc.yTopo, RAIO_JOGADOR) ?? null;
+            const apoio = topoObj !== null ? Math.max(hSoloTopo, topoObj) : hSoloTopo;
+            const alvoY =
+              apoio >= esc.yTopo - 0.65 && apoio <= esc.yTopo + 0.55 ? apoio : esc.yTopo;
+
+            this.subindoEscada = false;
+            this.escadaAlinhandoTopo = true;
+            this.escadaTopoT = 0;
+            this.escadaTopoIniX = this.posicao.x;
+            this.escadaTopoIniZ = this.posicao.z;
+            this.escadaTopoIniY = this.footY;
+            this.escadaTopoAlvoX = topoX;
+            this.escadaTopoAlvoZ = topoZ;
+            this.escadaTopoAlvoY = alvoY;
+            return;
+          }
+
+          const bobSubida = fwd > 0 ? Math.sin(this.fasePasso) * 0.035 : 0;
+          this.eyeYAtual = THREE.MathUtils.lerp(
+            this.eyeYAtual,
+            this.footY + OLHO_ALTURA,
+            1 - Math.exp(-16 * dtLim),
+          );
+          this.posicao.y = this.eyeYAtual + bobSubida;
+          this.aplicarOrientacao();
+          return;
+        }
+      }
+    }
+
+    // Devolve suavemente o pitch extra ao sair da escada (sem tranco)
+    if (Math.abs(this.escadaPitchOffset) > 0.0005) {
+      this.escadaPitchOffset = THREE.MathUtils.lerp(
+        this.escadaPitchOffset,
+        0,
+        1 - Math.exp(-7 * dtLim),
+      );
+    } else {
+      this.escadaPitchOffset = 0;
+    }
 
     // 1. Amostra relevo e água atuais
     const hSoloAtual = this.avaliarAlturaSolo(this.posicao.x, this.posicao.z);
@@ -789,9 +1001,15 @@ export class ControladorPrimeiraPessoa {
       }
     }
 
-    const limInfinito = 100000;
-    let candX = clamp(this.posicao.x + moveX, -limInfinito, limInfinito);
-    let candZ = clamp(this.posicao.z + moveZ, -limInfinito, limInfinito);
+    const brutoX = this.posicao.x + moveX;
+    const brutoZ = this.posicao.z + moveZ;
+    let bateuLimiteMundo =
+      (brutoX < this.limMinX && moveX < -1e-4) ||
+      (brutoX > this.limMaxX && moveX > 1e-4) ||
+      (brutoZ < this.limMinZ && moveZ < -1e-4) ||
+      (brutoZ > this.limMaxZ && moveZ > 1e-4);
+    let candX = clamp(brutoX, this.limMinX, this.limMaxX);
+    let candZ = clamp(brutoZ, this.limMinZ, this.limMaxZ);
 
     // Bloqueia subir inclinação > 4 tiles no chão (deslizando nos eixos independentemente)
     const oldX = this.posicao.x;
@@ -812,8 +1030,19 @@ export class ControladorPrimeiraPessoa {
         ALTURA_PERSONAGEM,
         RAIO_JOGADOR,
       );
-      candX = rx;
-      candZ = rz;
+      if (rx < this.limMinX || rx > this.limMaxX || rz < this.limMinZ || rz > this.limMaxZ) {
+        bateuLimiteMundo = true;
+      }
+      candX = clamp(rx, this.limMinX, this.limMaxX);
+      candZ = clamp(rz, this.limMinZ, this.limMaxZ);
+    }
+
+    if (bateuLimiteMundo && this.callbacks.onAtingirLimiteMundo) {
+      const agora = performance.now();
+      if (agora - this.ultimoAvisoLimiteMs > 3000) {
+        this.ultimoAvisoLimiteMs = agora;
+        this.callbacks.onAtingirLimiteMundo();
+      }
     }
 
     this.posicao.x = candX;

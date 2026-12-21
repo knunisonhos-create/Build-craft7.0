@@ -49,11 +49,11 @@ export class VilaHexagonal {
   private readonly texParede: THREE.CanvasTexture;
   private readonly texTelha: THREE.CanvasTexture;
   private readonly texPedra: THREE.CanvasTexture;
-  private readonly matMadeira: THREE.MeshPhongMaterial;
-  private readonly matParede: THREE.MeshPhongMaterial;
-  private readonly matTelha: THREE.MeshPhongMaterial;
-  private readonly matPedra: THREE.MeshPhongMaterial;
-  private readonly matPorta: THREE.MeshPhongMaterial;
+  private readonly matMadeira: THREE.MeshStandardMaterial;
+  private readonly matParede: THREE.MeshStandardMaterial;
+  private readonly matTelha: THREE.MeshStandardMaterial;
+  private readonly matPedra: THREE.MeshStandardMaterial;
+  private readonly matPorta: THREE.MeshStandardMaterial;
   private readonly matJanela: THREE.MeshBasicMaterial;
   private readonly matChama: THREE.MeshBasicMaterial;
   private readonly matAguaPoco: THREE.MeshBasicMaterial;
@@ -76,11 +76,11 @@ export class VilaHexagonal {
     this.texTelha = criarTexturaCasa([154, 68, 52], 14);
     this.texPedra = criarTexturaCasa([132, 134, 138], 16);
 
-    this.matMadeira = new THREE.MeshPhongMaterial({ map: this.texMadeira, flatShading: true, shininess: 0 });
-    this.matParede = new THREE.MeshPhongMaterial({ map: this.texParede, flatShading: true, shininess: 0 });
-    this.matTelha = new THREE.MeshPhongMaterial({ map: this.texTelha, flatShading: true, shininess: 0 });
-    this.matPedra = new THREE.MeshPhongMaterial({ map: this.texPedra, flatShading: true, shininess: 0 });
-    this.matPorta = new THREE.MeshPhongMaterial({ color: 0x5c3820, flatShading: true, shininess: 0 });
+    this.matMadeira = new THREE.MeshStandardMaterial({ map: this.texMadeira, roughness: 0.92, metalness: 0.0, envMapIntensity: 0.55, flatShading: true });
+    this.matParede = new THREE.MeshStandardMaterial({ map: this.texParede, roughness: 0.92, metalness: 0.0, envMapIntensity: 0.55, flatShading: true });
+    this.matTelha = new THREE.MeshStandardMaterial({ map: this.texTelha, roughness: 0.88, metalness: 0.0, envMapIntensity: 0.55, flatShading: true });
+    this.matPedra = new THREE.MeshStandardMaterial({ map: this.texPedra, roughness: 0.94, metalness: 0.0, envMapIntensity: 0.55, flatShading: true });
+    this.matPorta = new THREE.MeshStandardMaterial({ color: 0x5c3820, roughness: 0.9, metalness: 0.0, envMapIntensity: 0.55, flatShading: true });
     this.matJanela = new THREE.MeshBasicMaterial({ color: 0xffd27a });
     this.matChama = new THREE.MeshBasicMaterial({ color: 0xffb347 });
     this.matAguaPoco = new THREE.MeshBasicMaterial({ color: 0x3b86b8 });

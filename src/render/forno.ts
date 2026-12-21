@@ -60,8 +60,8 @@ export class GerenciadorFornos {
   readonly grupo = new THREE.Group();
   private readonly fornos = new Map<string, InstanciaForno3D>();
   private readonly texPedra: THREE.CanvasTexture;
-  private readonly matPedra: THREE.MeshPhongMaterial;
-  private readonly matEscuro: THREE.MeshPhongMaterial;
+  private readonly matPedra: THREE.MeshStandardMaterial;
+  private readonly matEscuro: THREE.MeshStandardMaterial;
   private readonly matFogo: THREE.MeshBasicMaterial;
   private readonly matBrasa: THREE.MeshBasicMaterial;
   private readonly matFumaca: THREE.MeshBasicMaterial;
@@ -69,17 +69,19 @@ export class GerenciadorFornos {
 
   constructor() {
     this.texPedra = criarTexturaPedraForno();
-    this.matPedra = new THREE.MeshPhongMaterial({
+    this.matPedra = new THREE.MeshStandardMaterial({
       map: this.texPedra,
+      roughness: 0.94,
+      metalness: 0.0,
+      envMapIntensity: 0.55,
       flatShading: true,
-      shininess: 0,
-      specular: 0x000000,
     });
-    this.matEscuro = new THREE.MeshPhongMaterial({
+    this.matEscuro = new THREE.MeshStandardMaterial({
       color: 0x261a14,
+      roughness: 0.98,
+      metalness: 0.0,
+      envMapIntensity: 0.45,
       flatShading: true,
-      shininess: 0,
-      specular: 0x000000,
     });
     this.matFogo = new THREE.MeshBasicMaterial({ color: 0xff8a24 });
     this.matBrasa = new THREE.MeshBasicMaterial({ color: 0x7a2b16 });

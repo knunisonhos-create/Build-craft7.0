@@ -106,15 +106,15 @@ export class AcampamentoInicial {
   private readonly texChestWood: THREE.CanvasTexture;
   private readonly texIron: THREE.CanvasTexture;
 
-  private readonly matDirt: THREE.MeshPhongMaterial;
-  private readonly matStone: THREE.MeshPhongMaterial;
-  private readonly matBark: THREE.MeshPhongMaterial;
-  private readonly matCanvas: THREE.MeshPhongMaterial;
-  private readonly matWool: THREE.MeshPhongMaterial;
-  private readonly matLeather: THREE.MeshPhongMaterial;
-  private readonly matChestWood: THREE.MeshPhongMaterial;
-  private readonly matIron: THREE.MeshPhongMaterial;
-  private readonly matBrass: THREE.MeshPhongMaterial;
+  private readonly matDirt: THREE.MeshStandardMaterial;
+  private readonly matStone: THREE.MeshStandardMaterial;
+  private readonly matBark: THREE.MeshStandardMaterial;
+  private readonly matCanvas: THREE.MeshStandardMaterial;
+  private readonly matWool: THREE.MeshStandardMaterial;
+  private readonly matLeather: THREE.MeshStandardMaterial;
+  private readonly matChestWood: THREE.MeshStandardMaterial;
+  private readonly matIron: THREE.MeshStandardMaterial;
+  private readonly matBrass: THREE.MeshStandardMaterial;
   private readonly matFire1: THREE.MeshBasicMaterial;
   private readonly matFire2: THREE.MeshBasicMaterial;
   private readonly matSmoke: THREE.MeshBasicMaterial;
@@ -169,31 +169,38 @@ export class AcampamentoInicial {
     }, 1);
     this.texIron = toneTex(96, 100, 108, 12, 1);
 
-    const mkPhong = (map: THREE.CanvasTexture, side: THREE.Side = THREE.FrontSide) =>
-      new THREE.MeshPhongMaterial({
+    const mkStd = (
+      map: THREE.CanvasTexture,
+      side: THREE.Side = THREE.FrontSide,
+      roughness = 0.92,
+      metalness = 0.0,
+    ) =>
+      new THREE.MeshStandardMaterial({
         map,
+        roughness,
+        metalness,
+        envMapIntensity: 0.55,
         flatShading: true,
-        shininess: 0,
-        specular: 0x000000,
         side,
       });
 
-    this.matDirt = mkPhong(this.texDirt);
+    this.matDirt = mkStd(this.texDirt, THREE.FrontSide, 0.98, 0.0);
     this.matDirt.polygonOffset = true;
     this.matDirt.polygonOffsetFactor = -1;
     this.matDirt.polygonOffsetUnits = -1;
-    this.matStone = mkPhong(this.texStone);
-    this.matBark = mkPhong(this.texBark);
-    this.matCanvas = mkPhong(this.texCanvas, THREE.DoubleSide);
-    this.matWool = mkPhong(this.texWool);
-    this.matLeather = mkPhong(this.texLeather);
-    this.matChestWood = mkPhong(this.texChestWood);
-    this.matIron = mkPhong(this.texIron);
-    this.matBrass = new THREE.MeshPhongMaterial({
+    this.matStone = mkStd(this.texStone, THREE.FrontSide, 0.94, 0.0);
+    this.matBark = mkStd(this.texBark, THREE.FrontSide, 0.95, 0.0);
+    this.matCanvas = mkStd(this.texCanvas, THREE.DoubleSide, 0.9, 0.0);
+    this.matWool = mkStd(this.texWool, THREE.FrontSide, 0.96, 0.0);
+    this.matLeather = mkStd(this.texLeather, THREE.FrontSide, 0.84, 0.0);
+    this.matChestWood = mkStd(this.texChestWood, THREE.FrontSide, 0.88, 0.0);
+    this.matIron = mkStd(this.texIron, THREE.FrontSide, 0.42, 0.45);
+    this.matBrass = new THREE.MeshStandardMaterial({
       color: 0xe2b24c,
+      roughness: 0.36,
+      metalness: 0.55,
+      envMapIntensity: 0.65,
       flatShading: true,
-      shininess: 0,
-      specular: 0x000000,
     });
 
     this.matFire1 = new THREE.MeshBasicMaterial({ color: 0xff7a1a });

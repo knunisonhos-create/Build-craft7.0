@@ -86,19 +86,20 @@ export function calcularFatoresCicloHora(hora: number): FatoresCicloHora {
 
 /**
  * Calcula intensidades de luz, exposição e reflexo na água para a hora informada.
- * À noite o preenchimento ambiente evita que blocos e paredes em sombra fiquem
- * totalmente pretos, enquanto a luz direcional da lua permanece suave.
+ * Equilibra dia e noite mantendo relevo nas faces dos blocos sob o luar e
+ * evitando que sombras diurnas fiquem escuras demais ou que a noite fique mais
+ * clara que a sombra do meio-dia.
  */
 export function calcularIntensidadesLuzHora(fatores: FatoresCicloHora): IntensidadesLuzHora {
   const { dia, alba, ocaso, crepusculo, noite } = fatores;
   return {
-    intensidadeSol: lerp(0.62, 2.95, dia) + alba * 0.24 + ocaso * 0.45,
-    intensidadeHemi: lerp(0.28, 0.36, dia) + crepusculo * 0.06,
-    intensidadeAmbiente: lerp(0.92, 0.12, dia) + crepusculo * 0.14,
-    intensidadeRim: lerp(0.11, 0.14, dia),
-    intensidadeEnv: lerp(0.12, 0.18, dia) + crepusculo * 0.04,
-    exposicao: lerp(0.96, 1.0, dia) + crepusculo * 0.02,
-    brilhoAgua: lerp(0.48, 1.05, dia) + crepusculo * 0.35,
+    intensidadeSol: lerp(0.80, 2.35, dia) + alba * 0.20 + ocaso * 0.35,
+    intensidadeHemi: lerp(0.52, 0.78, dia) + crepusculo * 0.08,
+    intensidadeAmbiente: lerp(0.42, 0.26, dia) + crepusculo * 0.06,
+    intensidadeRim: lerp(0.16, 0.24, dia),
+    intensidadeEnv: lerp(0.14, 0.26, dia) + crepusculo * 0.04,
+    exposicao: lerp(0.98, 1.02, dia) + crepusculo * 0.01,
+    brilhoAgua: lerp(0.44, 0.98, dia) + crepusculo * 0.28,
     fatorNoite: noite,
   };
 }

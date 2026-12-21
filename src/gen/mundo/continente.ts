@@ -7,6 +7,16 @@
  * (na prática, todos os 22 biomas interiores + faixa costeira costa_dunas = 23).
  */
 
+import {
+  CENTRO_CONTINENTE_X,
+  CENTRO_CONTINENTE_Z,
+  FAIXA_BORDA_OCEANO,
+  MUNDO_MAX_X,
+  MUNDO_MAX_Z,
+  MUNDO_METADE_BLOCOS,
+  MUNDO_MIN_X,
+  MUNDO_MIN_Z,
+} from '../../tipos';
 import { RuidoSimplex2D, clamp, hashSeed } from '../ruido';
 import {
   LIMITES_ALTURA_BIOMA,
@@ -19,9 +29,7 @@ import {
   type PerfilMacico,
 } from './macrocelulas';
 
-/** Centro padrão do continente no espaço global de tiles. */
-export const CENTRO_CONTINENTE_X = 256;
-export const CENTRO_CONTINENTE_Z = 256;
+export { CENTRO_CONTINENTE_X, CENTRO_CONTINENTE_Z };
 
 /** Faixa de raio médio do continente em tiles (diâmetro aproximado: 1920–2320 tiles). */
 export const RAIO_CONTINENTE_MIN = 960;
@@ -525,6 +533,14 @@ export function gerarMundoContinente(
     }
 
     const padI = rIlha * Math.max(escIX, escIZ) * 1.48 + 90;
+    const limSat = MUNDO_METADE_BLOCOS - FAIXA_BORDA_OCEANO - padI;
+    // Garante que nenhuma ilha satélite invada a faixa de transição de borda oceânica
+    if (
+      Math.abs(icx - cx) > limSat ||
+      Math.abs(icz - cz) > limSat
+    ) {
+      continue;
+    }
     const ilha: IlhaMacro = {
       id: i + 2,
       mx: 0,
@@ -565,10 +581,10 @@ export function gerarMundoContinente(
     todasMassas: [continente, ...ilhasSatelite],
     spawnSugerido: [Math.round(ancoras[0].x), Math.round(ancoras[0].z)],
     bounds: {
-      minX: minXGlobal - 120,
-      maxX: maxXGlobal + 120,
-      minZ: minZGlobal - 120,
-      maxZ: maxZGlobal + 120,
+      minX: Math.max(MUNDO_MIN_X, minXGlobal - 120),
+      maxX: Math.min(MUNDO_MAX_X, maxXGlobal + 120),
+      minZ: Math.max(MUNDO_MIN_Z, minZGlobal - 120),
+      maxZ: Math.min(MUNDO_MAX_Z, maxZGlobal + 120),
     },
   };
 }

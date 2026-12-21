@@ -40,6 +40,17 @@ export function PreviaPersonagem3D({ equipados }: PreviaPersonagem3DProps) {
     renderer.setPixelRatio(1);
     renderer.setSize(largura, altura);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
+    let contextoPerdido = false;
+    const onContextLost = (ev: Event) => {
+      ev.preventDefault();
+      contextoPerdido = true;
+    };
+    const onContextRestored = () => {
+      contextoPerdido = false;
+    };
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
+    renderer.domElement.addEventListener('webglcontextrestored', onContextRestored, false);
+
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
@@ -195,6 +206,7 @@ export function PreviaPersonagem3D({ equipados }: PreviaPersonagem3DProps) {
     const t0 = performance.now();
     const animar = (agora: number) => {
       rafId = window.requestAnimationFrame(animar);
+      if (contextoPerdido || renderer.getContext().isContextLost()) return;
       const t = (agora - t0) * 0.001;
       heroi.rotation.y = Math.sin(t * 0.7) * 0.45 + 0.18;
       heroi.position.y = Math.sin(t * 1.9) * 0.025;
@@ -204,9 +216,19 @@ export function PreviaPersonagem3D({ equipados }: PreviaPersonagem3DProps) {
 
     return () => {
       window.cancelAnimationFrame(rafId);
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       geos.forEach((g) => g.dispose());
       mats.forEach((m) => m.dispose());
+      const gl = renderer.getContext();
       renderer.dispose();
+      try {
+        if (!gl.isContextLost()) {
+          gl.getExtension('WEBGL_lose_context')?.loseContext();
+        }
+      } catch {
+        // ignora falha ao liberar contexto temporário
+      }
       refsEquipRef.current = {};
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);

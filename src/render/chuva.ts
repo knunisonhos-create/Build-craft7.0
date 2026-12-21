@@ -6,7 +6,7 @@
 
 import * as THREE from 'three';
 import { mulberry32 } from '../gen/ruido';
-import { MAX_ZONAS_CHUVA, type ZonaChuva } from '../jogo/tiposJogo';
+import { MAX_ZONAS_CHUVA, type ZonaChuva } from '../jogo/mundoAtivo';
 import { ELEV_MAX_META } from '../tipos';
 
 export class SistemaChuva {

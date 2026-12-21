@@ -926,7 +926,7 @@ export class ArmaPrimeiraPessoa {
 
       arco.arrow.visible = !shot;
       arco.arrow.position.z = 0.11 + pull;
-      arco.fly.visible = shot;
+      arco.fly.visible = false;
       this.drawGroup.position.set(0.03, 0, 0.11 + pull + (shot ? 0.07 : 0));
       this.hand.position.set(0, -0.08, 0);
 
@@ -953,12 +953,6 @@ export class ArmaPrimeiraPessoa {
       this.view.updateMatrixWorld(true);
       this.posicionarBracoArco(this.armL, this.hand, new THREE.Vector3(-0.045, -0.02, 0.045), new THREE.Vector3(0.14, 0.13, -0.42), new THREE.Vector3(-this.halfW * 0.5, -0.65, 0.2));
       this.posicionarBracoArco(this.armR, this.drawGroup, new THREE.Vector3(0.085, -0.02, 0.06), new THREE.Vector3(-0.22, 0.08, -0.34), new THREE.Vector3(this.halfW * 0.8, -0.55, 0.3));
-
-      if (shot) {
-        arco.arrow.getWorldPosition(arco.fly.position);
-        arco.arrow.getWorldQuaternion(arco.fly.quaternion);
-        arco.fly.translateZ(-(p - 0.65) * 1.1 * 14);
-      }
       return;
     }
 

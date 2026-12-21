@@ -9,13 +9,15 @@ import { iniciarSfxGlobalUi, tocarSfxUi } from './audio/sistemaSfxUi';
 import { sistemaTrilha } from './audio/sistemaTrilha';
 import { gerarIlhaCompleta } from './gen/geracao';
 import GeradorMundoWorker from './gen/worker.ts?worker';
-import { gerarMundoJogo } from './jogo/gerarMundoJogo';
-import { calcularZonasChuva } from './jogo/logicaJogo';
+import { calcularZonasChuva, escolherSpawnJogador } from './jogo/mundoAtivo';
 import {
+  CARGA_MAX_PADRAO,
+  CATALOGO_ITENS,
   RECEITA_TIJOLO_ARGILA,
   adicionarItemNaMochila,
   alternarArmaAB as alternarArmaABLogica,
   calcularAtributosJogador,
+  calcularPesoTotal,
   consumirItemAtivo,
   contarItemNaMochila,
   criarBauTesteInicial,
@@ -77,7 +79,6 @@ import {
 } from './ui/TelaInicial';
 
 const CHAVE_SAVE_LIMPO = 'build_craft_save_v1';
-const CHAVE_SAVE_LEGADO = 'arquipelago_sobrevivencia_save_v1';
 
 const PREFIXOS_SEED = [
   'vale',
@@ -140,7 +141,6 @@ function carregarSaveLimpo(): SaveLimpo | null {
 
 function gravarSaveLimpo(save: SaveLimpo): void {
   try {
-    window.localStorage.removeItem(CHAVE_SAVE_LEGADO);
     window.localStorage.setItem(CHAVE_SAVE_LIMPO, JSON.stringify(save));
   } catch {
     // ignora limite de storage
@@ -155,11 +155,13 @@ export default function App() {
   const reqIdRef = useRef(0);
   const carregarAposGeracaoRef = useRef<{
     tipo: 'novo' | 'save';
+    params: ParametrosGeracao;
     bioma?: OpcaoBiomaInicial;
     save?: SaveLimpo;
   } | null>(null);
 
   const [tela, setTela] = useState<TelaMenu | 'jogando'>('titulo');
+  const [sessao3DAtiva, setSessao3DAtiva] = useState(false);
   const [mapa, setMapa] = useState<ResultadoGeracaoWorker | null>(null);
   const [gerando, setGerando] = useState(false);
   const [progresso, setProgresso] = useState(0);
@@ -249,6 +251,9 @@ export default function App() {
   const modoConstrucaoRef = useRef(modoConstrucao);
   const infoConstrucaoRef = useRef(infoConstrucao);
   const telaRef = useRef(tela);
+  const qualidadeRef = useRef(qualidade);
+  const raioRenderChunksRef = useRef(raioRenderChunks);
+  const cicloAutomaticoRef = useRef(cicloAutomatico);
   const ambienteAudioRef = useRef<{ biomaId: string; ehAgua: boolean; intensidadeChuva: number }>({
     biomaId: BIOMAS_SELECIONAVEIS[0].id,
     ehAgua: false,
@@ -272,6 +277,9 @@ export default function App() {
   useEffect(() => { vidaMortaRef.current = vida.morto; }, [vida.morto]);
   useEffect(() => { modoConstrucaoRef.current = modoConstrucao; }, [modoConstrucao]);
   useEffect(() => { infoConstrucaoRef.current = infoConstrucao; }, [infoConstrucao]);
+  useEffect(() => { qualidadeRef.current = qualidade; }, [qualidade]);
+  useEffect(() => { raioRenderChunksRef.current = raioRenderChunks; }, [raioRenderChunks]);
+  useEffect(() => { cicloAutomaticoRef.current = cicloAutomatico; }, [cicloAutomatico]);
   useEffect(() => {
     telaRef.current = tela;
     sistemaTrilha.atualizarContexto({
@@ -304,13 +312,8 @@ export default function App() {
     engineRef.current.definirZonasChuva(calcularZonasChuva(mapa, hora));
   }, [tela, mapa, hora]);
 
-  // Limpa qualquer save antigo com itens/craft e lê apenas o save limpo
+  // Lê o save limpo da sessão anterior
   useEffect(() => {
-    try {
-      window.localStorage.removeItem(CHAVE_SAVE_LEGADO);
-    } catch {
-      // ignora
-    }
     setSaveExistente(carregarSaveLimpo());
   }, []);
 
@@ -334,11 +337,13 @@ export default function App() {
     fallbackGeracaoRef.current?.(params, idRequisicao);
   }, []);
 
-  // Inicializa engine Three.js + Web Worker uma única vez
+  // Inicializa engine Three.js + Web Worker sob demanda (apenas ao criar ou carregar mundo)
   useEffect(() => {
+    if (!sessao3DAtiva) return;
     const mount = mountRef.current;
     if (!mount) return;
 
+    let timerFallback: number | null = null;
     let worker: Worker | null = null;
     try {
       worker = new GeradorMundoWorker();
@@ -349,6 +354,7 @@ export default function App() {
 
     setErro(null);
     setDiagnosticoWebGL(null);
+    setContextoPerdido(false);
 
     let engine: EngineIlha;
     try {
@@ -519,14 +525,82 @@ export default function App() {
           );
           return true;
         },
+        onColetarDrop: (itemId, quantidade) => {
+          if (
+            dormindoRef.current ||
+            inventarioAbertoRef.current ||
+            bauAbertoRef.current ||
+            fornoAbertoIdRef.current !== null ||
+            modalDormirRef.current ||
+            vidaMortaRef.current
+          ) {
+            return false;
+          }
+          const def = CATALOGO_ITENS[itemId];
+          const pesoAtual = calcularPesoTotal(inventarioRef.current);
+          const pesoDrop = def.peso * quantidade;
+          if (pesoAtual + pesoDrop > CARGA_MAX_PADRAO + 1e-4) {
+            tocarSfxUi('denied');
+            mostrarAvisoHud('Mochila pesada demais');
+            return false;
+          }
+          const add = adicionarItemNaMochila(inventarioRef.current, itemId, quantidade);
+          if (add.adicionados < quantidade) {
+            tocarSfxUi('denied');
+            mostrarAvisoHud('Mochila cheia');
+            return false;
+          }
+          tocarSfxUi('gather');
+          inventarioRef.current = add.inv;
+          setInventario(add.inv);
+          mostrarAvisoHud(`+${quantidade} ${def.nome}`);
+          return true;
+        },
+        onAcertoCriatura: (resultados) => {
+          if (resultados.length === 0) return;
+          const abate = resultados.find((r) => r.morreu);
+          if (abate) {
+            tocarSfxUi('drop');
+            mostrarAvisoHud(`${abate.nome} derrotado!`);
+          } else {
+            const primeiro = resultados[0];
+            tocarSfxUi('pebble');
+            mostrarAvisoHud(`-${primeiro.dano} (${primeiro.nome})`);
+          }
+        },
         onAlvoMiraChange: (alvo) => {
           setAlvoMira(alvo);
         },
         onVerificarDisponivelConstrucao: (tipo, qtdBlocos) => {
-          if (tipo !== 'tijolo_argila') return true;
-          return contarItemNaMochila(inventarioRef.current, 'tijolo_argila') >= qtdBlocos;
+          if (tipo === 'tijolo_argila') {
+            return contarItemNaMochila(inventarioRef.current, 'tijolo_argila') >= qtdBlocos;
+          }
+          if (tipo === 'escada_madeira_amarrada') {
+            return contarItemNaMochila(inventarioRef.current, 'escada_madeira_amarrada') >= qtdBlocos;
+          }
+          return true;
         },
         onConfirmarConstrucao: (tipo, qtdBlocos) => {
+          if (tipo === 'escada_madeira_amarrada') {
+            const disponivel = contarItemNaMochila(inventarioRef.current, 'escada_madeira_amarrada');
+            const res = removerItemDaMochila(
+              inventarioRef.current,
+              'escada_madeira_amarrada',
+              qtdBlocos,
+            );
+            if (!res.ok) {
+              tocarSfxUi('denied');
+              mostrarAvisoHud(
+                `Escadas insuficientes: precisa de ${qtdBlocos}, você tem ${disponivel}`,
+              );
+              return false;
+            }
+            tocarSfxUi('craft');
+            inventarioRef.current = res.inv;
+            setInventario(res.inv);
+            mostrarAvisoHud('-1 escada de madeira amarrada');
+            return true;
+          }
           if (tipo !== 'tijolo_argila') return true;
           const disponivel = contarItemNaMochila(inventarioRef.current, 'tijolo_argila');
           const res = removerItemDaMochila(inventarioRef.current, 'tijolo_argila', qtdBlocos);
@@ -580,10 +654,12 @@ export default function App() {
             ehAgua: info.ehAgua,
           });
         },
+        onAtingirLimiteMundo: () => mostrarAvisoHud('Você chegou ao limite do oceano'),
       });
     } catch (err) {
       worker?.terminate();
       workerRef.current = null;
+      setGerando(false);
       if (err instanceof ErroInicializacaoWebGL) {
         setDiagnosticoWebGL(err.diagnostico);
         setErro(err.diagnostico.titulo);
@@ -600,6 +676,21 @@ export default function App() {
     engineRef.current = engine;
     engine.definirModo(ModoVisualizacao.TilesFinais);
     engine.definirMargemEsquerda(0);
+    engine.definirQualidade(qualidadeRef.current);
+    engine.definirCicloAutomatico(cicloAutomaticoRef.current);
+    engine.definirParametrosStreaming(raioRenderChunksRef.current, PARAMETROS_PADRAO.uploadsPorFrame ?? 2);
+    engine.definirArmaEquipada(obterArmaAtiva(inventarioRef.current).itemId);
+    engine.definirEnergiaMax(atributosRef.current.estaminaMax);
+    engine.definirJogadorMorto(vidaMortaRef.current);
+    engine.definirBauAberto(bauAbertoRef.current);
+    engine.definirBloqueadoInput(
+      inventarioAbertoRef.current ||
+        bauAbertoRef.current ||
+        fornoAbertoIdRef.current !== null ||
+        modalDormirRef.current ||
+        dormindoRef.current ||
+        vidaMortaRef.current,
+    );
 
     engine.definirCallbacksPrimeiraPessoa({
       onTentarCruzarTile: () => true,
@@ -621,9 +712,6 @@ export default function App() {
       engine.definirModo(ModoVisualizacao.TilesFinais);
       periodoChuvaRef.current = -1;
       engine.definirZonasChuva([]);
-      engine.sincronizarFauna([], {}, 0);
-      engine.sincronizarPropsEsgotados({});
-      engine.sincronizarTribos([], []);
       setGerando(false);
       setProgresso(1);
       setErro(null);
@@ -657,7 +745,7 @@ export default function App() {
         engine.cameraCtrl.irParaTile(s.posX, s.posZ, true, 1.3);
       } else if (pendente.tipo === 'novo') {
         const bioma = pendente.bioma;
-        const mundo = gerarMundoJogo(res, bioma?.indice);
+        const mundo = escolherSpawnJogador(res, bioma?.indice);
         const infoBioma = bioma
           ? { id: bioma.id, nome: bioma.nome }
           : { id: 'floresta_temperada', nome: 'Novo Mundo' };
@@ -702,7 +790,11 @@ export default function App() {
     };
 
     const executarFallback = (params: ParametrosGeracao, idRequisicao: number) => {
-      window.setTimeout(() => {
+      if (timerFallback !== null) {
+        window.clearTimeout(timerFallback);
+      }
+      timerFallback = window.setTimeout(() => {
+        timerFallback = null;
         if (idRequisicao !== reqIdRef.current || !engineRef.current) return;
         try {
           const res = gerarIlhaCompleta(params, (fracao, etapaAtual) => {
@@ -752,7 +844,18 @@ export default function App() {
       };
     }
 
+    // Dispara imediatamente a geração solicitada ao clicar em um bioma ou carregar save
+    const pendenteInicial = carregarAposGeracaoRef.current;
+    if (pendenteInicial) {
+      solicitarGeracao(pendenteInicial.params);
+    }
+
     return () => {
+      reqIdRef.current += 1;
+      if (timerFallback !== null) {
+        window.clearTimeout(timerFallback);
+        timerFallback = null;
+      }
       if (timerFlashRef.current !== null) {
         window.clearTimeout(timerFlashRef.current);
         timerFlashRef.current = null;
@@ -771,7 +874,7 @@ export default function App() {
       engine.dispose();
       engineRef.current = null;
     };
-  }, [tentativaEngine, mostrarAvisoHud]);
+  }, [sessao3DAtiva, tentativaEngine, mostrarAvisoHud, solicitarGeracao]);
 
   // Regenera +1 pixel por segundo em corações vivos danificados (1..9)
   useEffect(() => {
@@ -904,7 +1007,7 @@ export default function App() {
     }));
   }, []);
 
-  const selecionarConstrucao = useCallback((idx: 0 | 1 | 2 | 3, tipo: TipoBlocoConstrucao) => {
+  const selecionarConstrucao = useCallback((idx: 0 | 1 | 2 | 3 | 4, tipo: TipoBlocoConstrucao) => {
     setInventario((prev) => ({ ...prev, construcaoAtivaIdx: idx }));
     setModoConstrucao(true);
     engineRef.current?.definirModoConstrucao(true, tipo);
@@ -1101,16 +1204,25 @@ export default function App() {
         if (!modoConstrucaoRef.current) return;
         ev.preventDefault();
         const inv = inventarioRef.current;
-        const proximoIdx = ((inv.construcaoAtivaIdx + 1) % 4) as 0 | 1 | 2 | 3;
+        const proximoIdx = ((inv.construcaoAtivaIdx + 1) % inv.construcaoBarra.length) as
+          | 0
+          | 1
+          | 2
+          | 3
+          | 4;
         const tipo = inv.construcaoBarra[proximoIdx];
         setInventario((prev) => ({ ...prev, construcaoAtivaIdx: proximoIdx }));
         engineRef.current?.definirTipoConstrucao(tipo);
       } else if (ev.code === 'KeyT') {
         if (!modoConstrucaoRef.current) return;
+        const inv = inventarioRef.current;
+        if (inv.construcaoBarra[inv.construcaoAtivaIdx] === 'escada_madeira_amarrada') return;
         ev.preventDefault();
         engineRef.current?.elevarAlturaConstrucao();
       } else if (ev.code === 'KeyV') {
         if (!modoConstrucaoRef.current) return;
+        const inv = inventarioRef.current;
+        if (inv.construcaoBarra[inv.construcaoAtivaIdx] === 'escada_madeira_amarrada') return;
         ev.preventDefault();
         const novoModo = engineRef.current?.alternarModoConstrucao();
         if (novoModo) {
@@ -1193,8 +1305,19 @@ export default function App() {
       biomaInicial: bioma.indice,
       raioRenderChunks,
     };
-    carregarAposGeracaoRef.current = { tipo: 'novo', bioma };
-    solicitarGeracao(params);
+    carregarAposGeracaoRef.current = { tipo: 'novo', params, bioma };
+    ultimoParamsRef.current = params;
+    setGerando(true);
+    setProgresso(0.05);
+    setEtapa('Preparando motor 3D...');
+    setErro(null);
+    setDiagnosticoWebGL(null);
+    setContextoPerdido(false);
+    if (engineRef.current) {
+      solicitarGeracao(params);
+    } else {
+      setSessao3DAtiva(true);
+    }
   }, [raioRenderChunks, solicitarGeracao]);
 
   const handleCarregarJogo = useCallback(() => {
@@ -1206,8 +1329,19 @@ export default function App() {
       ...salvo.parametros,
       raioRenderChunks,
     };
-    carregarAposGeracaoRef.current = { tipo: 'save', save: salvo };
-    solicitarGeracao(params);
+    carregarAposGeracaoRef.current = { tipo: 'save', params, save: salvo };
+    ultimoParamsRef.current = params;
+    setGerando(true);
+    setProgresso(0.05);
+    setEtapa('Preparando motor 3D...');
+    setErro(null);
+    setDiagnosticoWebGL(null);
+    setContextoPerdido(false);
+    if (engineRef.current) {
+      solicitarGeracao(params);
+    } else {
+      setSessao3DAtiva(true);
+    }
   }, [raioRenderChunks, solicitarGeracao]);
 
   const handleVoltarMenu = useCallback(() => {
@@ -1227,15 +1361,45 @@ export default function App() {
       };
       gravarSaveLimpo(save);
       setSaveExistente(save);
-      engine.sairPointerLock();
-      engine.definirModoJogo(false);
     }
+
+    reqIdRef.current += 1;
+    carregarAposGeracaoRef.current = null;
+    fallbackGeracaoRef.current = null;
+
+    if (rafSonoRef.current !== null) {
+      window.cancelAnimationFrame(rafSonoRef.current);
+      rafSonoRef.current = null;
+    }
+
+    workerRef.current?.terminate();
+    workerRef.current = null;
+
+    if (engine) {
+      engine.sairPointerLock();
+      engine.definirModoConstrucao(false);
+      engine.definirModoJogo(false);
+      engine.dispose();
+      engineRef.current = null;
+    }
+
+    mapaRef.current = null;
+    setMapa(null);
+    periodoChuvaRef.current = -1;
+    setGerando(false);
+    setProgresso(0);
+    setErro(null);
+    setDiagnosticoWebGL(null);
+    setContextoPerdido(false);
+    setAlvoMira({ tipo: 'nenhum' });
     setBauAberto(false);
     setFornoAbertoId(null);
     setInventarioAberto(false);
     setModalDormirAberto(false);
+    setDormindo(false);
+    setFadeSono(0);
     setModoConstrucao(false);
-    engineRef.current?.definirModoConstrucao(false);
+    setSessao3DAtiva(false);
     setTela('menu');
   }, []);
 
@@ -1267,8 +1431,6 @@ export default function App() {
     modoJogo: true,
     spawn: null,
     jogador: null,
-    pois: [],
-    estruturas: [],
   }), []);
 
   const resumoSave = useMemo(() => {
@@ -1282,8 +1444,15 @@ export default function App() {
       data-hora={hora.toFixed(2)}
       className="relative h-full w-full overflow-hidden bg-[#0a1118] text-slate-100 select-none"
     >
-      {/* Canvas Three.js 100% isolado */}
-      <div ref={mountRef} className="absolute inset-0 h-full w-full" />
+      {/* Canvas Three.js montado sob demanda e visível apenas quando o mundo estiver pronto */}
+      {sessao3DAtiva && (
+        <div
+          ref={mountRef}
+          className={`absolute inset-0 h-full w-full ${
+            tela === 'jogando' ? 'visible' : 'invisible pointer-events-none'
+          }`}
+        />
+      )}
 
       {/* Tela inicial, menu central e seleção dos 6 biomas sortidos */}
       {tela !== 'jogando' && !diagnosticoWebGL && (
@@ -1434,6 +1603,10 @@ export default function App() {
                   (alvoMira.subtipo === 'pedra'
                     ? 'Clique esquerdo: Coletar pedra'
                     : 'Clique esquerdo: Coletar madeira')}
+                {alvoMira.tipo === 'drop' &&
+                  `Clique esquerdo: Coletar ${CATALOGO_ITENS[alvoMira.itemId].nome}${
+                    alvoMira.quantidade > 1 ? ` (×${alvoMira.quantidade})` : ''
+                  }`}
                 {alvoMira.tipo === 'forno' &&
                   `Clique esquerdo: Abrir forno${
                     (fornos[alvoMira.fornoId]?.prontos ?? 0) > 0

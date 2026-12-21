@@ -23,7 +23,22 @@ import {
   type InstanciaCriaturaHex,
   type ModoAnimacaoCriatura,
 } from './criaturas/helpersHex';
+import {
+  intersecarSegmentoCilindroVertical,
+  testarAcertoCone,
+} from './combateLogica';
 import type { VilaHexagonal } from './vila';
+
+export interface ResultadoAtaque {
+  uid: number;
+  tipo: TipoCriatura;
+  nome: string;
+  dano: number;
+  morreu: boolean;
+  x: number;
+  y: number;
+  z: number;
+}
 
 export interface InfoAmostraMundoCriatura {
   altura: number;
@@ -80,6 +95,17 @@ interface EntidadeAtiva {
   knockX: number;
   knockZ: number;
   danoFlash: number;
+  flashAtivo: boolean;
+  matsOriginais: Map<THREE.Mesh, THREE.Material | THREE.Material[]>;
+  tempoFuga: number;
+  fugaOrigemX: number;
+  fugaOrigemZ: number;
+  origemX: number;
+  origemZ: number;
+  estadoHostil: 'patrulha' | 'perseguindo' | 'retornando';
+  tempoSemAcertarGolpe: number;
+  cooldownReagressao: number;
+  cooldownCaca: number;
   ySoloCache: number;
   ultSoloX: number;
   ultSoloZ: number;
@@ -97,16 +123,32 @@ function calcularRaioCorpo(def: DefinicaoCriatura): number {
   return Math.max(0.28, Math.min(0.85, base * Math.max(0.85, def.escala * 0.92)));
 }
 
-const RAIO_SPAWN_MIN = 20;
-const RAIO_SPAWN_MAX = 48;
-const RAIO_DESPAWN = 64;
-const RAIO_MIN_HOSTIL_JOGADOR = 30;
+const RAIO_SPAWN_MIN = 25;
+const RAIO_SPAWN_MAX = 75;
+const RAIO_MIN_HOSTIL_JOGADOR = 55;
+const RAIO_SPAWN_HOSTIL_MAX = 100;
+const RAIO_DESPAWN = 125;
 const RAIO_SEGURO_ACAMPAMENTO = 24;
 const RAIO_SEGURO_VILA = 20;
-const MAX_HOSTIS_REGIAO = 1;
-const CHANCE_PERMITIR_HOSTIL = 0.16;
+const MAX_HOSTIS_REGIAO = 4;
+const DIST_MIN_ENTRE_HOSTIS = 22;
+const DIST_MIN_ENTRE_HOSTIS_SQ = DIST_MIN_ENTRE_HOSTIS * DIST_MIN_ENTRE_HOSTIS;
+const CHANCE_PERMITIR_HOSTIL = 0.18;
 const DIST_ANIM_COMPLETA_SQ = 34 * 34;
 const COOLDOWN_DANO_JOGADOR = 0.85;
+const TEMPO_DESISTENCIA_PADRAO = 30;
+const COOLDOWN_REAGRESSAO_SEG = 6.5;
+const RAIO_CACA_RAPOSA = 10;
+const RAIO_CACA_LOBO = 12;
+const DESVIOS_FUGA = [
+  0,
+  Math.PI / 4,
+  -Math.PI / 4,
+  Math.PI / 2,
+  -Math.PI / 2,
+  (3 * Math.PI) / 4,
+  -(3 * Math.PI) / 4,
+] as const;
 
 function normalizarAngulo(a: number): number {
   let r = a;
@@ -125,6 +167,13 @@ export class GerenciadorCriaturas {
   readonly grupo = new THREE.Group();
   private readonly entidades: EntidadeAtiva[] = [];
   private readonly cachesPorEspecie = new Map<TipoCriatura, CacheMateriaisEspecie>();
+  private readonly matFlashDano = new THREE.MeshPhongMaterial({
+    color: 0xff6b5a,
+    emissive: 0xff2211,
+    emissiveIntensity: 0.72,
+    flatShading: true,
+    shininess: 0,
+  });
   private proximoUid = 1;
   private acumuladorSpawn = 0;
   private cooldownSpawnHostil = 18;
@@ -202,6 +251,17 @@ export class GerenciadorCriaturas {
       knockX: 0,
       knockZ: 0,
       danoFlash: 0,
+      flashAtivo: false,
+      matsOriginais: new Map(),
+      tempoFuga: 0,
+      fugaOrigemX: x,
+      fugaOrigemZ: z,
+      origemX: x,
+      origemZ: z,
+      estadoHostil: 'patrulha',
+      tempoSemAcertarGolpe: 0,
+      cooldownReagressao: 0,
+      cooldownCaca: 0,
       ySoloCache: yBase,
       ultSoloX: x,
       ultSoloZ: z,
@@ -216,9 +276,165 @@ export class GerenciadorCriaturas {
 
   private removerEntidade(idx: number): void {
     const e = this.entidades[idx];
+    this.restaurarMaterialFlash(e);
+    e.matsOriginais.clear();
     this.grupo.remove(e.inst.root);
     descartarGeometriasCriatura(e.inst.root);
     this.entidades.splice(idx, 1);
+  }
+
+  private aplicarMaterialFlash(e: EntidadeAtiva): void {
+    if (e.flashAtivo) return;
+    e.flashAtivo = true;
+    e.inst.root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        if (!e.matsOriginais.has(obj)) {
+          e.matsOriginais.set(obj, obj.material);
+        }
+        obj.material = this.matFlashDano;
+      }
+    });
+  }
+
+  private restaurarMaterialFlash(e: EntidadeAtiva): void {
+    if (!e.flashAtivo) return;
+    e.flashAtivo = false;
+    e.inst.root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        const orig = e.matsOriginais.get(obj);
+        if (orig) {
+          obj.material = orig;
+        }
+      }
+    });
+  }
+
+  /**
+   * Aplica dano corpo a corpo às criaturas hostis ou passivas dentro de um cone frontal.
+   * Aldeões e guardas nunca são atingidos pelo jogador.
+   */
+  atingirCriaturasNaArea(
+    origem: THREE.Vector3,
+    direcao: THREE.Vector3,
+    alcance: number,
+    anguloCone: number,
+    dano: number,
+    forcaEmpurrao: number,
+  ): ResultadoAtaque[] {
+    const resultados: ResultadoAtaque[] = [];
+    const dirLenXZ = Math.hypot(direcao.x, direcao.z);
+    const dirEmpX = dirLenXZ > 1e-4 ? direcao.x / dirLenXZ : 0;
+    const dirEmpZ = dirLenXZ > 1e-4 ? direcao.z / dirLenXZ : 0;
+
+    for (let i = 0; i < this.entidades.length; i++) {
+      const e = this.entidades[i];
+      if (e.vida <= 0) continue;
+      if (e.def.comportamento === 'aldeao' || e.def.comportamento === 'guarda') continue;
+
+      const teste = testarAcertoCone(origem, direcao, alcance, anguloCone, {
+        x: e.x,
+        y: e.y,
+        z: e.z,
+        raio: e.raioCorpo,
+        altura: e.alturaCorpo * e.def.escala,
+      });
+      if (!teste.acertou) continue;
+
+      const danoFinal = Math.max(1, dano);
+      e.vida -= danoFinal;
+      e.danoFlash = 0.22;
+      this.aplicarMaterialFlash(e);
+
+      // Empurra na direção do golpe (fallback radial se golpe vertical)
+      let kx = dirEmpX;
+      let kz = dirEmpZ;
+      if (Math.hypot(kx, kz) < 1e-3) {
+        const rx = e.x - origem.x;
+        const rz = e.z - origem.z;
+        const rn = Math.hypot(rx, rz) || 1;
+        kx = rx / rn;
+        kz = rz / rn;
+      }
+      e.knockX = kx * forcaEmpurrao;
+      e.knockZ = kz * forcaEmpurrao;
+
+      if (e.def.comportamento === 'passivo') {
+        this.assustarEntidade(e, origem.x, origem.z, 4.5 + Math.random() * 2.5);
+      }
+
+      resultados.push({
+        uid: e.uid,
+        tipo: e.def.id,
+        nome: e.def.nome,
+        dano: danoFinal,
+        morreu: e.vida <= 0,
+        x: e.x,
+        y: e.y,
+        z: e.z,
+      });
+    }
+
+    return resultados;
+  }
+
+  /**
+   * Testa impacto de um projétil (ex.: flecha) contra criaturas hostis ou passivas
+   * ao longo do segmento [posAnterior, posAtual]. Aldeões e guardas são ignorados.
+   */
+  atingirCriaturaPorProjetil(
+    posAnterior: THREE.Vector3,
+    posAtual: THREE.Vector3,
+    raio: number,
+    dano: number,
+  ): ResultadoAtaque | null {
+    let melhor: EntidadeAtiva | null = null;
+    let melhorT = Infinity;
+
+    for (let i = 0; i < this.entidades.length; i++) {
+      const e = this.entidades[i];
+      if (e.vida <= 0) continue;
+      if (e.def.comportamento === 'aldeao' || e.def.comportamento === 'guarda') continue;
+
+      const t = intersecarSegmentoCilindroVertical(posAnterior, posAtual, raio, {
+        x: e.x,
+        y: e.y,
+        z: e.z,
+        raio: e.raioCorpo,
+        altura: e.alturaCorpo * e.def.escala,
+      });
+      if (t !== null && t < melhorT) {
+        melhorT = t;
+        melhor = e;
+      }
+    }
+
+    if (!melhor) return null;
+
+    const danoFinal = Math.max(1, dano);
+    melhor.vida -= danoFinal;
+    melhor.danoFlash = 0.22;
+    this.aplicarMaterialFlash(melhor);
+
+    const vx = posAtual.x - posAnterior.x;
+    const vz = posAtual.z - posAnterior.z;
+    const vn = Math.hypot(vx, vz) || 1;
+    melhor.knockX = (vx / vn) * 4.5;
+    melhor.knockZ = (vz / vn) * 4.5;
+
+    if (melhor.def.comportamento === 'passivo') {
+      this.assustarEntidade(melhor, posAnterior.x, posAnterior.z, 4.5 + Math.random() * 2.5);
+    }
+
+    return {
+      uid: melhor.uid,
+      tipo: melhor.def.id,
+      nome: melhor.def.nome,
+      dano: danoFinal,
+      morreu: melhor.vida <= 0,
+      x: melhor.x,
+      y: melhor.y,
+      z: melhor.z,
+    };
   }
 
   private contarPorTipo(tipo: TipoCriatura): number {
@@ -265,11 +481,109 @@ export class GerenciadorCriaturas {
     }
   }
 
-  prePopularArredores(ctx: ContextoAtualizacaoCriaturas): void {
-    const qtdInicial = ctx.isSoftwareGl ? 2 : 3;
-    for (let i = 0; i < qtdInicial; i++) {
-      this.tentarSpawnAleatorio(ctx, 14, 38, false);
+  private assustarEntidade(
+    e: EntidadeAtiva,
+    origemX: number,
+    origemZ: number,
+    duracao: number,
+  ): void {
+    e.tempoFuga = Math.max(e.tempoFuga, duracao);
+    e.fugaOrigemX = origemX;
+    e.fugaOrigemZ = origemZ;
+    if (e.def.voa) {
+      e.voando = true;
+      e.tempoVoo = Math.max(e.tempoVoo, duracao + 2.0);
     }
+  }
+
+  private estaLongeDeOutrosHostis(sx: number, sz: number): boolean {
+    for (let i = 0; i < this.entidades.length; i++) {
+      const o = this.entidades[i];
+      if (o.def.comportamento !== 'hostil') continue;
+      const dx = o.x - sx;
+      const dz = o.z - sz;
+      if (dx * dx + dz * dz < DIST_MIN_ENTRE_HOSTIS_SQ) return false;
+    }
+    return true;
+  }
+
+  private estaEmZonaSegura(ctx: ContextoAtualizacaoCriaturas, sx: number, sz: number): boolean {
+    const dvX = sx - ctx.vila.centroX;
+    const dvZ = sz - ctx.vila.centroZ;
+    if (ctx.vila.ativa && dvX * dvX + dvZ * dvZ < RAIO_SEGURO_VILA * RAIO_SEGURO_VILA) {
+      return true;
+    }
+    const ac = ctx.acampamento;
+    if (
+      ac?.ativo &&
+      (sx - ac.centroX) * (sx - ac.centroX) + (sz - ac.centroZ) * (sz - ac.centroZ) <
+        RAIO_SEGURO_ACAMPAMENTO * RAIO_SEGURO_ACAMPAMENTO
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  prePopularArredores(ctx: ContextoAtualizacaoCriaturas): void {
+    const qtdPassivos = ctx.isSoftwareGl ? 2 : 3;
+    for (let i = 0; i < qtdPassivos; i++) {
+      this.tentarSpawnAleatorio(ctx, 25, 60, false, 'passivo');
+    }
+    // Pré-popula 1–2 hostis distantes para ocuparem territórios antes da chegada do jogador
+    const qtdHostis = ctx.isSoftwareGl ? 1 : 2;
+    for (let i = 0; i < qtdHostis; i++) {
+      this.tentarSpawnAleatorio(ctx, 60, 95, true, 'hostil');
+    }
+  }
+
+  private tentarSpawnHostilDistante(
+    ctx: ContextoAtualizacaoCriaturas,
+    ehNoite: boolean,
+    rMin: number,
+    rMax: number,
+    atualizarCooldown: boolean,
+  ): boolean {
+    for (let tentativa = 0; tentativa < 8; tentativa++) {
+      const ang = Math.random() * Math.PI * 2;
+      const dist = rMin + Math.random() * (rMax - rMin);
+      const sx = ctx.jogadorX + Math.cos(ang) * dist;
+      const sz = ctx.jogadorZ + Math.sin(ang) * dist;
+
+      const amostra = ctx.amostrarMundo(sx, sz);
+      if (!amostra || amostra.ehAgua) continue;
+      if (this.estaEmZonaSegura(ctx, sx, sz)) continue;
+      if (!this.estaLongeDeOutrosHostis(sx, sz)) continue;
+
+      const candidatasBase = obterCandidatasParaBioma(amostra.biomaId, ehNoite);
+      const candidatas: DefinicaoCriatura[] = [];
+      let pesoTotal = 0;
+      for (let i = 0; i < candidatasBase.length; i++) {
+        const c = candidatasBase[i];
+        if (c.comportamento !== 'hostil') continue;
+        if (this.contarPorTipo(c.id) >= c.maxAtivos) continue;
+        candidatas.push(c);
+        pesoTotal += c.pesoSpawn;
+      }
+      if (candidatas.length === 0) continue;
+
+      let sorteio = Math.random() * pesoTotal;
+      let escolhida = candidatas[0];
+      for (let i = 0; i < candidatas.length; i++) {
+        const c = candidatas[i];
+        sorteio -= c.pesoSpawn;
+        if (sorteio <= 0) {
+          escolhida = c;
+          break;
+        }
+      }
+
+      if (atualizarCooldown) {
+        this.cooldownSpawnHostil = 22 + Math.random() * 20;
+      }
+      this.criarEntidade(escolhida.id, sx, sz, amostra.altura, false, ctx.usarSombras);
+      return true;
+    }
+    return false;
   }
 
   private tentarSpawnAleatorio(
@@ -277,6 +591,7 @@ export class GerenciadorCriaturas {
     rMin = RAIO_SPAWN_MIN,
     rMax = RAIO_SPAWN_MAX,
     permitirHostis = true,
+    modo: 'auto' | 'passivo' | 'hostil' = 'auto',
   ): boolean {
     const ehNoite = ctx.hora < 5.5 || ctx.hora >= 18.5;
 
@@ -284,11 +599,37 @@ export class GerenciadorCriaturas {
     for (let i = 0; i < this.entidades.length; i++) {
       if (this.entidades[i].def.comportamento === 'hostil') hostisAtivos++;
     }
-    const podeSortearHostil =
+
+    if (modo === 'hostil') {
+      if (!permitirHostis || hostisAtivos >= MAX_HOSTIS_REGIAO) return false;
+      return this.tentarSpawnHostilDistante(
+        ctx,
+        ehNoite,
+        Math.max(RAIO_MIN_HOSTIL_JOGADOR, rMin),
+        Math.min(RAIO_SPAWN_HOSTIL_MAX, Math.max(RAIO_MIN_HOSTIL_JOGADOR, rMax)),
+        false,
+      );
+    }
+
+    if (
+      modo === 'auto' &&
       permitirHostis &&
       hostisAtivos < MAX_HOSTIS_REGIAO &&
       this.cooldownSpawnHostil <= 0 &&
-      Math.random() < CHANCE_PERMITIR_HOSTIL;
+      Math.random() < CHANCE_PERMITIR_HOSTIL
+    ) {
+      if (
+        this.tentarSpawnHostilDistante(
+          ctx,
+          ehNoite,
+          RAIO_MIN_HOSTIL_JOGADOR,
+          RAIO_SPAWN_HOSTIL_MAX,
+          true,
+        )
+      ) {
+        return true;
+      }
+    }
 
     for (let tentativa = 0; tentativa < 6; tentativa++) {
       const ang = Math.random() * Math.PI * 2;
@@ -309,27 +650,12 @@ export class GerenciadorCriaturas {
         continue;
       }
 
-      // Evita nascer monstro perto da vila ou do acampamento inicial
-      const dvX = sx - ctx.vila.centroX;
-      const dvZ = sz - ctx.vila.centroZ;
-      const pertoVila = ctx.vila.ativa && dvX * dvX + dvZ * dvZ < RAIO_SEGURO_VILA * RAIO_SEGURO_VILA;
-      const ac = ctx.acampamento;
-      const pertoAcampamento =
-        Boolean(ac?.ativo) &&
-        (sx - ac!.centroX) * (sx - ac!.centroX) + (sz - ac!.centroZ) * (sz - ac!.centroZ) <
-          RAIO_SEGURO_ACAMPAMENTO * RAIO_SEGURO_ACAMPAMENTO;
-      const bloquearHostis =
-        !podeSortearHostil ||
-        pertoVila ||
-        pertoAcampamento ||
-        dist < RAIO_MIN_HOSTIL_JOGADOR;
-
       const candidatasBase = obterCandidatasParaBioma(amostra.biomaId, ehNoite);
       const candidatas: DefinicaoCriatura[] = [];
       let pesoTotal = 0;
       for (let i = 0; i < candidatasBase.length; i++) {
         const c = candidatasBase[i];
-        if (c.comportamento === 'hostil' && bloquearHostis) continue;
+        if (c.comportamento === 'hostil') continue;
         if (this.contarPorTipo(c.id) >= c.maxAtivos) continue;
         candidatas.push(c);
         pesoTotal += c.pesoSpawn;
@@ -345,10 +671,6 @@ export class GerenciadorCriaturas {
           escolhida = c;
           break;
         }
-      }
-
-      if (escolhida.comportamento === 'hostil') {
-        this.cooldownSpawnHostil = 28 + Math.random() * 24;
       }
 
       this.criarEntidade(escolhida.id, sx, sz, amostra.altura, false, ctx.usarSombras);
@@ -417,7 +739,7 @@ export class GerenciadorCriaturas {
     this.frameCount++;
 
     // Spawner contínuo conforme bioma atual e ciclo dia/noite
-    const maxTotal = ctx.isSoftwareGl ? 10 : 16;
+    const maxTotal = ctx.isSoftwareGl ? 12 : 20;
     this.acumuladorSpawn += dt;
     if (this.filaAldeia.length === 0 && this.acumuladorSpawn >= (ctx.isSoftwareGl ? 2.8 : 2.2)) {
       this.acumuladorSpawn = 0;
@@ -464,7 +786,15 @@ export class GerenciadorCriaturas {
       // Decrementa timers
       if (e.cooldownAtaque > 0) e.cooldownAtaque -= dt;
       if (e.tempoAtaqueAnim > 0) e.tempoAtaqueAnim -= dt;
-      if (e.danoFlash > 0) e.danoFlash -= dt;
+      if (e.tempoFuga > 0) e.tempoFuga -= dt;
+      if (e.cooldownReagressao > 0) e.cooldownReagressao -= dt;
+      if (e.cooldownCaca > 0) e.cooldownCaca -= dt;
+      if (e.danoFlash > 0) {
+        e.danoFlash -= dt;
+        this.aplicarMaterialFlash(e);
+      } else if (e.flashAtivo) {
+        this.restaurarMaterialFlash(e);
+      }
 
       // Knockback suave (respeitando água, paredes e objetos sólidos)
       if (Math.abs(e.knockX) > 0.05 || Math.abs(e.knockZ) > 0.05) {
@@ -677,26 +1007,153 @@ export class GerenciadorCriaturas {
     return dist;
   }
 
+  private moverEmFuga(
+    e: EntidadeAtiva,
+    origemX: number,
+    origemZ: number,
+    vel: number,
+    dt: number,
+    ctx: ContextoAtualizacaoCriaturas,
+  ): boolean {
+    const dx = e.x - origemX;
+    const dz = e.z - origemZ;
+    const angBase = Math.hypot(dx, dz) > 0.05 ? Math.atan2(dz, dx) : Math.random() * Math.PI * 2;
+    const passo = vel * dt;
+    const distTeste = Math.max(passo, 0.75);
+    const prevX = e.x;
+    const prevZ = e.z;
+    const podeEntrarAgua = e.def.id === 'crocodilo';
+
+    for (let i = 0; i < DESVIOS_FUGA.length; i++) {
+      const ang = angBase + DESVIOS_FUGA[i];
+      const dirX = Math.cos(ang);
+      const dirZ = Math.sin(ang);
+
+      const tx = prevX + dirX * distTeste;
+      const tz = prevZ + dirZ * distTeste;
+      const amTeste = ctx.amostrarMundo(tx, tz);
+      const amMargem = ctx.amostrarMundo(
+        prevX + dirX * (distTeste + e.raioCorpo * 0.85),
+        prevZ + dirZ * (distTeste + e.raioCorpo * 0.85),
+      );
+      if (!podeEntrarAgua && (!amTeste || amTeste.ehAgua || (amMargem && amMargem.ehAgua))) {
+        continue;
+      }
+      if (amTeste && Math.abs(amTeste.altura - e.ySoloCache) > 1.35) {
+        continue;
+      }
+
+      let nx = prevX + dirX * passo;
+      let nz = prevZ + dirZ * passo;
+      if (ctx.resolverColisao) {
+        [nx, nz] = ctx.resolverColisao(nx, nz, e.ySoloCache, e.alturaCorpo, e.raioCorpo);
+      }
+      const amFinal = ctx.amostrarMundo(nx, nz);
+      if (!podeEntrarAgua && (!amFinal || amFinal.ehAgua)) {
+        continue;
+      }
+      if (amFinal && Math.abs(amFinal.altura - e.ySoloCache) > 1.35) {
+        continue;
+      }
+      if (Math.hypot(nx - prevX, nz - prevZ) < passo * 0.35) {
+        continue;
+      }
+
+      e.x = nx;
+      e.z = nz;
+      e.yaw = aproximarAngulo(e.yaw, Math.atan2(dirX, dirZ), dt * 8.0);
+      return true;
+    }
+
+    return false;
+  }
+
+  private buscarPresaProxima(predador: EntidadeAtiva, raio: number): EntidadeAtiva | null {
+    let melhor: EntidadeAtiva | null = null;
+    let melhorDSq = raio * raio;
+    for (let i = 0; i < this.entidades.length; i++) {
+      const o = this.entidades[i];
+      if (o === predador || o.vida <= 0) continue;
+      if (o.def.id !== 'coelho' && o.def.id !== 'galinha') continue;
+      const dx = o.x - predador.x;
+      const dz = o.z - predador.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < melhorDSq) {
+        melhorDSq = dSq;
+        melhor = o;
+      }
+    }
+    return melhor;
+  }
+
+  private tentarCacarPresa(
+    e: EntidadeAtiva,
+    raio: number,
+    ctx: ContextoAtualizacaoCriaturas,
+    dt: number,
+  ): boolean {
+    if (e.cooldownCaca > 0) return false;
+    const presa = this.buscarPresaProxima(e, raio);
+    if (!presa) return false;
+
+    this.assustarEntidade(presa, e.x, e.z, 5.0);
+
+    const d = this.moverEmDirecao(e, presa.x, presa.z, e.def.velocidadePerseguicao, dt, ctx);
+    e.modoAnim = e.def.id === 'lobo' && d > 4.0 ? 'run' : 'walk';
+
+    const alcanceCaca = Math.max(e.def.raioAtaque, 1.5);
+    if (d <= alcanceCaca && e.cooldownAtaque <= 0) {
+      e.cooldownAtaque = e.def.cooldownAtaque;
+      e.tempoAtaqueAnim = 0.55;
+      const danoCaca = Math.max(6, e.def.dano);
+      presa.vida -= danoCaca;
+      presa.danoFlash = 0.22;
+      this.aplicarMaterialFlash(presa);
+      const kx = presa.x - e.x;
+      const kz = presa.z - e.z;
+      const kn = Math.hypot(kx, kz) || 1;
+      presa.knockX = (kx / kn) * 3.5;
+      presa.knockZ = (kz / kn) * 3.5;
+      e.cooldownCaca = 25 + Math.random() * 15;
+    }
+    return true;
+  }
+
   private atualizarVoador(e: EntidadeAtiva, ctx: ContextoAtualizacaoCriaturas, dt: number): void {
     if (e.def.id === 'pombo') {
+      const dJ = ctx.jogadorMorto
+        ? Infinity
+        : Math.hypot(e.x - ctx.jogadorX, e.z - ctx.jogadorZ);
+      if (e.def.temperamento === 'arisco' && dJ < e.def.raioDeteccao) {
+        this.assustarEntidade(e, ctx.jogadorX, ctx.jogadorZ, e.tempoFuga < 3.0 ? 4.5 + Math.random() * 2.5 : 4.5);
+      }
+
+      if (e.tempoFuga > 0) {
+        const dxF = e.x - e.fugaOrigemX;
+        const dzF = e.z - e.fugaOrigemZ;
+        const nF = Math.hypot(dxF, dzF) || 1;
+        const tx = e.x + (dxF / nF) * 10;
+        const tz = e.z + (dzF / nF) * 10;
+        this.moverEmDirecao(e, tx, tz, e.def.velocidadePerseguicao, dt, ctx, false);
+        const am = ctx.amostrarMundo(e.x, e.z);
+        const solo = am ? am.altura : 0;
+        e.y += (solo + e.alturaVoo - e.y) * Math.min(1, dt * 2.4);
+        e.modoAnim = 'fly';
+        return;
+      }
+
       e.tempoVoo -= dt;
       if (e.tempoVoo <= 0) {
         e.voando = !e.voando;
         e.tempoVoo = e.voando ? 5 + Math.random() * 8 : 3 + Math.random() * 6;
       }
-      // Decola se o jogador chegar muito perto
-      const dJ = Math.hypot(e.x - ctx.jogadorX, e.z - ctx.jogadorZ);
-      if (!e.voando && dJ < 4.5) {
-        e.voando = true;
-        e.tempoVoo = 6 + Math.random() * 5;
-      }
       if (e.voando) {
         e.anguloVoo += dt * 0.55;
-        const cx = ctx.vila.ativa && dJ > 28 ? ctx.vila.centroX : e.alvoX;
-        const cz = ctx.vila.ativa && dJ > 28 ? ctx.vila.centroZ : e.alvoZ;
+        const cx = ctx.vila.ativa && dJ > 28 ? ctx.vila.centroX : e.origemX;
+        const cz = ctx.vila.ativa && dJ > 28 ? ctx.vila.centroZ : e.origemZ;
         const tx = cx + Math.cos(e.anguloVoo) * e.raioVoo;
         const tz = cz + Math.sin(e.anguloVoo) * e.raioVoo;
-        this.moverEmDirecao(e, tx, tz, e.def.velocidadePerseguicao, dt, ctx, false);
+        this.moverEmDirecao(e, tx, tz, e.def.velocidade, dt, ctx, false);
         const am = ctx.amostrarMundo(e.x, e.z);
         const solo = am ? am.altura : 0;
         e.y += (solo + e.alturaVoo - e.y) * Math.min(1, dt * 1.8);
@@ -707,12 +1164,41 @@ export class GerenciadorCriaturas {
       return;
     }
 
-    // Harpia (hostil voadora que mergulha sobre o jogador!)
-    const dJ = Math.hypot(e.x - ctx.jogadorX, e.z - ctx.jogadorZ);
-    if (!ctx.jogadorMorto && dJ < e.def.raioDeteccao) {
-      const tx = ctx.jogadorX;
-      const tz = ctx.jogadorZ;
-      this.moverEmDirecao(e, tx, tz, e.def.velocidadePerseguicao, dt, ctx, false);
+    // Harpia (hostil voadora territorial que mergulha sobre o jogador!)
+    const dJ = ctx.jogadorMorto
+      ? Infinity
+      : Math.hypot(e.x - ctx.jogadorX, e.z - ctx.jogadorZ);
+
+    if (e.estadoHostil === 'retornando') {
+      const distOrigem = Math.hypot(e.origemX - e.x, e.origemZ - e.z);
+      if (distOrigem < 3.0) {
+        e.estadoHostil = 'patrulha';
+      } else {
+        this.moverEmDirecao(e, e.origemX, e.origemZ, e.def.velocidade * 1.2, dt, ctx, false);
+        const am = ctx.amostrarMundo(e.x, e.z);
+        const solo = am ? am.altura : 0;
+        e.y += (solo + e.alturaVoo - e.y) * Math.min(1, dt * 1.8);
+        e.modoAnim = 'fly';
+        return;
+      }
+    }
+
+    if (e.estadoHostil === 'patrulha' && !ctx.jogadorMorto && dJ <= e.def.raioDeteccao && e.cooldownReagressao <= 0) {
+      e.estadoHostil = 'perseguindo';
+      e.tempoSemAcertarGolpe = 0;
+    }
+
+    if (e.estadoHostil === 'perseguindo') {
+      e.tempoSemAcertarGolpe += dt;
+      const tempoMax = e.def.tempoDesistenciaSeg ?? TEMPO_DESISTENCIA_PADRAO;
+      if (ctx.jogadorMorto || e.tempoSemAcertarGolpe >= tempoMax || dJ > e.def.raioDeteccao * 2.2) {
+        e.estadoHostil = 'retornando';
+        e.cooldownReagressao = COOLDOWN_REAGRESSAO_SEG;
+        e.tempoSemAcertarGolpe = 0;
+        return;
+      }
+
+      this.moverEmDirecao(e, ctx.jogadorX, ctx.jogadorZ, e.def.velocidadePerseguicao, dt, ctx, false);
       const alvoY = dJ < 4.5 ? ctx.jogadorY + 1.0 : ctx.jogadorY + 3.4;
       e.y += (alvoY - e.y) * Math.min(1, dt * 2.5);
       e.modoAnim = dJ < 6.0 ? 'swoop' : 'fly';
@@ -721,32 +1207,51 @@ export class GerenciadorCriaturas {
         e.cooldownAtaque = e.def.cooldownAtaque;
         e.tempoAtaqueAnim = 0.65;
         e.modoAnim = 'atk';
+        e.tempoSemAcertarGolpe = 0;
         this.cooldownGlobalDano = COOLDOWN_DANO_JOGADOR;
         ctx.onDanoJogador(e.def.dano, e.def.nome);
       }
-    } else {
-      e.anguloVoo += dt * 0.48;
-      const tx = e.alvoX + Math.cos(e.anguloVoo) * 10;
-      const tz = e.alvoZ + Math.sin(e.anguloVoo) * 10;
-      this.moverEmDirecao(e, tx, tz, e.def.velocidade, dt, ctx, false);
-      const am = ctx.amostrarMundo(e.x, e.z);
-      const solo = am ? am.altura : 0;
-      e.y += (solo + e.alturaVoo - e.y) * Math.min(1, dt * 1.5);
-      e.modoAnim = 'fly';
+      return;
     }
+
+    // Patrulha aérea ao redor do território inicial
+    e.anguloVoo += dt * 0.48;
+    const tx = e.origemX + Math.cos(e.anguloVoo) * 11;
+    const tz = e.origemZ + Math.sin(e.anguloVoo) * 11;
+    this.moverEmDirecao(e, tx, tz, e.def.velocidade, dt, ctx, false);
+    const am = ctx.amostrarMundo(e.x, e.z);
+    const solo = am ? am.altura : 0;
+    e.y += (solo + e.alturaVoo - e.y) * Math.min(1, dt * 1.5);
+    e.modoAnim = 'fly';
   }
 
   private atualizarPassivo(e: EntidadeAtiva, ctx: ContextoAtualizacaoCriaturas, dt: number): void {
-    const dxJ = e.x - ctx.jogadorX;
-    const dzJ = e.z - ctx.jogadorZ;
-    const distJ = Math.hypot(dxJ, dzJ);
+    const distJ = ctx.jogadorMorto
+      ? Infinity
+      : Math.hypot(e.x - ctx.jogadorX, e.z - ctx.jogadorZ);
 
-    // Foge se o jogador chegar muito perto
-    if (distJ < e.def.raioDeteccao * 0.72 && distJ > 0.1) {
-      const fugX = e.x + (dxJ / distJ) * 8;
-      const fugZ = e.z + (dzJ / distJ) * 8;
-      this.moverEmDirecao(e, fugX, fugZ, e.def.velocidadePerseguicao, dt, ctx);
-      e.modoAnim = 'walk';
+    // Apenas animais ariscos fogem por proximidade; dóceis só fogem quando tomam dano
+    if (e.def.temperamento === 'arisco' && distJ < e.def.raioDeteccao * 0.85) {
+      const duracao = e.tempoFuga < 3.0 ? 4.5 + Math.random() * 2.5 : 4.5;
+      this.assustarEntidade(e, ctx.jogadorX, ctx.jogadorZ, duracao);
+    }
+
+    // Continua fugindo com memória e desvio de obstáculos/água enquanto tempoFuga > 0
+    if (e.tempoFuga > 0) {
+      const moveu = this.moverEmFuga(
+        e,
+        e.fugaOrigemX,
+        e.fugaOrigemZ,
+        e.def.velocidadePerseguicao,
+        dt,
+        ctx,
+      );
+      e.modoAnim = moveu ? 'walk' : 'idle';
+      return;
+    }
+
+    // Ecossistema: raposa caça coelho e galinha quando não está fugindo do jogador
+    if (e.def.id === 'raposa' && this.tentarCacarPresa(e, RAIO_CACA_RAPOSA, ctx, dt)) {
       return;
     }
 
@@ -906,8 +1411,42 @@ export class GerenciadorCriaturas {
       ? Infinity
       : Math.hypot(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
 
-    if (distJog <= e.def.raioDeteccao) {
-      // Persegue o jogador
+    // Retornando ao território inicial — ignora o jogador até chegar perto da origem
+    if (e.estadoHostil === 'retornando') {
+      const distOrigem = Math.hypot(e.origemX - e.x, e.origemZ - e.z);
+      if (distOrigem < 3.0) {
+        e.estadoHostil = 'patrulha';
+        e.tempoDecisao = 0.5;
+      } else {
+        const prevX = e.x;
+        const prevZ = e.z;
+        this.moverEmDirecao(e, e.origemX, e.origemZ, e.def.velocidade * 1.15, dt, ctx);
+        if (Math.hypot(e.x - prevX, e.z - prevZ) < e.def.velocidade * dt * 0.3) {
+          // Desvia de água/obstáculos rumo ao ponto de origem
+          const espelhoX = e.x - (e.origemX - e.x);
+          const espelhoZ = e.z - (e.origemZ - e.z);
+          this.moverEmFuga(e, espelhoX, espelhoZ, e.def.velocidade * 1.15, dt, ctx);
+        }
+        e.modoAnim = 'walk';
+        return;
+      }
+    }
+
+    if (e.estadoHostil === 'patrulha' && !ctx.jogadorMorto && distJog <= e.def.raioDeteccao && e.cooldownReagressao <= 0) {
+      e.estadoHostil = 'perseguindo';
+      e.tempoSemAcertarGolpe = 0;
+    }
+
+    if (e.estadoHostil === 'perseguindo') {
+      e.tempoSemAcertarGolpe += dt;
+      const tempoMax = e.def.tempoDesistenciaSeg ?? TEMPO_DESISTENCIA_PADRAO;
+      if (ctx.jogadorMorto || e.tempoSemAcertarGolpe >= tempoMax || distJog > e.def.raioDeteccao * 2.2) {
+        e.estadoHostil = 'retornando';
+        e.cooldownReagressao = COOLDOWN_REAGRESSAO_SEG;
+        e.tempoSemAcertarGolpe = 0;
+        return;
+      }
+
       this.moverEmDirecao(e, ctx.jogadorX, ctx.jogadorZ, e.def.velocidadePerseguicao, dt, ctx);
       e.modoAnim =
         e.def.id === 'lobisomem_quad' && distJog > 5.0 ? 'run' : 'walk';
@@ -916,6 +1455,7 @@ export class GerenciadorCriaturas {
         e.cooldownAtaque = e.def.cooldownAtaque;
         e.tempoAtaqueAnim = 0.62;
         if (this.cooldownGlobalDano <= 0 && Math.abs(ctx.jogadorY - e.y) < 3.2) {
+          e.tempoSemAcertarGolpe = 0;
           this.cooldownGlobalDano = COOLDOWN_DANO_JOGADOR;
           ctx.onDanoJogador(e.def.dano, e.def.nome);
         }
@@ -947,14 +1487,19 @@ export class GerenciadorCriaturas {
       return;
     }
 
-    // Patrulha local
+    // Ecossistema: lobo caça coelho e galinha quando não está perseguindo o jogador
+    if (e.def.id === 'lobo' && this.tentarCacarPresa(e, RAIO_CACA_LOBO, ctx, dt)) {
+      return;
+    }
+
+    // Patrulha ao redor do território inicial (raio ~10–14 blocos)
     e.tempoDecisao -= dt;
     const dAlvo = Math.hypot(e.alvoX - e.x, e.alvoZ - e.z);
     if (e.tempoDecisao <= 0) {
       const ang = Math.random() * Math.PI * 2;
-      const r = 5 + Math.random() * 9;
-      e.alvoX = e.x + Math.cos(ang) * r;
-      e.alvoZ = e.z + Math.sin(ang) * r;
+      const r = 4 + Math.random() * 10;
+      e.alvoX = e.origemX + Math.cos(ang) * r;
+      e.alvoZ = e.origemZ + Math.sin(ang) * r;
       e.tempoDecisao = 3.0 + Math.random() * 4.0;
     }
 
@@ -968,6 +1513,7 @@ export class GerenciadorCriaturas {
 
   dispose(): void {
     this.limpar();
+    this.matFlashDano.dispose();
     for (const c of this.cachesPorEspecie.values()) {
       c.dispor();
     }
