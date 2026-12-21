@@ -1,12 +1,11 @@
 /**
  * Sistema de trilha sonora ambiente por bioma, horário (dia/noite) e chuva.
  * Usa as faixas enviadas pelo Adenilson em /assets/audio/ (compactadas para 96 kb/s estéreo),
- * com crossfade suave entre biomas. A chuva continua sendo o gerador procedural suave
- * (chuvaProcedural.ts), pois a pasta não trouxe uma faixa de chuva de verdade.
+ * com crossfade suave entre biomas. A chuva usa a faixa "chuva .mp3" do Adenilson
+ * (chuva com vento e trovão), como camada sobre a trilha do bioma.
  */
 
 import { inscreverConfigAudio, obterConfigAudio } from './configAudio';
-import { chuvaProcedural } from './chuvaProcedural';
 
 export type IdTrilhaAmbiente =
   | 'bosque_passaros'
@@ -15,7 +14,7 @@ export type IdTrilhaAmbiente =
   | 'noite_grilos_planicie'
   | 'vento_montanhas'
   | 'vento_suave_inverno'
-  | 'deserto_canion_vento';
+  | 'chuva_vento_trovao';
 
 /** Nome original de cada faixa na pasta do Drive (para referência). */
 export const NOMES_ORIGINAIS_TRILHAS: Record<IdTrilhaAmbiente, string> = {
@@ -25,7 +24,7 @@ export const NOMES_ORIGINAIS_TRILHAS: Record<IdTrilhaAmbiente, string> = {
   noite_grilos_planicie: 'noite vento sauve grilhos planicie.mp3',
   vento_montanhas: 'vento montanhas.mp3',
   vento_suave_inverno: 'vento planicie suave gelo talves.mp3 / vento suave e folhas.mp3 (arquivos idênticos)',
-  deserto_canion_vento: 'chuva .mp3 (conteúdo: vento de deserto/cânion)',
+  chuva_vento_trovao: 'chuva .mp3',
 };
 
 export const IDS_TRILHAS_AMBIENTE: readonly IdTrilhaAmbiente[] = [
@@ -35,7 +34,7 @@ export const IDS_TRILHAS_AMBIENTE: readonly IdTrilhaAmbiente[] = [
   'noite_grilos_planicie',
   'vento_montanhas',
   'vento_suave_inverno',
-  'deserto_canion_vento',
+  'chuva_vento_trovao',
 ];
 
 const URLS_TRILHAS: Record<IdTrilhaAmbiente, string> = {
@@ -45,7 +44,7 @@ const URLS_TRILHAS: Record<IdTrilhaAmbiente, string> = {
   noite_grilos_planicie: '/assets/audio/noite_grilos_planicie.mp3',
   vento_montanhas: '/assets/audio/vento_montanhas.mp3',
   vento_suave_inverno: '/assets/audio/vento_suave_inverno.mp3',
-  deserto_canion_vento: '/assets/audio/deserto_canion_vento.mp3',
+  chuva_vento_trovao: '/assets/audio/chuva_vento_trovao.mp3',
 };
 
 /**
@@ -59,7 +58,7 @@ export const GANHO_BASE_TRILHA: Record<IdTrilhaAmbiente, number> = {
   noite_grilos_planicie: 1.0,
   vento_montanhas: 0.82,
   vento_suave_inverno: 1.0,
-  deserto_canion_vento: 0.72,
+  chuva_vento_trovao: 0.85,
 };
 
 const BIOMAS_BOSQUE = new Set(['floresta_temperada', 'pradaria_florida', 'floresta_outonal']);
@@ -70,6 +69,9 @@ const BIOMAS_ARIDOS_VENTO = new Set(['deserto', 'canion_vermelho', 'deserto_salg
 const BIOMAS_MONTANHA = new Set(['montanha_roxa', 'pico_alpino']);
 const BIOMAS_FRIOS = new Set(['taiga', 'floresta_nevada', 'tundra', 'geleira']);
 const BIOMAS_ABERTOS_BRISA = new Set(['planicie', 'costa_dunas', 'estepe']);
+
+/** Faixa usada como camada de chuva (chuva com vento e trovão). */
+export const ID_TRILHA_CHUVA: IdTrilhaAmbiente = 'chuva_vento_trovao';
 
 /** Faixas com grilos/insetos noturnos, que são abafadas com mais força quando chove. */
 const TRILHAS_COM_GRILOS = new Set<IdTrilhaAmbiente>(['noite_grilos_planicie']);
@@ -114,7 +116,7 @@ export function resolverMixAmbiente(ctx: ContextoAmbienteAudio): MixAlvoAmbiente
       principal = 'vento_montanhas';
       pesoPrincipal = 0.9;
     } else if (BIOMAS_ARIDOS_VENTO.has(b)) {
-      principal = 'deserto_canion_vento';
+      principal = 'vento_montanhas';
       pesoPrincipal = 0.9;
     } else if (b === 'geleira' || b === 'tundra') {
       principal = 'vento_suave_inverno';
@@ -139,7 +141,7 @@ export function resolverMixAmbiente(ctx: ContextoAmbienteAudio): MixAlvoAmbiente
     principal = 'floresta_fechada_passaros';
     pesoPrincipal = 0.78;
   } else if (BIOMAS_ARIDOS_VENTO.has(b)) {
-    principal = 'deserto_canion_vento';
+    principal = 'vento_montanhas';
     pesoPrincipal = 0.84;
   } else if (BIOMAS_MONTANHA.has(b)) {
     principal = 'vento_montanhas';
@@ -196,7 +198,6 @@ class GerenciadorTrilhasAmbiente {
     this.abaOculta = typeof document !== 'undefined' ? document.hidden : false;
     document.addEventListener('visibilitychange', this.onVisibilityChange);
     this.registrarUnlockGestos();
-    chuvaProcedural.iniciar();
 
     this.recalcularAlvos();
 
@@ -267,8 +268,9 @@ class GerenciadorTrilhasAmbiente {
     const principal = this.garantirCanal(mix.principal);
     principal.volAlvo = Math.max(0, Math.min(1, fatorGlobal * mix.pesoPrincipal * GANHO_BASE_TRILHA[mix.principal]));
 
-    // Camada de chuva: gerador procedural suave (o MP3 antigo de chuva chiava como grilos/metal).
-    chuvaProcedural.definirPeso(fatorGlobal > 0 ? mix.pesoChuva : 0);
+    // Camada de chuva: faixa "chuva .mp3" (chuva com vento e trovão), com fade suave pela intensidade.
+    const chuva = this.garantirCanal(ID_TRILHA_CHUVA);
+    chuva.volAlvo = Math.max(0, Math.min(1, fatorGlobal * mix.pesoChuva * GANHO_BASE_TRILHA[ID_TRILHA_CHUVA]));
 
     if (this.desbloqueado && !this.abaOculta) {
       this.canais.forEach((c) => {
@@ -329,7 +331,6 @@ class GerenciadorTrilhasAmbiente {
       c.el.src = '';
     });
     this.canais.clear();
-    chuvaProcedural.dispose();
     this.iniciado = false;
   }
 }

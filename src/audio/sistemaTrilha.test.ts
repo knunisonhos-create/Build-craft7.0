@@ -1,10 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+
+const readFileSyncSafe = (f: string) => readFileSync(f, 'utf8');
 import {
   resolverMixAmbiente,
   IDS_TRILHAS_AMBIENTE,
   GANHO_BASE_TRILHA,
+  ID_TRILHA_CHUVA,
+  NOMES_ORIGINAIS_TRILHAS,
   type IdTrilhaAmbiente,
 } from './sistemaTrilha';
 
@@ -41,7 +45,11 @@ test('cada faixa nova é alcançável por algum bioma/horário', () => {
       }
     }
   }
-  for (const id of IDS_TRILHAS_AMBIENTE) assert.ok(alcancadas.has(id), 'faixa nunca usada: ' + id);
+  for (const id of IDS_TRILHAS_AMBIENTE) {
+    if (id === ID_TRILHA_CHUVA) continue; // a chuva é camada, não trilha principal
+    assert.ok(alcancadas.has(id), 'faixa nunca usada: ' + id);
+  }
+  assert.ok(!alcancadas.has(ID_TRILHA_CHUVA), 'a faixa de chuva não deve ser trilha principal de bioma');
 });
 
 test('mapeamento por bioma e horário segue os nomes das faixas', () => {
@@ -56,8 +64,8 @@ test('mapeamento por bioma e horário segue os nomes das faixas', () => {
   assert.equal(dia('floresta_tropical'), 'floresta_fechada_passaros');
   assert.equal(dia('floresta_bambu'), 'floresta_fechada_passaros');
   assert.equal(dia('pantano'), 'floresta_fechada_passaros');
-  assert.equal(dia('deserto'), 'deserto_canion_vento');
-  assert.equal(dia('canion_vermelho'), 'deserto_canion_vento');
+  assert.equal(dia('deserto'), 'vento_montanhas');
+  assert.equal(dia('canion_vermelho'), 'vento_montanhas');
   assert.equal(dia('pico_alpino'), 'vento_montanhas');
   assert.equal(dia('geleira'), 'vento_suave_inverno');
   assert.equal(dia('planicie'), 'vento_suave_inverno');
@@ -67,7 +75,7 @@ test('mapeamento por bioma e horário segue os nomes das faixas', () => {
   assert.equal(noite('floresta_temperada'), 'noite_grilos_planicie');
   assert.equal(noite('pantano'), 'noite_grilos_planicie');
   assert.equal(noite('pico_alpino'), 'vento_montanhas');
-  assert.equal(noite('deserto'), 'deserto_canion_vento');
+  assert.equal(noite('deserto'), 'vento_montanhas');
   assert.equal(noite('geleira'), 'vento_suave_inverno');
 });
 
@@ -81,4 +89,26 @@ test('chuva abaixa a trilha principal, com mais força na faixa de grilos, e ati
   const secoDia = resolverMixAmbiente({ emJogo: true, biomaId: 'floresta_temperada', hora: 10, intensidadeChuva: 0 });
   const chuvaDia = resolverMixAmbiente({ emJogo: true, biomaId: 'floresta_temperada', hora: 10, intensidadeChuva: 1 });
   assert.ok(chuvaDia.pesoPrincipal > secoDia.pesoPrincipal * 0.55);
+});
+
+test('a chuva usa a faixa "chuva .mp3" do Adenilson (chuva com vento e trovão) como camada', () => {
+  assert.equal(ID_TRILHA_CHUVA, 'chuva_vento_trovao');
+  assert.equal(NOMES_ORIGINAIS_TRILHAS[ID_TRILHA_CHUVA], 'chuva .mp3');
+  assert.ok(existsSync('public/assets/audio/chuva_vento_trovao.mp3'));
+  assert.ok(!existsSync('public/assets/audio/deserto_canion_vento.mp3'));
+  const fonte = readFileSyncSafe('src/audio/sistemaTrilha.ts');
+  assert.ok(fonte.includes("chuva_vento_trovao: '/assets/audio/chuva_vento_trovao.mp3'"));
+  assert.ok(fonte.includes('this.garantirCanal(ID_TRILHA_CHUVA)'), 'a camada de chuva deve tocar a faixa do usuário');
+  assert.ok(!fonte.includes('chuvaProcedural'), 'a chuva procedural não é mais usada na trilha');
+  const leve = resolverMixAmbiente({ emJogo: true, biomaId: 'deserto', hora: 12, intensidadeChuva: 0.3 });
+  const forte = resolverMixAmbiente({ emJogo: true, biomaId: 'deserto', hora: 12, intensidadeChuva: 1 });
+  assert.ok(leve.pesoChuva > 0 && forte.pesoChuva > leve.pesoChuva, 'peso da chuva cresce com a intensidade');
+});
+
+test('biomas áridos usam vento de montanha, não a faixa de chuva', () => {
+  for (const b of ['deserto', 'canion_vermelho', 'deserto_salgado', 'terras_vulcanicas']) {
+    for (const hora of [10, 22]) {
+      assert.equal(resolverMixAmbiente({ emJogo: true, biomaId: b, hora, intensidadeChuva: 0 }).principal, 'vento_montanhas', b);
+    }
+  }
 });
