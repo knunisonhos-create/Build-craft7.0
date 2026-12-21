@@ -111,6 +111,10 @@ interface EntidadeAtiva {
   estadoHostil: 'patrulha' | 'perseguindo' | 'retornando';
   tempoSemAcertarGolpe: number;
   cooldownReagressao: number;
+  /** Tempo restante (s) em que a criatura foi provocada por um golpe do jogador e persegue mesmo de longe. */
+  tempoProvocado: number;
+  provocadoDeX: number;
+  provocadoDeZ: number;
   cooldownCaca: number;
   ySoloCache: number;
   ultSoloX: number;
@@ -129,6 +133,10 @@ function calcularRaioCorpo(def: DefinicaoCriatura): number {
   return Math.max(0.28, Math.min(0.85, base * Math.max(0.85, def.escala * 0.92)));
 }
 
+const TEMPO_PROVOCADO_SEG = 30;
+const RAIO_ALERTA_MATILHA = 15;
+const CRIATURAS_DE_MATILHA: ReadonlySet<string> = new Set(['goblin', 'goblin_neve', 'lobo', 'lobisomem_quad', 'lobisomem_bipe', 'formiga']);
+const CRIATURAS_GOLPE_DIAGONAL: ReadonlySet<string> = new Set(['troll', 'monstro_neves']);
 const RAIO_SPAWN_MIN = 25;
 const RAIO_SPAWN_MAX = 75;
 const RAIO_MIN_HOSTIL_JOGADOR = 55;
@@ -271,6 +279,9 @@ export class GerenciadorCriaturas {
       estadoHostil: 'patrulha',
       tempoSemAcertarGolpe: 0,
       cooldownReagressao: 0,
+      tempoProvocado: 0,
+      provocadoDeX: 0,
+      provocadoDeZ: 0,
       cooldownCaca: 0,
       ySoloCache: yBase,
       ultSoloX: x,
@@ -370,6 +381,8 @@ export class GerenciadorCriaturas {
 
       if (e.def.comportamento === 'passivo') {
         this.assustarEntidade(e, origem.x, origem.z, 4.5 + Math.random() * 2.5);
+      } else if (e.def.comportamento === 'hostil' && e.vida > 0) {
+        this.provocarPerseguicao(e, origem.x, origem.z, true);
       }
 
       resultados.push({
@@ -433,6 +446,9 @@ export class GerenciadorCriaturas {
 
     if (melhor.def.comportamento === 'passivo') {
       this.assustarEntidade(melhor, posAnterior.x, posAnterior.z, 4.5 + Math.random() * 2.5);
+    } else if (melhor.def.comportamento === 'hostil' && melhor.vida > 0) {
+      // Flechada de longe: provoca a perseguição mesmo fora do raio normal de detecção
+      this.provocarPerseguicao(melhor, melhor.x - vx, melhor.z - vz, true);
     }
 
     return {
@@ -445,6 +461,27 @@ export class GerenciadorCriaturas {
       y: melhor.y,
       z: melhor.z,
     };
+  }
+
+  /**
+   * Força uma criatura hostil a perseguir o jogador depois de levar dano dele,
+   * mesmo que o ataque tenha vindo de longe (flecha) fora do raio de detecção.
+   */
+  private provocarPerseguicao(e: EntidadeAtiva, jogadorX: number, jogadorZ: number, alertarMatilha: boolean): void {
+    e.estadoHostil = 'perseguindo';
+    e.tempoSemAcertarGolpe = 0;
+    e.tempoProvocado = TEMPO_PROVOCADO_SEG;
+    e.cooldownReagressao = 0;
+    e.provocadoDeX = jogadorX;
+    e.provocadoDeZ = jogadorZ;
+    if (alertarMatilha && CRIATURAS_DE_MATILHA.has(e.def.id)) {
+      for (const o of this.entidades) {
+        if (o === e || o.vida <= 0 || o.def.id !== e.def.id) continue;
+        if (Math.hypot(o.x - e.x, o.z - e.z) <= RAIO_ALERTA_MATILHA) {
+          this.provocarPerseguicao(o, jogadorX, jogadorZ, false);
+        }
+      }
+    }
   }
 
   private contarPorTipo(tipo: TipoCriatura): number {
@@ -811,6 +848,7 @@ export class GerenciadorCriaturas {
       if (e.tempoAtaqueAnim > 0) e.tempoAtaqueAnim -= dt;
       if (e.tempoFuga > 0) e.tempoFuga -= dt;
       if (e.cooldownReagressao > 0) e.cooldownReagressao -= dt;
+      if (e.tempoProvocado > 0) e.tempoProvocado -= dt;
       if (e.cooldownCaca > 0) e.cooldownCaca -= dt;
       if (e.danoFlash > 0) {
         e.danoFlash -= dt;
@@ -1192,6 +1230,10 @@ export class GerenciadorCriaturas {
       ? Infinity
       : Math.hypot(e.x - ctx.jogadorX, e.z - ctx.jogadorZ);
 
+    if (e.estadoHostil === 'retornando' && e.tempoProvocado > 0 && !ctx.jogadorMorto) {
+      e.estadoHostil = 'perseguindo';
+      e.tempoSemAcertarGolpe = 0;
+    }
     if (e.estadoHostil === 'retornando') {
       const distOrigem = Math.hypot(e.origemX - e.x, e.origemZ - e.z);
       if (distOrigem < 3.0) {
@@ -1214,10 +1256,11 @@ export class GerenciadorCriaturas {
     if (e.estadoHostil === 'perseguindo') {
       e.tempoSemAcertarGolpe += dt;
       const tempoMax = e.def.tempoDesistenciaSeg ?? TEMPO_DESISTENCIA_PADRAO;
-      if (ctx.jogadorMorto || e.tempoSemAcertarGolpe >= tempoMax || dJ > e.def.raioDeteccao * 2.2) {
+      if (ctx.jogadorMorto || e.tempoSemAcertarGolpe >= tempoMax || (dJ > e.def.raioDeteccao * 2.2 && e.tempoProvocado <= 0)) {
         e.estadoHostil = 'retornando';
         e.cooldownReagressao = COOLDOWN_REAGRESSAO_SEG;
         e.tempoSemAcertarGolpe = 0;
+        e.tempoProvocado = 0;
         return;
       }
 
@@ -1241,6 +1284,7 @@ export class GerenciadorCriaturas {
             jogadorX: ctx.jogadorX,
             jogadorY: ctx.jogadorY,
             jogadorZ: ctx.jogadorZ,
+            golpeDiagonal: CRIATURAS_GOLPE_DIAGONAL.has(e.def.id),
           });
           if (hit.acertou) {
             e.ataqueJaAcertou = true;
@@ -1462,6 +1506,10 @@ export class GerenciadorCriaturas {
       : Math.hypot(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
 
     // Retornando ao território inicial — ignora o jogador até chegar perto da origem
+    if (e.estadoHostil === 'retornando' && e.tempoProvocado > 0 && !ctx.jogadorMorto) {
+      e.estadoHostil = 'perseguindo';
+      e.tempoSemAcertarGolpe = 0;
+    }
     if (e.estadoHostil === 'retornando') {
       const distOrigem = Math.hypot(e.origemX - e.x, e.origemZ - e.z);
       if (distOrigem < 3.0) {
@@ -1490,10 +1538,11 @@ export class GerenciadorCriaturas {
     if (e.estadoHostil === 'perseguindo') {
       e.tempoSemAcertarGolpe += dt;
       const tempoMax = e.def.tempoDesistenciaSeg ?? TEMPO_DESISTENCIA_PADRAO;
-      if (ctx.jogadorMorto || e.tempoSemAcertarGolpe >= tempoMax || distJog > e.def.raioDeteccao * 2.2) {
+      if (ctx.jogadorMorto || e.tempoSemAcertarGolpe >= tempoMax || (distJog > e.def.raioDeteccao * 2.2 && e.tempoProvocado <= 0)) {
         e.estadoHostil = 'retornando';
         e.cooldownReagressao = COOLDOWN_REAGRESSAO_SEG;
         e.tempoSemAcertarGolpe = 0;
+        e.tempoProvocado = 0;
         return;
       }
 
@@ -1515,6 +1564,7 @@ export class GerenciadorCriaturas {
             jogadorX: ctx.jogadorX,
             jogadorY: ctx.jogadorY,
             jogadorZ: ctx.jogadorZ,
+            golpeDiagonal: CRIATURAS_GOLPE_DIAGONAL.has(e.def.id),
           });
           if (hit.acertou) {
             e.ataqueJaAcertou = true;

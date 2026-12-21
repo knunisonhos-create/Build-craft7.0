@@ -183,3 +183,17 @@ export function restaurarUmCoracao(estado: EstadoVida): EstadoVida {
   return estado;
 }
 
+
+/** Altura de queda (em blocos/tiles) a partir da qual o jogador começa a sofrer dano. */
+export const ALTURA_QUEDA_SEGURA_BLOCOS = 3.5;
+
+/**
+ * Dano de queda: 0 até 3,5 blocos; acima disso cresce ~4,5 de vida por bloco extra.
+ * Ex.: 5 blocos ≈ 7, 8 blocos ≈ 20, 12+ blocos é letal (40 de vida total).
+ * Cair dentro d'água amortece a queda (0 de dano).
+ */
+export function calcularDanoQueda(alturaQuedaBlocos: number, naAgua: boolean): number {
+  if (naAgua) return 0;
+  if (!Number.isFinite(alturaQuedaBlocos) || alturaQuedaBlocos <= ALTURA_QUEDA_SEGURA_BLOCOS) return 0;
+  return Math.max(1, Math.round((alturaQuedaBlocos - ALTURA_QUEDA_SEGURA_BLOCOS) * 4.5));
+}

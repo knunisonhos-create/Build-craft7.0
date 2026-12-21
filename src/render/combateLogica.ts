@@ -429,6 +429,8 @@ export function avaliarColisaoArmaMonstro(params: {
   jogadorY: number;
   jogadorZ: number;
   raioCorpoJogador?: number;
+  /** Golpe diagonal (ex.: Troll / Monstro das Neves): varre do alto à direita até embaixo à esquerda. */
+  golpeDiagonal?: boolean;
 }): ResultadoColisaoArmaMonstro {
   const {
     monstroX,
@@ -442,6 +444,7 @@ export function avaliarColisaoArmaMonstro(params: {
     jogadorY,
     jogadorZ,
     raioCorpoJogador = 0.42,
+    golpeDiagonal = false,
   } = params;
 
   // Direção frontal do monstro (Three.js: yaw=0 aponta para +Z)
@@ -454,12 +457,17 @@ export function avaliarColisaoArmaMonstro(params: {
   const emJanelaAtiva = progressoAnim >= 0.36 && progressoAnim <= 0.64;
   // Durante a janela ativa, a arma varre à frente do monstro
   const tVarredura = Math.max(0, Math.min(1, (progressoAnim - 0.36) / 0.28));
-  const arcoLateral = Math.sin((tVarredura - 0.5) * Math.PI) * (0.45 * Math.max(0.7, escala));
+  const escBase = Math.max(0.7, escala);
+  // Diagonal: começa à direita (+lateral) no alto e termina à esquerda (-lateral) embaixo
+  const arcoLateral = golpeDiagonal
+    ? (0.5 - tVarredura) * 1.9 * escBase
+    : Math.sin((tVarredura - 0.5) * Math.PI) * (0.45 * escBase);
+  const deslocVertical = golpeDiagonal ? (0.5 - tVarredura) * 1.5 * escBase : 0;
   const avanco = Math.max(0.85, alcanceArma * 0.68) * (0.75 + 0.25 * Math.sin(tVarredura * Math.PI));
 
   const pontoArma: Ponto3D = {
     x: monstroX + fx * avanco + rx * arcoLateral,
-    y: monstroY + 0.85 * Math.max(0.75, escala),
+    y: monstroY + 0.85 * Math.max(0.75, escala) + deslocVertical,
     z: monstroZ + fz * avanco + rz * arcoLateral,
   };
 

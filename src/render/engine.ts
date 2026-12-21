@@ -137,6 +137,7 @@ export interface CallbacksEngine {
   onContextoPerdido: (perdido: boolean) => void;
   onHoraAuto?: (hora: number) => void;
   onDanoJogador?: (dano: number, fonte: string) => void;
+  onQuedaComDano?: (alturaBlocos: number, dano: number) => void;
   onInteragirSacoDormir?: () => void;
   onInteragirBau?: () => void;
   onInteragirForno?: (fornoId: string) => void;
@@ -683,6 +684,7 @@ export class EngineIlha {
             lentoSubida: false,
           },
         onPointerLockChange: (ativo) => this.callbacksFP?.onPointerLockChange(ativo),
+        onQuedaComDano: (alturaBlocos, dano) => this.callbacks.onQuedaComDano?.(alturaBlocos, dano),
         onAvaliarAlturaGlobal: (wx, wz) =>
           this.streaming.obterElevacaoInterpoladaGlobal(wx - this.offsetCenaX, wz - this.offsetCenaZ),
         onAmostraBordaGlobal: (gx, gz) =>

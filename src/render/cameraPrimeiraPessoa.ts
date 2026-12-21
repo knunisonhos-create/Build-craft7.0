@@ -22,7 +22,8 @@ import {
 } from '../gen/relevoSuperficie';
 import { clamp } from '../gen/ruido';
 import { PAUSA_RECUPERACAO_ATAQUE_SEG, atualizarRegenEnergia } from './combateLogica';
-import { ALTURA_AGUA_MAR, ALTURA_LAJE, type ResultadoGeracaoWorker } from '../tipos';
+import { calcularDanoQueda } from '../jogo/vidaLogica';
+import { ALTURA_AGUA_MAR, ALTURA_LAJE, ALTURA_LAJE as ALTURA_LAJE_QUEDA, type ResultadoGeracaoWorker } from '../tipos';
 
 export const FOV_PRIMEIRA_PESSOA = 70;
 /** Altura total do personagem: 7 tiles verticais (1.75 u). */
@@ -119,6 +120,8 @@ export interface CallbacksPrimeiraPessoa {
   onCliqueEsquerdoEspecial?: (clientX: number, clientY: number, usarCentro: boolean) => boolean;
   onBotaoEsquerdoSolto?: () => void;
   onAtingirLimiteMundo?: () => void;
+  /** Chamado ao aterrissar depois de uma queda que causou dano. */
+  onQuedaComDano?: (alturaBlocos: number, dano: number) => void;
 }
 
 export class ControladorPrimeiraPessoa {
@@ -154,6 +157,8 @@ export class ControladorPrimeiraPessoa {
   private velY = 0;
   private noChao = true;
   private naAguaAtual = false;
+  /** Maior altura dos pés desde que saiu do chão (para dano de queda). */
+  private alturaInicioQueda: number | null = null;
   private eyeYAtual = OLHO_ALTURA;
   private yawInicial = 0;
   private tempoAcum = 0;
@@ -347,6 +352,15 @@ export class ControladorPrimeiraPessoa {
     return true;
   }
 
+  private avaliarDanoQueda(pisoFinal: number, naAgua: boolean): void {
+    const inicio = this.alturaInicioQueda;
+    this.alturaInicioQueda = null;
+    if (inicio === null) return;
+    const blocos = (inicio - pisoFinal) / ALTURA_LAJE_QUEDA;
+    const dano = calcularDanoQueda(blocos, naAgua);
+    if (dano > 0) this.callbacks.onQuedaComDano?.(blocos, dano);
+  }
+
   private emitirEnergia(forcar = false): void {
     if (forcar || Math.abs(this.energia - this.ultimaEnergiaEmitida) >= 0.4 || (this.energia >= 99.9 && this.ultimaEnergiaEmitida < 100)) {
       this.ultimaEnergiaEmitida = this.energia;
@@ -370,6 +384,7 @@ export class ControladorPrimeiraPessoa {
     this.footY = naAgua ? Math.max(hSolo, ALTURA_AGUA_MAR - PROFUNDIDADE_AGUA_CORPO) : Math.max(ALTURA_AGUA_MAR, hSolo);
     this.velY = 0;
     this.noChao = true;
+    this.alturaInicioQueda = null;
     this.naAguaAtual = naAgua;
     this.pesoAgua = naAgua ? 1 : 0;
     this.escalando = false;
@@ -781,6 +796,7 @@ export class ControladorPrimeiraPessoa {
         this.posicao.y = this.eyeYAtual;
         this.velY = 0;
         this.noChao = true;
+        this.alturaInicioQueda = null;
         this.aplicarOrientacao();
       }
       return;
@@ -815,6 +831,7 @@ export class ControladorPrimeiraPessoa {
         this.posicao.y = this.eyeYAtual;
         this.velY = 0;
         this.noChao = true;
+        this.alturaInicioQueda = null;
       }
       return;
     }
@@ -1149,8 +1166,16 @@ export class ControladorPrimeiraPessoa {
         this.footY = pisoFinal;
         this.velY = 0;
         this.noChao = true;
+        this.avaliarDanoQueda(pisoFinal, naAguaNova);
       } else {
         this.noChao = false;
+        if (this.alturaInicioQueda === null) {
+          this.alturaInicioQueda = this.footY;
+        } else if (this.footY > this.alturaInicioQueda) {
+          this.alturaInicioQueda = this.footY;
+        }
+        // Entrar na água no meio da queda já amortece o impacto
+        if (naAguaNova) this.alturaInicioQueda = this.footY;
       }
     }
 

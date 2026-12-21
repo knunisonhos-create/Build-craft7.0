@@ -487,6 +487,20 @@ export default function App() {
             timerFlashRef.current = null;
           }, 300);
         },
+        onQuedaComDano: (alturaBlocos, dano) => {
+          if (vidaMortaRef.current) return;
+          const protecao = atributosRef.current.protecao;
+          const danoFinal = Math.max(1, dano - Math.floor(protecao * 0.25));
+          setVida((atual) => (atual.morto ? atual : aplicarDanoVida(atual, danoFinal, 'Queda')));
+          tocarSfxUi('drop');
+          setFlashDano(true);
+          if (timerFlashRef.current !== null) window.clearTimeout(timerFlashRef.current);
+          timerFlashRef.current = window.setTimeout(() => {
+            setFlashDano(false);
+            timerFlashRef.current = null;
+          }, 300);
+          mostrarAvisoHud(`Queda de ${alturaBlocos.toFixed(1).replace('.', ',')} blocos! -${danoFinal} vida`);
+        },
         onInteragirSacoDormir: () => {
           if (
             dormindoRef.current ||
