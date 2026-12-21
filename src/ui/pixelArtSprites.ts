@@ -1311,6 +1311,27 @@ export const SPRITES_PIXEL_ART: Record<TipoItemId, SpritePixelArtDef> = {
     ],
     paleta: { o: OUT, a: '#5e381c', b: '#8a5428', c: '#b87640', p: '#7d34b8', l: '#c08af0', s: '#c9b48a' },
   },
+  forno_tijolos_profissional: {
+    grid: [
+      '................',
+      '.........oooo...',
+      '.........occo...',
+      '.........obbo...',
+      '......oooobbooo.',
+      '....ooddddddddoo',
+      '...oddbbccbbddbo',
+      '..odbbccbbbbddbo',
+      '..obbcbbbbbbdbbo',
+      '..obbbooooobbbbo',
+      '..odboffffobddbo',
+      '..obbofrrfobbbbo',
+      '..obbofyyfobdbbo',
+      '.oobboooooobbbbo',
+      '.ogggggggggggggo',
+      '.ooooooooooooooo',
+    ],
+    paleta: { o: OUT, b: '#a8462f', c: '#d9704c', d: '#e8926a', f: '#ff7b29', y: '#ffe066', r: '#d9381e', g: '#7d756c' },
+  },
 };
 
 const cacheDataUrl = new Map<TipoItemId, string>();

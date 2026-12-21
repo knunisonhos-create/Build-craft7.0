@@ -104,14 +104,7 @@ export function MenuForno({
               <div className="flex items-center gap-2">
                 <IconeItem itemId="terra_seca" className="h-5 w-5" />
                 <span>
-                  Terra seca (
-                  {(
-                    (receita.ingredientes.find((i) => i.itemId === 'terra_seca')?.quantidade ?? 4) *
-                    CATALOGO_ITENS.terra_seca.peso
-                  )
-                    .toFixed(1)
-                    .replace('.', ',')}{' '}
-                  kg/un.)
+                  Terra seca
                 </span>
               </div>
               <span
@@ -123,11 +116,10 @@ export function MenuForno({
                     : 'text-red-300'
                 }`}
               >
-                {(qtdTerra * CATALOGO_ITENS.terra_seca.peso).toFixed(1).replace('.', ',')} kg (
                 {qtdTerra}/
                 {(receita.ingredientes.find((i) => i.itemId === 'terra_seca')?.quantidade ?? 4) *
                   qtdEfetiva}{' '}
-                un.)
+                un.
               </span>
             </div>
 
@@ -135,14 +127,7 @@ export function MenuForno({
               <div className="flex items-center gap-2">
                 <IconeItem itemId="madeira" className="h-5 w-5" />
                 <span>
-                  Madeira (
-                  {(
-                    (receita.ingredientes.find((i) => i.itemId === 'madeira')?.quantidade ?? 3) *
-                    CATALOGO_ITENS.madeira.peso
-                  )
-                    .toFixed(1)
-                    .replace('.', ',')}{' '}
-                  kg/un.)
+                  Madeira
                 </span>
               </div>
               <span
@@ -154,11 +139,10 @@ export function MenuForno({
                     : 'text-red-300'
                 }`}
               >
-                {(qtdMadeira * CATALOGO_ITENS.madeira.peso).toFixed(1).replace('.', ',')} kg (
                 {qtdMadeira}/
                 {(receita.ingredientes.find((i) => i.itemId === 'madeira')?.quantidade ?? 3) *
                   qtdEfetiva}{' '}
-                un.)
+                un.
               </span>
             </div>
 

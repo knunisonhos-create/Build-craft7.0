@@ -83,6 +83,10 @@ export class GerenciadorForjas {
   private readonly matSopaRoxa = new THREE.MeshStandardMaterial({ color: 0x8a3fd0, roughness: 0.4, flatShading: true });
   private readonly matCogumelo = new THREE.MeshStandardMaterial({ color: 0xd9684f, roughness: 0.8, flatShading: true });
   private readonly matTabuaCorte = new THREE.MeshStandardMaterial({ color: 0xd2a56a, roughness: 0.85, flatShading: true });
+  private readonly matTijoloForno = new THREE.MeshStandardMaterial({ color: 0xb4553a, roughness: 0.9, flatShading: true });
+  private readonly matTijoloFornoClaro = new THREE.MeshStandardMaterial({ color: 0xd2704c, roughness: 0.88, flatShading: true });
+  private readonly matBasePedraForno = new THREE.MeshStandardMaterial({ color: 0x7d756c, roughness: 0.96, flatShading: true });
+  private readonly matBrasaForno = new THREE.MeshBasicMaterial({ color: 0xffb347 });
   private readonly matHitbox = new THREE.MeshBasicMaterial({ visible: false });
 
   adicionarForja(
@@ -264,6 +268,91 @@ export class GerenciadorForjas {
       geos.push(gHit);
       const mHit = new THREE.Mesh(gHit, this.matHitbox);
       mHit.position.y = 0.95;
+      grupo.add(marcar(mHit));
+
+      this.grupo.add(grupo);
+      const inst: InstanciaForja3D = {
+        id,
+        tipo,
+        x,
+        y,
+        z,
+        yaw,
+        grupo,
+        alvos,
+        chama,
+        fumacas: [],
+        geometrias: geos,
+      };
+      this.forjas.set(id, inst);
+      return inst;
+    }
+
+    if (tipo === 'forno_tijolos_profissional') {
+      const caixa = (w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number) => {
+        const g = new THREE.BoxGeometry(w, h, d);
+        geos.push(g);
+        const m = new THREE.Mesh(g, mat);
+        m.position.set(x, y, z);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        grupo.add(marcar(m));
+        return m;
+      };
+      const cilindro = (
+        rt: number,
+        rb: number,
+        h: number,
+        seg: number,
+        mat: THREE.Material,
+        x: number,
+        y: number,
+        z: number,
+      ) => {
+        const g = new THREE.CylinderGeometry(rt, rb, h, seg);
+        geos.push(g);
+        const m = new THREE.Mesh(g, mat);
+        m.position.set(x, y, z);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        grupo.add(marcar(m));
+        return m;
+      };
+      // Base de pedra
+      cilindro(1.02, 1.1, 0.18, 8, this.matBasePedraForno, 0, 0.09, 0);
+      // Corpo quadrado de tijolos com fiadas alternadas
+      caixa(1.5, 0.26, 1.4, this.matTijoloForno, 0, 0.31, 0);
+      caixa(1.46, 0.26, 1.36, this.matTijoloFornoClaro, 0, 0.57, 0);
+      caixa(1.42, 0.26, 1.32, this.matTijoloForno, 0, 0.83, 0);
+      // Cúpula de tijolos
+      cilindro(0.52, 0.86, 0.34, 8, this.matTijoloFornoClaro, 0, 1.13, 0);
+      cilindro(0.24, 0.54, 0.26, 8, this.matTijoloForno, 0, 1.43, 0);
+      // Chaminé traseira de tijolos
+      caixa(0.34, 0.95, 0.34, this.matTijoloForno, 0.42, 1.55, -0.42);
+      caixa(0.42, 0.1, 0.42, this.matTijoloFornoClaro, 0.42, 2.05, -0.42);
+      // Boca frontal arqueada com brasa e chama
+      caixa(0.62, 0.52, 0.08, this.matEscuro, 0, 0.5, 0.69);
+      caixa(0.74, 0.1, 0.1, this.matTijoloFornoClaro, 0, 0.8, 0.7);
+      caixa(0.1, 0.56, 0.1, this.matTijoloFornoClaro, -0.34, 0.5, 0.7);
+      caixa(0.1, 0.56, 0.1, this.matTijoloFornoClaro, 0.34, 0.5, 0.7);
+      const gBrasa = new THREE.BoxGeometry(0.46, 0.08, 0.06);
+      geos.push(gBrasa);
+      const brasa = new THREE.Mesh(gBrasa, this.matBrasaForno);
+      brasa.position.set(0, 0.29, 0.71);
+      grupo.add(marcar(brasa));
+      const gChama = new THREE.ConeGeometry(0.14, 0.3, 6);
+      geos.push(gChama);
+      const chama = new THREE.Mesh(gChama, this.matFogoCobre);
+      chama.position.set(0, 0.46, 0.72);
+      grupo.add(chama);
+      // Tijolos empilhados ao lado
+      caixa(0.3, 0.1, 0.16, this.matTijoloFornoClaro, -0.95, 0.23, 0.35);
+      caixa(0.3, 0.1, 0.16, this.matTijoloForno, -0.95, 0.33, 0.38);
+
+      const gHit = new THREE.BoxGeometry(2.1, 2.2, 1.7);
+      geos.push(gHit);
+      const mHit = new THREE.Mesh(gHit, this.matHitbox);
+      mHit.position.y = 1.05;
       grupo.add(marcar(mHit));
 
       this.grupo.add(grupo);

@@ -17,7 +17,12 @@ import {
   type TipoItemId,
 } from './inventarioLogica';
 
-export type TipoForja = 'forja_cobre' | 'forja_ferro' | 'mesa_artesanato' | 'bancada_culinaria';
+export type TipoForja =
+  | 'forja_cobre'
+  | 'forja_ferro'
+  | 'mesa_artesanato'
+  | 'bancada_culinaria'
+  | 'forno_tijolos_profissional';
 
 export interface ReceitaForja {
   id: string;
@@ -925,7 +930,53 @@ export const RECEITAS_BANCADA_CULINARIA: ReceitaForja[] = [
   },
 ];
 
+/**
+ * Receitas do Forno de Tijolos Profissional (queima instantânea, sem exigir martelo).
+ * Mais eficiente que o forno simples (4 un. terra seca + 3 un. madeira -> 1 tijolo):
+ * aqui 3 un. terra seca + 1 un. madeira rendem 2 tijolos.
+ */
+export const RECEITAS_FORNO_TIJOLOS_PROFISSIONAL: ReceitaForja[] = [
+  {
+    id: 'forno_prof_tijolo_argila',
+    forja: 'forno_tijolos_profissional',
+    categoriaForja: 'fundicao',
+    resultadoId: 'tijolo_argila',
+    resultadoQtd: 2,
+    ingredientes: [
+      { itemId: 'terra_seca', quantidade: 3 },
+      { itemId: 'madeira', quantidade: 1 },
+    ],
+    requerMartelo: false,
+    nota: 'Queima eficiente: 3 un. de terra seca + 1 un. de madeira rendem 2 un. de tijolo de argila.',
+  },
+  {
+    id: 'forno_prof_carvao_vegetal',
+    forja: 'forno_tijolos_profissional',
+    categoriaForja: 'fundicao',
+    resultadoId: 'carvao',
+    resultadoQtd: 2,
+    ingredientes: [{ itemId: 'madeira', quantidade: 4 }],
+    requerMartelo: false,
+    nota: 'Carboniza 4 un. de madeira em 2 un. de carvão vegetal para as forjas.',
+  },
+  {
+    id: 'forno_prof_lote_tijolos',
+    forja: 'forno_tijolos_profissional',
+    categoriaForja: 'fundicao',
+    resultadoId: 'tijolo_argila',
+    resultadoQtd: 6,
+    ingredientes: [
+      { itemId: 'terra_seca', quantidade: 8 },
+      { itemId: 'madeira', quantidade: 2 },
+      { itemId: 'carvao', quantidade: 1 },
+    ],
+    requerMartelo: false,
+    nota: 'Lote grande: 8 un. de terra seca + 2 un. de madeira + 1 un. de carvão rendem 6 un. de tijolo de argila.',
+  },
+];
+
 export function obterReceitasForja(tipo: TipoForja): ReceitaForja[] {
+  if (tipo === 'forno_tijolos_profissional') return RECEITAS_FORNO_TIJOLOS_PROFISSIONAL;
   if (tipo === 'mesa_artesanato') return RECEITAS_MESA_ARTESANATO;
   if (tipo === 'bancada_culinaria') return RECEITAS_BANCADA_CULINARIA;
   return tipo === 'forja_cobre' ? RECEITAS_FORJA_COBRE : RECEITAS_FORJA_FERRO;

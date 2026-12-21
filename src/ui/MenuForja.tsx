@@ -32,7 +32,8 @@ interface MenuForjaProps {
 
 export function MenuForja({ forja, inventario, onForjar, onFechar }: MenuForjaProps) {
   const ehCulinaria = forja.tipo === 'bancada_culinaria';
-  const ehMesa = forja.tipo === 'mesa_artesanato' || ehCulinaria;
+  const ehFornoProf = forja.tipo === 'forno_tijolos_profissional';
+  const ehMesa = forja.tipo === 'mesa_artesanato' || ehCulinaria || ehFornoProf;
   const [aba, setAba] = useState<'fundicao' | 'forja'>(ehMesa ? 'forja' : 'fundicao');
   const [mensagem, setMensagem] = useState<{ texto: string; erro: boolean } | null>(null);
 
@@ -59,7 +60,9 @@ export function MenuForja({ forja, inventario, onForjar, onFechar }: MenuForjaPr
             </div>
             <div>
               <h2 className="font-display text-lg font-semibold tracking-wide text-[#f4c668]">
-                {ehCulinaria
+                {ehFornoProf
+                  ? 'Forno de Tijolos Profissional'
+                  : ehCulinaria
                   ? 'Bancada Culinária'
                   : ehMesa
                   ? 'Mesa de Artesanato'
@@ -68,7 +71,9 @@ export function MenuForja({ forja, inventario, onForjar, onFechar }: MenuForjaPr
                     : 'Forja de Cobre (Média Temperatura)'}
               </h2>
               <p className="text-xs text-slate-400">
-                {ehCulinaria
+                {ehFornoProf
+                  ? 'Queima tijolos de argila com mais eficiência que o forno simples e produz carvão vegetal a partir de madeira.'
+                  : ehCulinaria
                   ? 'Prepare sopas e receitas: Sopa de Cogumelo Roxa = tigela de madeira + cogumelo + amora roxa.'
                   : ehMesa
                   ? 'Fabrique bolsas e mochilas maiores (expandem espaços e carga), flechas, arcos e equipamentos de couro.'
@@ -188,7 +193,7 @@ export function MenuForja({ forja, inventario, onForjar, onFechar }: MenuForjaPr
                       </span>
                       {rec.resultadoQtd > 1 && (
                         <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-200">
-                          ×{rec.resultadoQtd}
+                          ×{rec.resultadoQtd} un.
                         </span>
                       )}
                     </div>
@@ -207,7 +212,7 @@ export function MenuForja({ forja, inventario, onForjar, onFechar }: MenuForjaPr
                             }`}
                           >
                             <IconeItem itemId={ing.itemId} className="h-4 w-4" />
-                            {CATALOGO_ITENS[ing.itemId].nome}: {tem}/{ing.quantidade}
+                            {ing.quantidade} un. {CATALOGO_ITENS[ing.itemId].nome} ({tem}/{ing.quantidade})
                           </span>
                         );
                       })}
@@ -221,7 +226,7 @@ export function MenuForja({ forja, inventario, onForjar, onFechar }: MenuForjaPr
                   onClick={() => {
                     const r = onForjar(rec);
                     setMensagem({
-                      texto: r.ok ? `Forjado: ${defRes.nome}!` : (r.erro ?? 'Não foi possível forjar.'),
+                      texto: r.ok ? `${ehFornoProf ? 'Produzido' : 'Forjado'}: ${rec.resultadoQtd} un. ${defRes.nome}!` : (r.erro ?? 'Não foi possível forjar.'),
                       erro: !r.ok,
                     });
                   }}
@@ -231,7 +236,7 @@ export function MenuForja({ forja, inventario, onForjar, onFechar }: MenuForjaPr
                       : 'cursor-not-allowed border-white/10 bg-white/5 text-slate-500'
                   }`}
                 >
-                  {check.ok ? (ehCulinaria ? 'Cozinhar' : ehMesa ? 'Fabricar' : aba === 'fundicao' ? 'Fundir agora' : 'Forjar com martelo') : check.motivo}
+                  {check.ok ? (ehFornoProf ? 'Queimar' : ehCulinaria ? 'Cozinhar' : ehMesa ? 'Fabricar' : aba === 'fundicao' ? 'Fundir agora' : 'Forjar com martelo') : check.motivo}
                 </button>
               </div>
             );

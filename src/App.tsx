@@ -652,7 +652,7 @@ export default function App() {
           tocarSfxUi('gather');
           inventarioRef.current = add.inv;
           setInventario(add.inv);
-          mostrarAvisoHud('+0,5 kg Terra seca');
+          mostrarAvisoHud('+1 un. Terra seca');
         },
         onColetarGrama: () => {
           if (
@@ -672,7 +672,7 @@ export default function App() {
           const addFibra = adicionarItemNaMochila(inv, 'fibra_grama', 1);
           if (addFibra.adicionados > 0) {
             inv = addFibra.inv;
-            coletados.push('+0,2 kg Fibra de grama');
+            coletados.push('+1 un. Fibra de grama');
           }
           if (Math.random() < 0.35) {
             const addSem = adicionarItemNaMochila(inv, 'semente', 1);
@@ -722,7 +722,7 @@ export default function App() {
           inventarioRef.current = add.inv;
           setInventario(add.inv);
           mostrarAvisoHud(
-            subtipo === 'pedra' ? '+0,2 kg Pedra' : '+0,2 kg Madeira',
+            subtipo === 'pedra' ? '+1 un. Pedra' : '+1 un. Madeira',
           );
           return true;
         },
@@ -2016,7 +2016,9 @@ export default function App() {
                         ? 'Mesa de Artesanato'
                         : alvoMira.forjaTipo === 'bancada_culinaria'
                           ? 'Bancada Culinária'
-                          : 'Forja de Cobre'
+                          : alvoMira.forjaTipo === 'forno_tijolos_profissional'
+                            ? 'Forno de Tijolos Profissional'
+                            : 'Forja de Cobre'
                   }`}
                 {alvoMira.tipo === 'nodo_coleta' &&
                   `${alvoMira.nome} (${alvoMira.vida}/${alvoMira.vidaMax}) · ${alvoMira.dica}`}

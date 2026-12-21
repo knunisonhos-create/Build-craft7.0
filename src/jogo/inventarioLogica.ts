@@ -150,7 +150,8 @@ export type TipoItemId =
   | 'tigela_madeira'
   | 'odre_couro'
   | 'bancada_culinaria'
-  | 'sopa_cogumelo_roxa';
+  | 'sopa_cogumelo_roxa'
+  | 'forno_tijolos_profissional';
 
 export type TipoBlocoConstrucao =
   | 'tijolo_argila'
@@ -293,7 +294,7 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     peso: 0.5,
     maxStack: 99,
     cor: '#9c714a',
-    descricao: 'Recurso de fabricação. 2 kg (4 un.) podem ser usados para fabricar 1 tijolo de argila.',
+    descricao: 'Recurso de fabricação. 4 un. de terra seca são usadas para fabricar 1 tijolo de argila no forno simples.',
   },
   pedra: {
     id: 'pedra',
@@ -304,7 +305,7 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     peso: 0.2,
     maxStack: 99,
     cor: '#8c9096',
-    descricao: 'Pedras e pedregulhos coletados do chão (5 un. = 1 kg). Usada em ferramentas e fornos.',
+    descricao: 'Pedras e pedregulhos coletados do chão. Usada em ferramentas e fornos.',
     nivelColeta: 1,
   },
   madeira: {
@@ -316,7 +317,7 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     peso: 0.2,
     maxStack: 99,
     cor: '#8c5f38',
-    descricao: 'Madeira e gravetos coletados do chão (5 un. = 1 kg). Usada em ferramentas, construções e combustível do forno.',
+    descricao: 'Madeira e gravetos coletados do chão. Usada em ferramentas, construções e combustível do forno.',
     nivelColeta: 1,
   },
   carne_crua: {
@@ -1381,6 +1382,18 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     fomeAlivio: 40,
     energiaRestaura: 15,
   },
+  forno_tijolos_profissional: {
+    id: 'forno_tijolos_profissional',
+    nome: 'Forno de Tijolos Profissional',
+    categoria: 'construcao',
+    categoriaEconomia: 'construcao',
+    valorBase: 90,
+    peso: 12.0,
+    maxStack: 5,
+    cor: '#b4553a',
+    descricao: 'Forno de tijolos de barro com cúpula e chaminé. Coloque no chão e clique para queimar tijolos de argila com mais eficiência e produzir carvão vegetal a partir de madeira.',
+    material: 'Tijolo de argila e pedra',
+  },
 };
 
 export function criarSlotEquipamento(itemId: TipoItemId): SlotInventario {
@@ -2028,7 +2041,7 @@ export const RECEITAS_MANUAIS: ReceitaFabricacao[] = [
     resultadoId: 'forno_tijolos',
     resultadoQtd: 1,
     ingredientes: [{ itemId: 'pedra', quantidade: 50 }],
-    nota: 'Usado para criar tijolos de argila (10 kg de pedras).',
+    nota: 'Usado para criar tijolos de argila (custa 50 un. de pedra).'
   },
   {
     id: 'martelo_pedra',
@@ -2143,11 +2156,58 @@ export const RECEITAS_MANUAIS: ReceitaFabricacao[] = [
     ],
     nota: 'Bancada de cozinha colocável no chão para preparar sopas (ex.: Sopa de Cogumelo Roxa).',
   },
+  {
+    id: 'forno_tijolos_profissional',
+    resultadoId: 'forno_tijolos_profissional',
+    resultadoQtd: 1,
+    ingredientes: [
+      { itemId: 'tijolo_argila', quantidade: 10 },
+      { itemId: 'pedra', quantidade: 10 },
+    ],
+    nota: 'Forno profissional: 10 un. de tijolo de argila (barro queimado) + 10 un. de pedra. Queima tijolos com mais eficiência e produz carvão vegetal.',
+  },
 ];
 
 /**
+ * Sub-abas da aba Criação (fabricação manual) do inventário.
+ */
+export type SubAbaCriacao = 'equipamentos' | 'construcao' | 'fabricacao';
+
+export const SUBABAS_CRIACAO: ReadonlyArray<{ id: SubAbaCriacao; label: string }> = [
+  { id: 'equipamentos', label: 'Equipamentos' },
+  { id: 'construcao', label: 'Construção' },
+  { id: 'fabricacao', label: 'Fabricação' },
+];
+
+/** Itens de equipamento que não usam a categoria "equipamento" (ex.: munição). */
+const ITENS_EQUIPAMENTO_EXTRA = new Set<TipoItemId>(['flecha']);
+
+/**
+ * Classifica uma receita da aba Criação em uma das 3 sub-abas:
+ * - Equipamentos: ferramentas, armas, armaduras, escudos, mochilas, arcos, flechas.
+ * - Construção: peças de construção, baús, fogueiras/camas, bancadas, forjas e fornos.
+ * - Fabricação: materiais, recipientes e componentes fabricados (tigela, odre, tábuas, tijolos, barras...).
+ * Toda receita cai em exatamente uma sub-aba.
+ */
+export function classificarReceitaCriacao(receita: Pick<ReceitaFabricacao, 'resultadoId'>): SubAbaCriacao {
+  const def = CATALOGO_ITENS[receita.resultadoId];
+  if (def.categoria === 'equipamento' || ITENS_EQUIPAMENTO_EXTRA.has(def.id) || def.slotEquip) {
+    return 'equipamentos';
+  }
+  if (def.categoria === 'construcao') return 'construcao';
+  return 'fabricacao';
+}
+
+export function receitasCriacaoDaSubAba(
+  subAba: SubAbaCriacao,
+  receitas: readonly ReceitaFabricacao[] = RECEITAS_MANUAIS,
+): ReceitaFabricacao[] {
+  return receitas.filter((r) => classificarReceitaCriacao(r) === subAba);
+}
+
+/**
  * Receita do tijolo de argila fabricado no forno de tijolos simples:
- * 2,0 kg de terra seca (4 un.) + 0,6 kg de madeira (3 un.) + equipamento pederneira.
+ * 4 un. de terra seca + 3 un. de madeira + equipamento pederneira.
  * Tempo de fabricação: 3 segundos por tijolo.
  */
 export const RECEITA_TIJOLO_ARGILA: ReceitaFabricacao = {
@@ -2155,8 +2215,8 @@ export const RECEITA_TIJOLO_ARGILA: ReceitaFabricacao = {
   resultadoId: 'tijolo_argila',
   resultadoQtd: 1,
   ingredientes: [
-    { itemId: 'terra_seca', quantidade: 4 }, // 4 × 0.5 kg = 2.0 kg
-    { itemId: 'madeira', quantidade: 3 },    // 3 × 0.2 kg = 0.6 kg
+    { itemId: 'terra_seca', quantidade: 4 },
+    { itemId: 'madeira', quantidade: 3 },
   ],
   equipamentoNecessario: 'pederneira_pedra',
   tempoSegundos: 3,

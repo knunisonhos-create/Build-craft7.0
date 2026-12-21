@@ -4,8 +4,10 @@ import {
   CATALOGO_ITENS,
   LABEL_APLICACAO,
   LABEL_CATEGORIA_ECONOMIA,
-  RECEITAS_MANUAIS,
+  SUBABAS_CRIACAO,
   contarItemNaMochila,
+  receitasCriacaoDaSubAba,
+  type SubAbaCriacao,
   podeFabricarReceita,
   type AtributosJogador,
   type EstadoInventario,
@@ -26,10 +28,25 @@ interface MenuInventarioProps {
   onDescartarSlot: (slotIdx: number) => void;
   onCriarItem: (receita: ReceitaFabricacao) => { ok: boolean; erro?: string };
   onColocarFornoSlot: (slotIdx: number) => void;
-  onColocarForjaSlot?: (slotIdx: number, tipo: 'forja_cobre' | 'forja_ferro' | 'mesa_artesanato' | 'bancada_culinaria') => void;
+  onColocarForjaSlot?: (slotIdx: number, tipo: TipoForjaColocavel) => void;
   onEquiparConsumivelSlot?: (slotIdx: number) => void;
   onDesequiparConsumivel?: (idx: 0 | 1 | 2 | 3) => void;
 }
+
+export type TipoForjaColocavel =
+  | 'forja_cobre'
+  | 'forja_ferro'
+  | 'mesa_artesanato'
+  | 'bancada_culinaria'
+  | 'forno_tijolos_profissional';
+
+const TIPOS_FORJA_COLOCAVEL: readonly string[] = [
+  'forja_cobre',
+  'forja_ferro',
+  'mesa_artesanato',
+  'bancada_culinaria',
+  'forno_tijolos_profissional',
+];
 
 interface SlotEquipProps {
   label: string;
@@ -87,6 +104,7 @@ export function MenuInventario({
   const [slotSel, setSlotSel] = useState<number>(0);
   const [slotHover, setSlotHover] = useState<number | null>(null);
   const [abaEsquerda, setAbaEsquerda] = useState<'equipamentos' | 'criar'>('equipamentos');
+  const [subAbaCriacao, setSubAbaCriacao] = useState<SubAbaCriacao>('equipamentos');
   const [msgCraft, setMsgCraft] = useState<{ texto: string; erro: boolean } | null>(null);
 
   const idxDetalhe = slotHover !== null && inventario.mochila[slotHover] ? slotHover : slotSel;
@@ -332,8 +350,36 @@ export function MenuInventario({
                 )}
               </div>
 
+              {/* Sub-abas da Criação: Equipamentos · Construção · Fabricação */}
+              <div className="grid grid-cols-3 gap-1.5" role="tablist" aria-label="Categorias de criação">
+                {SUBABAS_CRIACAO.map((sub) => {
+                  const ativa = subAbaCriacao === sub.id;
+                  const qtd = receitasCriacaoDaSubAba(sub.id).length;
+                  return (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={ativa}
+                      onClick={() => {
+                        setSubAbaCriacao(sub.id);
+                        setMsgCraft(null);
+                      }}
+                      className={'rounded-md border px-2 py-1.5 text-[11px] font-semibold transition ' + (
+                        ativa
+                          ? 'border-[#f4c668] bg-[#f4c668]/22 text-[#f4c668]'
+                          : 'border-white/12 bg-white/5 text-slate-300 hover:bg-white/10'
+                      )}
+                    >
+                      {sub.label}
+                      <span className="ml-1 text-[9px] font-normal text-slate-400">({qtd})</span>
+                    </button>
+                  );
+                })}
+              </div>
+
               <div className="scroll-fino flex max-h-[340px] flex-col gap-2 overflow-y-auto pr-1">
-                {RECEITAS_MANUAIS.map((receita) => {
+                {receitasCriacaoDaSubAba(subAbaCriacao).map((receita) => {
                   const def = CATALOGO_ITENS[receita.resultadoId];
                   const status = podeFabricarReceita(inventario, receita, 1);
                   return (
@@ -359,7 +405,6 @@ export function MenuInventario({
                               const ingDef = CATALOGO_ITENS[ing.itemId];
                               const tem = contarItemNaMochila(inventario, ing.itemId);
                               const ok = tem >= ing.quantidade;
-                              const kgNec = (ing.quantidade * ingDef.peso).toFixed(1).replace('.', ',');
                               return (
                                 <span
                                   key={ing.itemId}
@@ -369,7 +414,7 @@ export function MenuInventario({
                                       : 'border-red-400/30 bg-red-500/10 text-red-200'
                                   }`}
                                 >
-                                  {kgNec}kg {ingDef.nome} ({tem}/{ing.quantidade})
+                                  {ing.quantidade} un. {ingDef.nome} ({tem}/{ing.quantidade})
                                 </span>
                               );
                             })}
@@ -583,10 +628,10 @@ export function MenuInventario({
                         Colocar forno no chão
                       </button>
                     )}
-                    {(defAtiva.id === 'forja_cobre' || defAtiva.id === 'forja_ferro' || defAtiva.id === 'mesa_artesanato' || defAtiva.id === 'bancada_culinaria') && onColocarForjaSlot && (
+                    {TIPOS_FORJA_COLOCAVEL.includes(defAtiva.id) && onColocarForjaSlot && (
                       <button
                         type="button"
-                        onClick={() => onColocarForjaSlot(idxDetalhe, defAtiva.id as 'forja_cobre' | 'forja_ferro' | 'mesa_artesanato' | 'bancada_culinaria')}
+                        onClick={() => onColocarForjaSlot(idxDetalhe, defAtiva.id as TipoForjaColocavel)}
                         className="rounded-md border border-orange-300/50 bg-orange-500/20 px-3 py-1.5 text-xs font-semibold text-orange-200 transition hover:bg-orange-500/30"
                       >
                         Colocar {defAtiva.nome} no chão
