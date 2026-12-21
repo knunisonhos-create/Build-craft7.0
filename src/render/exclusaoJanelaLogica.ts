@@ -21,3 +21,13 @@ export function chunkDentroExclusaoJanela(
   if (liberados.has(`${cx},${cz}`)) return false;
   return cx >= ex.cxMin && cx <= ex.cxMax && cz >= ex.czMin && cz <= ex.czMax;
 }
+
+/**
+ * Converte o centro guardado em userData.cx/cz de uma malha da janela inicial para
+ * coordenadas GLOBAIS de mundo. As malhas usam coordenadas globais e o grupo é deslocado
+ * por offsetCena, então userData = centro global + offsetCena (a origem da janela já está
+ * embutida no offset; somá-la de novo deslocava a busca e nenhum chunk era removido).
+ */
+export function centroGlobalChunkJanela(centroUserData: number, offsetCena: number): number {
+  return centroUserData - offsetCena;
+}

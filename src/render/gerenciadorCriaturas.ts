@@ -35,6 +35,13 @@ import {
   criarMoradoresVilaNivel1,
   type PapelMoradorVila,
 } from '../jogo/iaVilaLogica';
+import {
+  criarEstadoCaminhoAgente,
+  proximoWaypointAgente,
+  type ConsultaTilesPathfinder,
+  type EstadoCaminhoAgente,
+} from '../jogo/pathfinderTiles';
+import { criarMalhaEnxadaMao } from './criaturas/enxadaMao';
 
 export interface ResultadoAtaque {
   uid: number;
@@ -155,6 +162,8 @@ interface EntidadeAtiva {
   seguindoMestre: boolean;
   ultXSeguidor: number;
   ultZSeguidor: number;
+  /** Caminho A* por tiles até o destino atual (waypoints). */
+  caminho: EstadoCaminhoAgente;
 }
 
 function calcularRaioCorpo(def: DefinicaoCriatura): number {
@@ -343,6 +352,7 @@ export class GerenciadorCriaturas {
       seguindoMestre: false,
       ultXSeguidor: x,
       ultZSeguidor: z,
+      caminho: criarEstadoCaminhoAgente(),
     };
     this.entidades.push(entidade);
     return entidade;
@@ -1144,10 +1154,29 @@ export class GerenciadorCriaturas {
     ctx: ContextoAtualizacaoCriaturas,
     evitarAgua = true,
   ): number {
-    const dx = tx - e.x;
-    const dz = tz - e.z;
+    const distDestino = Math.hypot(tx - e.x, tz - e.z);
+    if (distDestino < 0.08) return 0;
+
+    // Pathfinding A* por tiles: segue a rota planejada desviando de casas, poço, árvores,
+    // rochas, água e desníveis em vez de andar em linha reta contra os obstáculos.
+    let alvoMovX = tx;
+    let alvoMovZ = tz;
+    if (!e.def.voa && distDestino > 1.1) {
+      const consulta = this.obterConsultaTiles(ctx, e, evitarAgua);
+      const wp = proximoWaypointAgente(e.caminho, e.x, e.z, tx, tz, ctx.tempo, consulta);
+      if (wp) {
+        alvoMovX = wp.x;
+        alvoMovZ = wp.z;
+      }
+    } else if (distDestino <= 1.1) {
+      e.caminho.pontos = [];
+      e.caminho.indice = 0;
+    }
+
+    const dx = alvoMovX - e.x;
+    const dz = alvoMovZ - e.z;
     const dist = Math.hypot(dx, dz);
-    if (dist < 0.08) return 0;
+    if (dist < 0.04) return distDestino;
 
     const dirX = dx / dist;
     const dirZ = dz / dist;
@@ -1182,7 +1211,48 @@ export class GerenciadorCriaturas {
       e.tempoDecisao = Math.min(e.tempoDecisao, 0.25);
     }
     e.yaw = aproximarAngulo(e.yaw, Math.atan2(dirX, dirZ), dt * 6.5);
-    return dist;
+    if (moveu < passo * 0.35 && !e.def.voa) {
+      // Bateu em algo: força recálculo da rota no próximo throttle
+      e.caminho.calculadoEm = Math.min(e.caminho.calculadoEm, ctx.tempo - 0.6);
+    }
+    return distDestino;
+  }
+
+  private readonly consultasTiles = new WeakMap<EntidadeAtiva, ConsultaTilesPathfinder>();
+
+  /** Consulta de tiles (obstáculos sólidos, água, desníveis) usada pelo A* de cada agente. */
+  private obterConsultaTiles(
+    ctx: ContextoAtualizacaoCriaturas,
+    e: EntidadeAtiva,
+    evitarAgua: boolean,
+  ): ConsultaTilesPathfinder {
+    const existente = this.consultasTiles.get(e) as (ConsultaTilesPathfinder & { evitarAgua: boolean }) | undefined;
+    if (existente && existente.evitarAgua === evitarAgua) return existente;
+    const raio = e.raioCorpo;
+    const altura = e.alturaCorpo;
+    const podeAgua = e.def.id === 'crocodilo';
+    void evitarAgua;
+    const nova: ConsultaTilesPathfinder & { evitarAgua: boolean } = {
+      evitarAgua,
+      bloqueado: (tx, tz) => {
+        const cx = tx + 0.5;
+        const cz = tz + 0.5;
+        const am = ctx.amostrarMundo(cx, cz);
+        if (!am) return true;
+        if (!podeAgua && am.ehAgua) return true;
+        if (ctx.resolverColisao) {
+          const [rx, rz] = ctx.resolverColisao(cx, cz, am.altura, altura, Math.min(0.42, raio));
+          if (Math.hypot(rx - cx, rz - cz) > 0.03) return true;
+        }
+        return false;
+      },
+      altura: (tx, tz) => {
+        const am = ctx.amostrarMundo(tx + 0.5, tz + 0.5);
+        return am ? am.altura : null;
+      },
+    };
+    this.consultasTiles.set(e, nova);
+    return nova;
   }
 
   private moverEmFuga(
@@ -1436,18 +1506,23 @@ export class GerenciadorCriaturas {
     e.modoAnim = 'fly';
   }
 
+  /**
+   * Enxada 3D do agricultor presa DIRETAMENTE na mão direita (joint handR), então acompanha
+   * 100% o braço em qualquer animação. O cabo atravessa a mão e a lâmina (a parte que vai
+   * na terra) fica na ponta, perpendicular ao cabo e apontando para baixo (-Y) durante o
+   * movimento de capinar.
+   */
   private anexarEnxada3D(e: EntidadeAtiva): void {
-    const grp = new THREE.Group();
-    const matCabo = new THREE.MeshStandardMaterial({ color: 0x7c4d25, roughness: 0.9, flatShading: true });
-    const matLamina = new THREE.MeshStandardMaterial({ color: 0x8e99a6, roughness: 0.65, metalness: 0.35, flatShading: true });
-    const cabo = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.05, 0.05), matCabo);
-    cabo.position.set(0, 0.2, 0);
-    const lamina = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.08, 0.06), matLamina);
-    lamina.position.set(0.11, 0.68, 0.05);
-    grp.add(cabo, lamina);
-    grp.position.set(-0.34, 0.72, 0.24);
-    grp.rotation.set(0.55, 0, -0.18);
-    e.inst.root.add(grp);
+    const grp = criarMalhaEnxadaMao();
+    const mao = e.inst.root.getObjectByName('handR');
+    if (mao) {
+      grp.position.set(0, -0.02, 0);
+      grp.rotation.set(0, 0, 0);
+      mao.add(grp);
+    } else {
+      grp.position.set(0.3, 0.78, 0.1);
+      e.inst.root.add(grp);
+    }
   }
 
   private criarCorda3D(): THREE.Mesh {

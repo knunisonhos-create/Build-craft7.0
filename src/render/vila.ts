@@ -14,6 +14,8 @@ import {
   NIVEL_VILA_INICIAL,
   escolherOrientacaoPortaLivre,
   gerarCelulasHorta4x7,
+  ANGULO_HORTA_VILA,
+  DIST_HORTA_CENTRO_VILA,
   type CelulaHorta,
 } from '../jogo/iaVilaLogica';
 
@@ -336,9 +338,9 @@ export class VilaHexagonal {
     }
 
     // 3. Horta retangular 4×7 em terra arada ao lado da vila (para os 2 agricultores)
-    const angHorta = 0.35 + Math.PI / numCasas; // entre a casa 0 (Loja) e a casa 1
-    this.hortaCentroX = centroX + Math.cos(angHorta) * 12.6;
-    this.hortaCentroZ = centroZ + Math.sin(angHorta) * 12.6;
+    const angHorta = ANGULO_HORTA_VILA; // entre a casa 0 (Loja) e a casa 1
+    this.hortaCentroX = centroX + Math.cos(angHorta) * DIST_HORTA_CENTRO_VILA;
+    this.hortaCentroZ = centroZ + Math.sin(angHorta) * DIST_HORTA_CENTRO_VILA;
     this.construirHorta4x7(this.hortaCentroX, this.hortaCentroZ, avaliarAltura, usarSombras);
 
     // 4. 4 lampiões / tochas ao redor da praça

@@ -29,6 +29,37 @@ export const MORADORES_VILA_NIVEL_1 = 10;
 export const HORTA_COLUNAS = 4;
 export const HORTA_LINHAS = 7;
 
+/** Distância do centro da horta 4×7 ao centro da vila (poço). */
+export const DIST_HORTA_CENTRO_VILA = 12.6;
+/** Ângulo da horta em relação ao centro da vila (entre a Loja e a casa 1). */
+export const ANGULO_HORTA_VILA = 0.35 + Math.PI / CASAS_VILA_NIVEL_1;
+
+/**
+ * Raio plano da vila: precisa cobrir a praça, as 5 casas e TODA a horta 4×7 (com estacas)
+ * mais uma margem plana generosa (~3 tiles), tudo nivelado na altura do poço.
+ */
+export const RAIO_PLANO_VILA = (() => {
+  const hx = Math.cos(ANGULO_HORTA_VILA) * DIST_HORTA_CENTRO_VILA;
+  const hz = Math.sin(ANGULO_HORTA_VILA) * DIST_HORTA_CENTRO_VILA;
+  const meiaX = HORTA_COLUNAS * 0.5 + 0.6;
+  const meiaZ = HORTA_LINHAS * 0.5 + 0.6;
+  let max = 14.0;
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      max = Math.max(max, Math.hypot(hx + sx * meiaX, hz + sz * meiaZ));
+    }
+  }
+  return Math.ceil((max + 3.0) * 2) / 2;
+})();
+
+/** Raio plano do acampamento inicial (fogueira, baú, cama e margem). */
+export const RAIO_PLANO_ACAMPAMENTO = 7.5;
+
+/** Encaixa uma altura na grade de lajes de 0.25 usada pela malha do terreno. */
+export function alturaNaLaje(altura: number): number {
+  return Math.max(0.25, Math.round(altura * 4) / 4);
+}
+
 export type PapelMoradorVila =
   | 'guarda'
   | 'vendedor'

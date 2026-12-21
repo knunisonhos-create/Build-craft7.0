@@ -92,7 +92,9 @@ import { SistemaProjeteisEImpactos } from './projeteis';
 import { GerenciadorProps } from './props';
 import { RecursosChao, type SubtipoRecursoChao } from './recursosChao';
 import { StreamingMundo, type TelemetriaStreaming } from './streamingMundo';
+import { centroGlobalChunkJanela } from './exclusaoJanelaLogica';
 import { VilaHexagonal } from './vila';
+import { RAIO_PLANO_VILA, RAIO_PLANO_ACAMPAMENTO, alturaNaLaje } from '../jogo/iaVilaLogica';
 import {
   ErroInicializacaoWebGL,
   OPCOES_CONTEXTO_WEBGL2,
@@ -2302,8 +2304,11 @@ export class EngineIlha {
         if (centroCenaX === undefined || centroCenaZ === undefined) continue;
         // userData guarda o centro do chunk em coordenadas de cena; streaming usa índices globais
         // centro local da janela (cxLocal·16 + 8) -> centro global = origem da janela + centro local
-        const centroGlobalX = centroCenaX - this.offsetCenaX + this.origemJanelaX;
-        const centroGlobalZ = centroCenaZ - this.offsetCenaZ + this.origemJanelaZ;
+        // userData.cx/cz = centro GLOBAL do chunk + offsetCena, então basta tirar o offset.
+        // (Somar origemJanelaX/Z deslocava a busca ~200 tiles e nenhum chunk da janela inicial
+        // era removido/liberado: o chão antigo, não aplanado, continuava desenhado.)
+        const centroGlobalX = centroGlobalChunkJanela(centroCenaX, this.offsetCenaX);
+        const centroGlobalZ = centroGlobalChunkJanela(centroCenaZ, this.offsetCenaZ);
         const meia = TAMANHO_CHUNK * 0.5;
         const pertoX = Math.max(centroGlobalX - meia, Math.min(zona.mundoX, centroGlobalX + meia));
         const pertoZ = Math.max(centroGlobalZ - meia, Math.min(zona.mundoZ, centroGlobalZ + meia));
@@ -2377,13 +2382,15 @@ export class EngineIlha {
     }
 
     // Aplana o terreno da vila (casas, praça, loja e horta 4×7) no streaming E no mapa inicial
-    const altVila = Math.max(0.5, this.amostrarMundoCriatura(melhorX, melhorZ)?.altura ?? 1.0);
+    // Altura do poço central, encaixada na laje (0.25) usada pela malha do terreno
+    const altVila = alturaNaLaje(Math.max(0.5, this.amostrarMundoCriatura(melhorX, melhorZ)?.altura ?? 1.0));
     const zonaVila = {
       mundoX: melhorX - this.offsetCenaX,
       mundoZ: melhorZ - this.offsetCenaZ,
       alturaAlvo: altVila,
-      raioPlano: 17.5,
-      raioTransicao: 6.5,
+      // Cobre praça, poço, as 5 casas (incl. Loja) e a horta 4×7 inteira com margem generosa
+      raioPlano: RAIO_PLANO_VILA,
+      raioTransicao: 7.0,
     };
     this.aplicarZonaAplanamentoGlobal(zonaVila);
 
@@ -2487,13 +2494,14 @@ export class EngineIlha {
     }
 
     // Aplana o terreno do acampamento inicial (spawn + fogueira + baú) para nunca haver buraco sob a fogueira
-    const altCamp = this.amostrarMundoCriatura(campX, campZ)?.altura ?? 1.0;
+    const altCamp = alturaNaLaje(this.amostrarMundoCriatura(campX, campZ)?.altura ?? 1.0);
     this.aplicarZonaAplanamentoGlobal({
       mundoX: campX - this.offsetCenaX,
       mundoZ: campZ - this.offsetCenaZ,
       alturaAlvo: Math.max(0.5, altCamp),
-      raioPlano: 6.8,
-      raioTransicao: 4.5,
+      // Cobre fogueira, terra batida, baú, cama/saco de dormir e margem plana ao redor
+      raioPlano: RAIO_PLANO_ACAMPAMENTO,
+      raioTransicao: 5.0,
     });
 
     this.acampamento.construir(
