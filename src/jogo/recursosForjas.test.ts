@@ -16,6 +16,7 @@ import {
   fabricarNaForja,
   jogadorPossuiMartelo,
   nodoReaparece,
+  obterInfoNodoColeta,
   obterInfoFerramenta,
   podeFabricarNaForja,
 } from './recursosForjasLogica';
@@ -132,4 +133,35 @@ test('regra estrita de regeneração: apenas moitas/arbustos reaparecem; rochas,
   assert.equal(nodoReaparece('arvore_nobre'), false);
   assert.equal(nodoReaparece('graveto'), false);
   assert.equal(nodoReaparece('pedregulho'), false);
+});
+
+function golpesParaDerrubar(tipo: Parameters<typeof avaliarColetaNodo>[0], machado: TipoItemId): number {
+  const vida = obterInfoNodoColeta(tipo)!.vidaMaxima;
+  const dano = avaliarColetaNodo(tipo, machado).danoAoNodo;
+  return Math.ceil(vida / dano);
+}
+
+test('árvore comum: 10 golpes com machado de pedra (10 madeiras), 7 com cobre e 5 com ferro', () => {
+  assert.equal(golpesParaDerrubar('arvore_temperada', 'machado_pedra'), 10);
+  assert.equal(golpesParaDerrubar('arvore_temperada', 'machado_cobre'), 7);
+  assert.equal(golpesParaDerrubar('arvore_temperada', 'machado_ferro'), 5);
+
+  const madeira = (m: TipoItemId) =>
+    calcularDropsColetaNodo('arvore_temperada', m).find((d) => d.itemId === 'madeira')!.quantidade;
+  assert.equal(madeira('machado_pedra'), 10);
+  assert.equal(madeira('machado_cobre'), 13);
+  assert.equal(madeira('machado_ferro'), 18);
+});
+
+test('árvore nobre: 10 golpes com cobre e 7 com ferro, com bom rendimento de madeira nobre', () => {
+  assert.equal(golpesParaDerrubar('arvore_nobre', 'machado_cobre'), 10);
+  assert.equal(golpesParaDerrubar('arvore_nobre', 'machado_ferro'), 7);
+  const nobre = (m: TipoItemId) =>
+    calcularDropsColetaNodo('arvore_nobre', m).find((d) => d.itemId === 'madeira_nobre')!.quantidade;
+  assert.equal(nobre('machado_cobre'), 10);
+  assert.equal(nobre('machado_ferro'), 14);
+});
+
+test('machado de pedra aguenta várias árvores completas (10 golpes cada)', () => {
+  assert.ok((CATALOGO_ITENS.machado_pedra.durabilidadeMax ?? 0) >= 80);
 });

@@ -437,7 +437,7 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     maxStack: 1,
     cor: '#8e908c',
     material: 'Pedra',
-    durabilidadeMax: 40,
+    durabilidadeMax: 100,
     aplicacoes: [
       { tipo: 'ataque', nivel: 4 },
       { tipo: 'coleta_madeira', nivel: 4 },

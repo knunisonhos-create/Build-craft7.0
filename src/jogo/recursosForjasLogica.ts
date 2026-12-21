@@ -138,6 +138,25 @@ export function nodoReaparece(tipo: TipoProp | 'graveto' | 'pedregulho'): boolea
   return tipo === 'arbusto' || tipo === 'arbusto_frutas' || tipo === 'arbusto_espinhos';
 }
 
+/**
+ * Dano por golpe de machado em árvores.
+ * Árvore comum (vida 70): pedra 7/golpe → 10 golpes; cobre 10/golpe → 7 golpes; ferro 14/golpe → 5 golpes.
+ * Árvore nobre (vida 70): cobre 7/golpe → 10 golpes; ferro 10/golpe → 7 golpes.
+ */
+export function calcularDanoMachadoArvore(tier: number, nobre: boolean): number {
+  if (nobre) return tier >= 3 ? 10 : 7;
+  if (tier >= 3) return 14;
+  if (tier >= 2) return 10;
+  return 7;
+}
+
+/** Madeira obtida ao derrubar uma árvore comum conforme o tier do machado. */
+export function obterRendimentoMadeiraArvore(tier: number): number {
+  if (tier >= 3) return 18;
+  if (tier >= 2) return 13;
+  return 10;
+}
+
 export function obterInfoNodoColeta(tipo: TipoProp): InfoNodoColeta | null {
   if (tipo === 'arvore_nobre') {
     return {
@@ -145,7 +164,7 @@ export function obterInfoNodoColeta(tipo: TipoProp): InfoNodoColeta | null {
       categoria: 'arvore_nobre',
       ferramentaEsperada: 'machado',
       tierMinimo: 2,
-      vidaMaxima: 4,
+      vidaMaxima: 70,
       reaparece: false,
       dica: 'Requer machado de cobre ou ferro (Tier 2+)',
     };
@@ -156,7 +175,7 @@ export function obterInfoNodoColeta(tipo: TipoProp): InfoNodoColeta | null {
       categoria: 'arvore',
       ferramentaEsperada: 'machado',
       tierMinimo: 1,
-      vidaMaxima: 3,
+      vidaMaxima: 70,
       reaparece: false,
       dica: 'Use um machado para derrubar',
     };
@@ -298,7 +317,7 @@ export function avaliarColetaNodo(
       permitido: true,
       danoJogador: 0,
       multiplicador: f.multiplicador,
-      danoAoNodo: f.tier >= 3 ? 2 : 1,
+      danoAoNodo: calcularDanoMachadoArvore(f.tier, info.categoria === 'arvore_nobre'),
     };
   }
 
@@ -347,7 +366,7 @@ export function calcularDropsColetaNodo(
   switch (info.categoria) {
     case 'arvore': {
       const drops: DropColeta[] = [
-        { itemId: 'madeira', quantidade: 3 * mult },
+        { itemId: 'madeira', quantidade: obterRendimentoMadeiraArvore(f.tipo === 'machado' ? f.tier : 1) },
         { itemId: 'muda_arvore', quantidade: 1 },
       ];
       if (sementeAleatoria < 0.45) {
@@ -355,13 +374,15 @@ export function calcularDropsColetaNodo(
       }
       return drops;
     }
-    case 'arvore_nobre':
+    case 'arvore_nobre': {
+      const tierNobre = f.tipo === 'machado' ? Math.max(2, f.tier) : 2;
       return [
-        { itemId: 'madeira_nobre', quantidade: 2 * mult },
-        { itemId: 'madeira', quantidade: 2 * mult },
+        { itemId: 'madeira_nobre', quantidade: tierNobre >= 3 ? 14 : 10 },
+        { itemId: 'madeira', quantidade: tierNobre >= 3 ? 5 : 3 },
         { itemId: 'resina', quantidade: mult },
         { itemId: 'muda_arvore', quantidade: 1 },
       ];
+    }
     case 'rocha': {
       const drops: DropColeta[] = [
         { itemId: 'pedra', quantidade: 3 * mult },

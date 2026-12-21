@@ -5,6 +5,7 @@
  */
 
 import { inscreverConfigAudio, obterConfigAudio } from './configAudio';
+import { chuvaProcedural } from './chuvaProcedural';
 
 export type IdTrilhaAmbiente =
   | 'floresta_dia'
@@ -153,8 +154,9 @@ export function resolverMixAmbiente(ctx: ContextoAmbienteAudio): MixAlvoAmbiente
     pesoPrincipal = 0.82;
   }
 
-  // Quando chove, reduz levemente a trilha principal para a chuva respirar com naturalidade
-  const fatorDuckChuva = 1 - chuva * 0.34;
+  // Quando chove, abaixa a trilha principal para a chuva respirar; trilhas noturnas (grilos/insetos
+  // da selva) são abafadas com mais força para não soar como "grilos misturados com a chuva".
+  const fatorDuckChuva = 1 - chuva * (principal === 'noite_selva' ? 0.62 : 0.38);
   return {
     principal,
     pesoPrincipal: pesoPrincipal * fatorDuckChuva,
@@ -196,6 +198,7 @@ class GerenciadorTrilhasAmbiente {
     this.abaOculta = typeof document !== 'undefined' ? document.hidden : false;
     document.addEventListener('visibilitychange', this.onVisibilityChange);
     this.registrarUnlockGestos();
+    chuvaProcedural.iniciar();
 
     this.recalcularAlvos();
 
@@ -266,11 +269,9 @@ class GerenciadorTrilhasAmbiente {
     const principal = this.garantirCanal(mix.principal);
     principal.volAlvo = Math.max(0, Math.min(1, fatorGlobal * mix.pesoPrincipal * GANHO_BASE_TRILHA[mix.principal]));
 
-    // Ativa camada de chuva apenas quando houver chuva (ou mantém se já carregada para fade-out suave)
-    if (mix.pesoChuva > 0.005 || this.canais.has('chuva_leve')) {
-      const chuva = this.garantirCanal('chuva_leve');
-      chuva.volAlvo = Math.max(0, Math.min(1, fatorGlobal * mix.pesoChuva * GANHO_BASE_TRILHA.chuva_leve));
-    }
+    // Camada de chuva: gerador procedural suave (o MP3 de chuva de 64 kb/s chiava como grilos/metal).
+    // O MP3 'chuva_leve' não é mais reproduzido; se existir um canal antigo, ele fica em silêncio.
+    chuvaProcedural.definirPeso(fatorGlobal > 0 ? mix.pesoChuva : 0);
 
     if (this.desbloqueado && !this.abaOculta) {
       this.canais.forEach((c) => {
@@ -331,6 +332,7 @@ class GerenciadorTrilhasAmbiente {
       c.el.src = '';
     });
     this.canais.clear();
+    chuvaProcedural.dispose();
     this.iniciado = false;
   }
 }
