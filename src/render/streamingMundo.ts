@@ -13,6 +13,8 @@
  * - Telemetria agregada em tempo real (histograma Δ, contagens de filtros, tempos/etapa)
  */
 
+import { anexarAtributosTransicao } from './atributosTransicao';
+import { chunkDentroExclusaoJanela } from './exclusaoJanelaLogica';
 import * as THREE from 'three';
 import { LISTA_BIOMAS } from '../dados/biomas';
 import { LISTA_TILES } from '../dados/tiles';
@@ -201,6 +203,11 @@ export class StreamingMundo {
 
   // Caixa de exclusão opcional (usada quando a janela inicial fixa já desenha os chunks centrais)
   private caixaExclusao: { cxMin: number; cxMax: number; czMin: number; czMax: number } | null = null;
+  /**
+   * Chunks da janela inicial cuja malha fixa foi removida (ex.: zona aplanada da vila/acampamento).
+   * Esses chunks passam a ser desenhados pelo streaming (versão regenerada/aplanada).
+   */
+  private readonly chunksLiberadosJanela = new Set<string>();
 
   // Telemetria rolante dos chunks carregados/gerados
   private amostrasTempo = 0;
@@ -353,6 +360,7 @@ export class StreamingMundo {
     this.offsetMundoX = offsetCenaX;
     this.offsetMundoZ = offsetCenaZ;
     this.caixaExclusao = caixaExclusao;
+    this.chunksLiberadosJanela.clear();
     this.grupo.position.set(offsetCenaX, 0, offsetCenaZ);
 
     if (mudouSeed) {
@@ -427,7 +435,24 @@ export class StreamingMundo {
     this.versaoChunks++;
   }
 
-  definirParametrosStreaming(raioRenderChunks: number, uploadsPorFrame: number, usarSombras: boolean): void {
+  /**
+   * Libera um chunk da janela inicial fixa para o streaming: usado quando a malha original
+   * desse chunk foi removida (aplanamento da vila/acampamento). Sem isso o chunk ficava sem
+   * chão, pois a janela inicial não o desenha mais e a caixa de exclusão impedia o streaming.
+   */
+  liberarChunkJanelaInicial(cx: number, cz: number): void {
+    const chave = chaveChunk(cx, cz);
+    if (this.chunksLiberadosJanela.has(chave)) return;
+    this.chunksLiberadosJanela.add(chave);
+    this.versaoChunks++;
+  }
+
+  /** Indica se o streaming é responsável por desenhar o chunk (fora da janela inicial ou liberado). */
+  chunkDesenhadoPeloStreaming(cx: number, cz: number): boolean {
+    return !this.dentroExclusao(cx, cz);
+  }
+
+    definirParametrosStreaming(raioRenderChunks: number, uploadsPorFrame: number, usarSombras: boolean): void {
     this.raioRender = Math.max(4, Math.min(14, Math.round(raioRenderChunks)));
     this.uploadsPorFrame = Math.max(1, Math.min(8, Math.round(uploadsPorFrame)));
     this.usarSombras = usarSombras;
@@ -651,8 +676,7 @@ export class StreamingMundo {
 
   private dentroExclusao(cx: number, cz: number): boolean {
     const ex = this.caixaExclusao;
-    if (!ex) return false;
-    return cx >= ex.cxMin && cx <= ex.cxMax && cz >= ex.czMin && cz <= ex.czMax;
+    return chunkDentroExclusaoJanela(ex, cx, cz, this.chunksLiberadosJanela);
   }
 
   /**
@@ -940,6 +964,7 @@ export class StreamingMundo {
         geo.setAttribute('normal', new THREE.BufferAttribute(c.normals, 3));
         geo.setAttribute('uv', new THREE.BufferAttribute(c.uvs, 2));
         geo.setAttribute('color', new THREE.BufferAttribute(c.colors, 3));
+      anexarAtributosTransicao(geo, c);
         geo.setIndex(new THREE.BufferAttribute(c.indices, 1));
         const x0 = c.cx * TAMANHO_CHUNK;
         const z0 = c.cz * TAMANHO_CHUNK;

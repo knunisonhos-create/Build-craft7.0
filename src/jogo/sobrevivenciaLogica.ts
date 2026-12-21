@@ -100,6 +100,13 @@ export interface MarcadorMapa {
   mundoZ: number;
 }
 
+/**
+ * Raio de visão (em tiles) que revela o mapa ao redor do jogador.
+ * Antes era 22 tiles; dobrado para 44 tiles a pedido do jogador.
+ */
+export const RAIO_REVELACAO_MAPA_BASE = 22;
+export const RAIO_REVELACAO_MAPA = RAIO_REVELACAO_MAPA_BASE * 2;
+
 /** Tamanho em tiles de cada célula de névoa de guerra explorada (4×4 tiles). */
 export const TAMANHO_CELULA_NEVOA = 4;
 
@@ -114,7 +121,7 @@ export function revelarAreaExplorada(
   exploradas: Set<string>,
   mundoX: number,
   mundoZ: number,
-  raioTiles = 22,
+  raioTiles = RAIO_REVELACAO_MAPA,
 ): boolean {
   const rCel = Math.ceil(raioTiles / TAMANHO_CELULA_NEVOA);
   const cx0 = Math.floor(mundoX / TAMANHO_CELULA_NEVOA);

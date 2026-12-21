@@ -2184,6 +2184,7 @@ export default function App() {
             onFechar={() => setMapaExpandidoAberto(false)}
             rgba={mapa?.minimapRgba ?? null}
             tamanhoMapa={mapa?.tamanho ?? 128}
+            resolverChunk={resolverChunkMinimap}
             jogadorMundoX={posJogadorMapa.x}
             jogadorMundoZ={posJogadorMapa.z}
             jogadorYaw={posJogadorMapa.yaw}

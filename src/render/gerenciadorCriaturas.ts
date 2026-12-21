@@ -83,6 +83,14 @@ export interface ContextoAtualizacaoCriaturas {
   emitirParticulasSementes?: (x: number, y: number, z: number) => void;
 }
 
+/** Raio do passeio pelo lado de fora da vila (fora das casas ~10.8, cerca 12.2 e da horta ~16.9). */
+export function raioPerimetroExternoVila(raioVila: number): number {
+  return Math.max(18.5, raioVila + 5.0);
+}
+
+const DIST_VACA_COMECAR_SEGUIR = 2.45;
+const DIST_VACA_PARAR_SEGUIR = 2.05;
+
 interface EntidadeAtiva {
   uid: number;
   def: DefinicaoCriatura;
@@ -143,6 +151,10 @@ interface EntidadeAtiva {
   hortaCelulaIdx: number;
   tempoTrabalhoVila: number;
   anguloPasseioVila: number;
+  /** Vaca na corda: está caminhando para alcançar o condutor (histerese anti-tremor). */
+  seguindoMestre: boolean;
+  ultXSeguidor: number;
+  ultZSeguidor: number;
 }
 
 function calcularRaioCorpo(def: DefinicaoCriatura): number {
@@ -328,6 +340,9 @@ export class GerenciadorCriaturas {
       hortaCelulaIdx: 0,
       tempoTrabalhoVila: 0,
       anguloPasseioVila: yaw,
+      seguindoMestre: false,
+      ultXSeguidor: x,
+      ultZSeguidor: z,
     };
     this.entidades.push(entidade);
     return entidade;
@@ -1060,6 +1075,8 @@ export class GerenciadorCriaturas {
       for (let j = i + 1; j < n; j++) {
         const b = this.entidades[j];
         if (b.def.voa && b.voando) continue;
+        // Animal preso pela corda/seguindo seu dono não é empurrado por ele (evita tremor)
+        if (a.mestreUid === b.uid || b.mestreUid === a.uid) continue;
 
         const dx = b.x - a.x;
         const dz = b.z - a.z;
@@ -1463,15 +1480,44 @@ export class GerenciadorCriaturas {
           e.modoAnim = 'idle';
           return;
         }
-        const distAlvo = e.def.id === 'galinha' ? 1.35 : 2.05;
+        if (e.def.id !== 'galinha') {
+          // Vaca na corda: segue o condutor com zona morta (histerese) e velocidade amortecida,
+          // sem oscilar/tremer; anda com a animação normal de caminhada enquanto se move.
+          const dxM = mestre.x - e.x;
+          const dzM = mestre.z - e.z;
+          const angM = Math.atan2(dxM, dzM);
+          const d = Math.hypot(dxM, dzM);
+          if (!e.seguindoMestre && d > DIST_VACA_COMECAR_SEGUIR) e.seguindoMestre = true;
+          let moveu = 0;
+          if (e.seguindoMestre) {
+            if (d <= DIST_VACA_PARAR_SEGUIR) {
+              e.seguindoMestre = false;
+            } else {
+              // Ponto desejado atrás do condutor, a ~2.1 unidades
+              const alvoX = mestre.x - (dxM / Math.max(d, 1e-4)) * 2.1;
+              const alvoZ = mestre.z - (dzM / Math.max(d, 1e-4)) * 2.1;
+              const velDesejada = Math.min(e.def.velocidade * 1.35, Math.max(0.6, (d - 2.1) * 2.2));
+              moveu = this.moverEmDirecao(e, alvoX, alvoZ, velDesejada, dt, ctx);
+            }
+          }
+          const desloc = Math.hypot(e.x - e.ultXSeguidor, e.z - e.ultZSeguidor);
+          e.ultXSeguidor = e.x;
+          e.ultZSeguidor = e.z;
+          const andando = e.seguindoMestre && desloc > dt * 0.25;
+          e.yaw = aproximarAngulo(e.yaw, angM, dt * (andando ? 4.0 : 2.5));
+          e.modoAnim = andando ? 'walk' : 'idle';
+          void moveu;
+        } else {
         const d = Math.hypot(mestre.x - e.x, mestre.z - e.z);
+        const distAlvo = 1.35;
         if (d > distAlvo) {
           this.moverEmDirecao(e, mestre.x, mestre.z, e.def.velocidade * 1.25, dt, ctx);
           e.modoAnim = 'walk';
         } else {
           const angM = Math.atan2(mestre.x - e.x, mestre.z - e.z);
           e.yaw = aproximarAngulo(e.yaw, angM, dt * 3.0);
-          e.modoAnim = e.def.id === 'galinha' && mestre.modoAnim === 'atk' ? 'atk' : 'idle';
+          e.modoAnim = mestre.modoAnim === 'semear' ? 'idle' : 'idle';
+        }
         }
         if (e.cordaMesh) {
           e.cordaMesh.visible = true;
@@ -1607,7 +1653,7 @@ export class GerenciadorCriaturas {
     if (e.papelVila === 'capinador') {
       if (e.tempoTrabalhoVila > 0) {
         e.tempoTrabalhoVila -= dt;
-        e.modoAnim = 'atk';
+        e.modoAnim = 'capinar';
         if (e.tempoTrabalhoVila <= 0 && e.tufoAlvoId !== undefined) {
           ctx.arrancarGramaNaVila?.(e.tufoAlvoId);
           e.tufoAlvoId = undefined;
@@ -1636,7 +1682,7 @@ export class GerenciadorCriaturas {
         e.modoAnim = 'walk';
       } else if (e.tufoAlvoId !== undefined) {
         e.tempoTrabalhoVila = 0.9;
-        e.modoAnim = 'atk';
+        e.modoAnim = 'capinar';
       } else {
         e.modoAnim = 'idle';
       }
@@ -1648,7 +1694,7 @@ export class GerenciadorCriaturas {
       const cel = celulas[e.hortaCelulaIdx % celulas.length];
       if (e.tempoTrabalhoVila > 0) {
         e.tempoTrabalhoVila -= dt;
-        e.modoAnim = 'atk';
+        e.modoAnim = 'enxada';
         if (e.tempoTrabalhoVila <= 0) {
           e.hortaCelulaIdx = (e.hortaCelulaIdx + 1) % celulas.length;
         }
@@ -1660,14 +1706,15 @@ export class GerenciadorCriaturas {
         e.modoAnim = 'walk';
       } else {
         e.tempoTrabalhoVila = 1.6 + Math.random() * 0.9;
-        e.modoAnim = 'atk';
+        e.modoAnim = 'enxada';
       }
       return;
     }
 
     if (e.papelVila === 'condutor_animal') {
-      e.anguloPasseioVila += dt * 0.14;
-      const raioPasseio = 11.0;
+      e.anguloPasseioVila += dt * 0.11;
+      // Passeio com a vaca pelo lado de fora da vila (fora das casas, da cerca e da horta)
+      const raioPasseio = raioPerimetroExternoVila(ctx.vila.raio);
       const tx = ctx.vila.centroX + Math.cos(e.anguloPasseioVila) * raioPasseio;
       const tz = ctx.vila.centroZ + Math.sin(e.anguloPasseioVila) * raioPasseio;
       this.moverEmDirecao(e, tx, tz, e.def.velocidade * 0.85, dt, ctx);
@@ -1678,7 +1725,7 @@ export class GerenciadorCriaturas {
     if (e.papelVila === 'cuidador_galinhas') {
       if (e.tempoTrabalhoVila > 0) {
         e.tempoTrabalhoVila -= dt;
-        e.modoAnim = 'atk';
+        e.modoAnim = 'semear';
         return;
       }
       e.tempoDecisao -= dt;
@@ -1693,11 +1740,13 @@ export class GerenciadorCriaturas {
           e.y + 0.85,
           e.z + Math.cos(e.yaw) * 0.7,
         );
-        const ang = Math.random() * Math.PI * 2;
-        e.alvoX = ctx.vila.centroX + Math.cos(ang) * (3.0 + Math.random() * 5.0);
-        e.alvoZ = ctx.vila.centroZ + Math.sin(ang) * (3.0 + Math.random() * 5.0);
+        // Volta pelo lado de fora da vila (fora do anel de casas, cerca e horta)
+        e.anguloPasseioVila += 0.55 + Math.random() * 0.25;
+        const raioFora = raioPerimetroExternoVila(ctx.vila.raio);
+        e.alvoX = ctx.vila.centroX + Math.cos(e.anguloPasseioVila) * raioFora;
+        e.alvoZ = ctx.vila.centroZ + Math.sin(e.anguloPasseioVila) * raioFora;
         e.tempoDecisao = 3.5 + Math.random() * 2.5;
-        e.modoAnim = 'atk';
+        e.modoAnim = 'semear';
       }
       return;
     }

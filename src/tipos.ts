@@ -447,6 +447,14 @@ export interface BufferChunkTerreno {
   uvs: Float32Array;
   colors: Float32Array;
   indices: Uint32Array;
+  /** Transições suaves entre terrenos: coordenada local (0..1) do vértice no tile. */
+  transLocal?: Float32Array;
+  /** 1 quando o vértice pertence a uma face superior do terreno. */
+  transTopo?: Float32Array;
+  /** Máscara de lados com vizinho de outra família de terreno. */
+  transLados?: Float32Array;
+  /** Retângulos UV (4 lados × 4) da textura do vizinho de cada lado. */
+  transViz?: Float32Array;
   minY: number;
   maxY: number;
 }

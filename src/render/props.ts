@@ -8,6 +8,8 @@
  */
 
 import * as THREE from 'three';
+import { TILES } from '../dados/tiles';
+import { gerarFacesBlocoTile } from './texturasBlocos';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { LotePropInstancias, TipoProp } from '../tipos';
 import {
@@ -18,6 +20,78 @@ import {
   criarTexturaJuncoSprite,
   type UniformsVentoSprite,
 } from './spritesVegetacao';
+
+
+const TIPOS_PROP_ROCHA: ReadonlySet<string> = new Set([
+  'pedra',
+  'pedra_grande',
+  'rocha_grande',
+  'mesa_rocha',
+  'veio_minerio',
+  'veio_carvao',
+  'veio_cobre',
+  'veio_ferro',
+  'veio_prata',
+  'veio_ouro',
+]);
+
+/**
+ * Textura rica de rocha (a mesma textura "stone"/veios usada nos tiles de rocha do chão),
+ * em tons claros para ser tingida pela cor de instância de cada bioma.
+ */
+function criarTexturaRochaProps(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const base = TILES['afloramento_rochoso'] ?? TILES['rocha_com_veios'];
+  if (!base) return null;
+  const { topo } = gerarFacesBlocoTile({ ...base, cor: '#d9d9d9', corLateralFinal: '#cfcfcf' } as typeof base, 64);
+  const tex = new THREE.CanvasTexture(topo);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestMipmapLinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** Material de rocha com projeção triplanar (a textura cobre bem todas as faces da pedra 3D). */
+function criarMaterialRochaTexturizada(tex: THREE.CanvasTexture | null): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({
+    color: '#ffffff',
+    map: tex ?? undefined,
+    vertexColors: true,
+    roughness: 1.0,
+    metalness: 0.0,
+    envMapIntensity: 0.55,
+    flatShading: true,
+  });
+  if (!tex) return mat;
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vPosRocha;\nvarying vec3 vNormRocha;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPosRocha = position;\nvNormRocha = normal;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vPosRocha;\nvarying vec3 vNormRocha;')
+      .replace(
+        '#include <map_fragment>',
+        /* glsl */ `
+        #ifdef USE_MAP
+          vec3 nRocha = abs(normalize(vNormRocha));
+          nRocha = pow(nRocha, vec3(4.0));
+          nRocha /= max(0.0001, nRocha.x + nRocha.y + nRocha.z);
+          float escRocha = 1.15;
+          vec4 cx = texture2D(map, vPosRocha.zy * escRocha);
+          vec4 cy = texture2D(map, vPosRocha.xz * escRocha);
+          vec4 cz = texture2D(map, vPosRocha.xy * escRocha);
+          vec4 sampledDiffuseColor = cx * nRocha.x + cy * nRocha.y + cz * nRocha.z;
+          diffuseColor *= sampledDiffuseColor;
+        #endif
+        `,
+      );
+  };
+  mat.customProgramCacheKey = () => 'prop-rocha-triplanar-v1';
+  return mat;
+}
 
 interface ModeloProp {
   /** Geometria rígida (tronco, pedra, ruína, haste) com cor fixa em vertex colors. */
@@ -777,6 +851,8 @@ export class GerenciadorProps {
   readonly grupo = new THREE.Group();
   private readonly modelos: Record<TipoProp, ModeloProp>;
   private readonly matRigido: THREE.MeshStandardMaterial;
+  private readonly matRocha: THREE.MeshStandardMaterial;
+  private readonly texRocha: THREE.CanvasTexture | null;
   private readonly matRigidoArvore: THREE.MeshStandardMaterial;
   private readonly texCasca: THREE.CanvasTexture | null;
   private readonly texFolhas: THREE.CanvasTexture | null;
@@ -845,6 +921,8 @@ export class GerenciadorProps {
       emissiveIntensity: 0.26,
       flatShading: true,
     });
+    this.texRocha = criarTexturaRochaProps();
+    this.matRocha = criarMaterialRochaTexturizada(this.texRocha);
     this.texCasca = criarTexturaCascaVertical();
     this.texFolhas = criarTexturaFolhas();
     this.matRigidoArvore = new THREE.MeshStandardMaterial({
@@ -932,7 +1010,7 @@ export class GerenciadorProps {
       if (mod.rigido) {
         criarInst(
           mod.rigido,
-          mod.ehCristal ? this.matCristal : mod.ehFruta ? this.matFruta : ehArvore ? this.matRigidoArvore : this.matRigido,
+          mod.ehCristal ? this.matCristal : mod.ehFruta ? this.matFruta : ehArvore ? this.matRigidoArvore : TIPOS_PROP_ROCHA.has(lote.tipo) ? this.matRocha : this.matRigido,
           Boolean(mod.tingirRigido),
           false,
         );
@@ -1046,7 +1124,7 @@ export class GerenciadorProps {
       if (mod.rigido) {
         criarInst(
           mod.rigido,
-          mod.ehCristal ? this.matCristal : mod.ehFruta ? this.matFruta : ehArvore ? this.matRigidoArvore : this.matRigido,
+          mod.ehCristal ? this.matCristal : mod.ehFruta ? this.matFruta : ehArvore ? this.matRigidoArvore : TIPOS_PROP_ROCHA.has(lote.tipo) ? this.matRocha : this.matRigido,
           Boolean(mod.tingirRigido),
           false,
         );
@@ -1071,6 +1149,8 @@ export class GerenciadorProps {
     for (const m of this.spriteMats) m.dispose();
     for (const t of this.spriteTexs) t.dispose();
     this.matRigido.dispose();
+    this.matRocha.dispose();
+    this.texRocha?.dispose();
     this.matRigidoArvore.dispose();
     this.texCasca?.dispose();
     this.texFolhas?.dispose();

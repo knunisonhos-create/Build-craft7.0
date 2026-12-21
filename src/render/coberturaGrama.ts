@@ -227,6 +227,8 @@ export class CoberturaGrama {
   private readonly geoBase: THREE.BufferGeometry;
   private meshes: THREE.InstancedMesh[] = [];
   private tufos = new Map<number, TufoGramaColetavel>();
+  /** Áreas (coordenadas de cena) onde o mato não pode nascer, ex.: horta 4×7 da vila. */
+  private areasSemGrama: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }> = [];
   private tufosPorChunk = new Map<string, number[]>();
   private coletadosChunk = new Set<string>();
   private nextId = 1;
@@ -249,6 +251,40 @@ export class CoberturaGrama {
     );
     const passoUv = 1 / ATLAS_GRAMA_COLS;
     this.geoBase = criarGeometriaSpriteCruzado(0.72, 0.58, 0, 0, passoUv, passoUv);
+  }
+
+
+  private estaEmAreaSemGrama(x: number, z: number): boolean {
+    for (let i = 0; i < this.areasSemGrama.length; i++) {
+      const a = this.areasSemGrama[i];
+      if (x >= a.minX && x <= a.maxX && z >= a.minZ && z <= a.maxZ) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Registra uma área retangular (coordenadas de cena) onde o mato não nasce mais
+   * e remove os tufos já existentes dentro dela (ex.: horta 4×7 da vila).
+   */
+  registrarAreaSemGrama(minX: number, maxX: number, minZ: number, maxZ: number): number {
+    this.areasSemGrama.push({ minX, maxX, minZ, maxZ });
+    let removidos = 0;
+    for (const t of this.tufos.values()) {
+      if (t.coletado) continue;
+      if (t.x >= minX && t.x <= maxX && t.z >= minZ && t.z <= maxZ) {
+        this.coletarGrama(t.id);
+        removidos++;
+      }
+    }
+    return removidos;
+  }
+
+  contarTufosVivosNaArea(minX: number, maxX: number, minZ: number, maxZ: number): number {
+    let n = 0;
+    for (const t of this.tufos.values()) {
+      if (!t.coletado && t.x >= minX && t.x <= maxX && t.z >= minZ && t.z <= maxZ) n++;
+    }
+    return n;
   }
 
   limpar(): void {
@@ -374,6 +410,7 @@ export class CoberturaGrama {
 
               const lx = clamp(0.18 + hash2D(tx + q * 31, tz + 3, seedNum ^ 101) * 0.64, 0.1, 0.9);
               const lz = clamp(0.18 + hash2D(tx + 7, tz + q * 37, seedNum ^ 211) * 0.64, 0.1, 0.9);
+              if (this.estaEmAreaSemGrama(tx - metade + lx, tz - metade + lz)) continue;
               const y = Math.max(ALTURA_AGUA_MAR, avaliarAlturaNaSuperficie(geoP, lx, lz)) - (0.04 + span * 0.32);
               if (y < minY) minY = y;
               if (y > maxY) maxY = y;
@@ -602,6 +639,7 @@ export class CoberturaGrama {
 
           const ox = clamp(0.18 + hash2D(gx + q * 31, gz + 3, seedNum ^ 101) * 0.64, 0.1, 0.9);
           const oz = clamp(0.18 + hash2D(gx + 7, gz + q * 37, seedNum ^ 211) * 0.64, 0.1, 0.9);
+          if (this.estaEmAreaSemGrama(gx + ox + offsetX, gz + oz + offsetZ)) continue;
           const y = Math.max(ALTURA_AGUA_MAR, avaliarAlturaNaSuperficie(geoP, ox, oz)) - (0.04 + span * 0.32);
           if (y < minY) minY = y;
           if (y > maxY) maxY = y;

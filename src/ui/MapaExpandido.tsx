@@ -5,6 +5,9 @@ import {
   type CategoriaMarcadorMapa,
   type MarcadorMapa,
 } from '../jogo/sobrevivenciaLogica';
+import { TAMANHO_CHUNK } from '../tipos';
+import { chunksVisiveisMapa } from './mapaTerrenoLogica';
+import type { ResolverChunkMinimap } from './Minimapa';
 
 export interface MapaExpandidoProps {
   aberto: boolean;
@@ -17,6 +20,8 @@ export interface MapaExpandidoProps {
   acampamento?: { mundoX: number; mundoZ: number } | null;
   vila?: { mundoX: number; mundoZ: number } | null;
   celulasExploradas: Set<string>;
+  /** Mesmo resolvedor de chunks do minimapa: devolve o terreno real (tiles) de cada chunk 16×16. */
+  resolverChunk?: ResolverChunkMinimap;
   marcadores: MarcadorMapa[];
   onAdicionarMarcador: (m: Omit<MarcadorMapa, 'id'>) => void;
   onRemoverMarcador: (id: string) => void;
@@ -41,12 +46,16 @@ export function MapaExpandido({
   acampamento,
   vila,
   celulasExploradas,
+  resolverChunk,
   marcadores,
   onAdicionarMarcador,
   onRemoverMarcador,
 }: MapaExpandidoProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const offscreenRef = useRef<HTMLCanvasElement | null>(null);
+  const cacheChunksRef = useRef<Map<string, { canvas: HTMLCanvasElement; provisorio: boolean; quadro: number }>>(new Map());
+  const quadroRef = useRef(0);
+  const bufChunkRef = useRef<Uint8ClampedArray>(new Uint8ClampedArray(TAMANHO_CHUNK * TAMANHO_CHUNK * 4));
 
   const [zoom, setZoom] = useState(1.8);
   const [centroX, setCentroX] = useState(jogadorMundoX);
@@ -83,6 +92,37 @@ export function MapaExpandido({
     offscreenRef.current = off;
   }, [rgba, tamanhoMapa]);
 
+  const obterChunkCanvasMapa = (cx: number, cz: number, quadro: number): HTMLCanvasElement | null => {
+    if (!resolverChunk) return null;
+    const cache = cacheChunksRef.current;
+    const chave = `${cx},${cz}`;
+    const existente = cache.get(chave);
+    // Chunks provisórios (prévia macro) são reamostrados no máximo uma vez por quadro novo
+    if (existente && (!existente.provisorio || existente.quadro === quadro || quadro - existente.quadro < 8)) {
+      return existente.canvas;
+    }
+    const buf = bufChunkRef.current;
+    const res = resolverChunk(cx, cz, buf);
+    if (!res.ok) return existente ? existente.canvas : null;
+    const canvasChunk = existente ? existente.canvas : document.createElement('canvas');
+    if (!existente) {
+      canvasChunk.width = TAMANHO_CHUNK;
+      canvasChunk.height = TAMANHO_CHUNK;
+    }
+    const cctx = canvasChunk.getContext('2d');
+    if (!cctx) return null;
+    const img = cctx.createImageData(TAMANHO_CHUNK, TAMANHO_CHUNK);
+    img.data.set(buf);
+    cctx.putImageData(img, 0, 0);
+    cache.set(chave, { canvas: canvasChunk, provisorio: res.provisorio, quadro });
+    while (cache.size > 600) {
+      const oldest = cache.keys().next().value;
+      if (oldest === undefined) break;
+      cache.delete(oldest);
+    }
+    return canvasChunk;
+  };
+
   const desenhar = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -99,35 +139,63 @@ export function MapaExpandido({
     const mundoParaTelaX = (mx: number) => w * 0.5 + (mx - centroX) * pxPorTile;
     const mundoParaTelaY = (mz: number) => h * 0.5 + (mz - centroZ) * pxPorTile;
 
-    // 1. Apenas células exploradas visíveis (Névoa de Guerra)
-    const off = offscreenRef.current;
+    // 1. Terreno real por chunks (mesmas cores e coordenadas globais do minimapa),
+    //    recortado pela névoa de guerra: só células exploradas aparecem.
     ctx.save();
     ctx.imageSmoothingEnabled = false;
     const tamCelPx = TAMANHO_CELULA_NEVOA * pxPorTile;
+    quadroRef.current++;
+    const quadro = quadroRef.current;
 
-    for (const chave of celulasExploradas) {
-      const sep = chave.indexOf(',');
-      if (sep < 0) continue;
-      const cx = Number(chave.slice(0, sep));
-      const cz = Number(chave.slice(sep + 1));
-      const wx0 = cx * TAMANHO_CELULA_NEVOA;
-      const wz0 = cz * TAMANHO_CELULA_NEVOA;
-      const sx = mundoParaTelaX(wx0);
-      const sy = mundoParaTelaY(wz0);
-      if (sx + tamCelPx < -2 || sx > w + 2 || sy + tamCelPx < -2 || sy > h + 2) continue;
-
-      if (off) {
-        const tx0 = Math.floor(wx0 + metadeMapa);
-        const tz0 = Math.floor(wz0 + metadeMapa);
-        if (tx0 >= 0 && tz0 >= 0 && tx0 < tamanhoMapa && tz0 < tamanhoMapa) {
-          const sw = Math.min(TAMANHO_CELULA_NEVOA, tamanhoMapa - tx0);
-          const sh = Math.min(TAMANHO_CELULA_NEVOA, tamanhoMapa - tz0);
-          ctx.drawImage(off, tx0, tz0, sw, sh, sx, sy, sw * pxPorTile + 0.6, sh * pxPorTile + 0.6);
-        } else {
-          ctx.fillStyle = '#253932';
-          ctx.fillRect(sx, sy, tamCelPx + 0.6, tamCelPx + 0.6);
+    if (resolverChunk) {
+      const chunks = chunksVisiveisMapa(centroX, centroZ, w, h, pxPorTile);
+      const ladoChunkPx = TAMANHO_CHUNK * pxPorTile;
+      const porChunk = TAMANHO_CHUNK / TAMANHO_CELULA_NEVOA;
+      for (const { cx, cz } of chunks) {
+        // Alguma célula explorada neste chunk?
+        let alguma = false;
+        for (let z = 0; z < porChunk && !alguma; z++) {
+          for (let x = 0; x < porChunk; x++) {
+            if (celulasExploradas.has(`${cx * porChunk + x},${cz * porChunk + z}`)) {
+              alguma = true;
+              break;
+            }
+          }
         }
-      } else {
+        if (!alguma) continue;
+        const chunkCanvas = obterChunkCanvasMapa(cx, cz, quadro);
+        if (!chunkCanvas) continue;
+
+        // Recorta o chunk pelas células exploradas com um único caminho de
+        // recorte (um 'destination-in' por célula apagaria as células anteriores).
+        ctx.save();
+        ctx.beginPath();
+        for (let z = 0; z < porChunk; z++) {
+          for (let x = 0; x < porChunk; x++) {
+            const kx = cx * porChunk + x;
+            const kz = cz * porChunk + z;
+            if (!celulasExploradas.has(`${kx},${kz}`)) continue;
+            ctx.rect(
+              mundoParaTelaX(kx * TAMANHO_CELULA_NEVOA) - 0.3,
+              mundoParaTelaY(kz * TAMANHO_CELULA_NEVOA) - 0.3,
+              tamCelPx + 0.6,
+              tamCelPx + 0.6,
+            );
+          }
+        }
+        ctx.clip();
+        ctx.drawImage(chunkCanvas, mundoParaTelaX(cx * TAMANHO_CHUNK), mundoParaTelaY(cz * TAMANHO_CHUNK), ladoChunkPx + 0.6, ladoChunkPx + 0.6);
+        ctx.restore();
+      }
+    } else {
+      for (const chave of celulasExploradas) {
+        const sep = chave.indexOf(',');
+        if (sep < 0) continue;
+        const cx = Number(chave.slice(0, sep));
+        const cz = Number(chave.slice(sep + 1));
+        const sx = mundoParaTelaX(cx * TAMANHO_CELULA_NEVOA);
+        const sy = mundoParaTelaY(cz * TAMANHO_CELULA_NEVOA);
+        if (sx + tamCelPx < -2 || sx > w + 2 || sy + tamCelPx < -2 || sy > h + 2) continue;
         ctx.fillStyle = '#253932';
         ctx.fillRect(sx, sy, tamCelPx + 0.6, tamCelPx + 0.6);
       }
@@ -221,6 +289,7 @@ export function MapaExpandido({
     tamanhoMapa,
     vila,
     zoom,
+    resolverChunk,
   ]);
 
   useEffect(() => {

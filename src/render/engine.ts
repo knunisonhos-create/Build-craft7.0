@@ -12,6 +12,7 @@
  *   - Câmera ortográfica isométrica e destaque visual do tile sob o mouse/selecionado
  */
 
+import { anexarAtributosTransicao } from './atributosTransicao';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { LISTA_BIOMAS } from '../dados/biomas';
@@ -313,6 +314,17 @@ function criarMaterialTerreno(
         #include <common>
         varying vec2 vWorldXZ;
         varying float vNormalY;
+        attribute vec2 aTransLocal;
+        attribute float aTransTopo;
+        attribute float aTransLados;
+        attribute vec4 aTransViz0;
+        attribute vec4 aTransViz1;
+        attribute vec4 aTransViz2;
+        attribute vec4 aTransViz3;
+        varying vec2 vTransLocal;
+        varying float vTransTopo;
+        varying float vTransLados;
+        varying vec4 vTransViz[4];
         `,
       )
       .replace(
@@ -322,6 +334,13 @@ function criarMaterialTerreno(
         vec4 wpTerreno = modelMatrix * vec4(transformed, 1.0);
         vWorldXZ = wpTerreno.xz;
         vNormalY = normal.y;
+        vTransLocal = aTransLocal;
+        vTransTopo = aTransTopo;
+        vTransLados = aTransLados;
+        vTransViz[0] = aTransViz0;
+        vTransViz[1] = aTransViz1;
+        vTransViz[2] = aTransViz2;
+        vTransViz[3] = aTransViz3;
         `,
       );
 
@@ -338,6 +357,25 @@ function criarMaterialTerreno(
         uniform vec4 uZonasChuva[4];
         varying vec2 vWorldXZ;
         varying float vNormalY;
+        varying vec2 vTransLocal;
+        varying float vTransTopo;
+        varying float vTransLados;
+        varying vec4 vTransViz[4];
+
+        `,
+      )
+      .replace(
+        '#include <map_pars_fragment>',
+        `#include <map_pars_fragment>
+        float hashTransicao(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+        }
+
+        // Amostra a textura do vizinho na mesma posição local do tile (mantém o padrão pixel-art alinhado)
+        vec3 amostrarVizinhoTransicao(vec4 rect, vec2 loc) {
+          vec2 uvN = vec2(mix(rect.x, rect.z, loc.x), mix(rect.w, rect.y, loc.y));
+          return texture2D(map, uvN).rgb;
+        }
         `,
       )
       .replace(
@@ -352,6 +390,36 @@ function criarMaterialTerreno(
             sampledDiffuseColor.rgb = mix(sampledDiffuseColor.rgb, corLod, uLodDistante * 0.55);
           }
           diffuseColor *= sampledDiffuseColor;
+        #endif
+        // Transição suave (faixa de 2 tiles) entre terrenos/biomas vizinhos diferentes:
+        // manchas pixel-art da textura do vizinho invadem o tile, mais densas junto à borda.
+        #ifdef USE_MAP
+        if (vTransTopo > 0.5 && vTransLados > 0.5 && uUsarDebug < 0.5) {
+          vec2 loc = clamp(vTransLocal, 0.0, 1.0);
+          vec2 pix = floor(loc * 16.0);
+          float ruidoPix = hashTransicao(pix + floor(vWorldXZ - loc) * 16.0);
+          float melhorPeso = -1.0;
+          int melhorLado = -1;
+          for (int k = 0; k < 4; k++) {
+            float bit = pow(2.0, float(k));
+            if (mod(floor(vTransLados / bit), 2.0) < 0.5) continue;
+            float d = k == 0 ? loc.y : (k == 1 ? 1.0 - loc.x : (k == 2 ? 1.0 - loc.y : loc.x));
+            float peso = 0.66 - 0.46 * d;
+            // leve irregularidade orgânica na fronteira das manchas
+            peso += (hashTransicao(pix * 1.7 + float(k) * 5.3 + floor(vWorldXZ - loc) * 3.1) - 0.5) * 0.16;
+            if (peso > melhorPeso) {
+              melhorPeso = peso;
+              melhorLado = k;
+            }
+          }
+          if (melhorLado >= 0 && ruidoPix < melhorPeso) {
+            vec4 rect = vTransViz[0];
+            if (melhorLado == 1) rect = vTransViz[1];
+            else if (melhorLado == 2) rect = vTransViz[2];
+            else if (melhorLado == 3) rect = vTransViz[3];
+            diffuseColor.rgb = amostrarVizinhoTransicao(rect, loc);
+          }
+        }
         #endif
         if (uUsarDebug < 0.5 && uNumZonasChuva > 0.5) {
           float maskChuva = 0.0;
@@ -386,7 +454,7 @@ function criarMaterialTerreno(
         `,
       );
   };
-  material.customProgramCacheKey = () => 'terreno-atlas-debug-v3';
+  material.customProgramCacheKey = () => 'terreno-atlas-debug-transicao-v4';
   return { material, uniforms };
 }
 
@@ -932,6 +1000,7 @@ export class EngineIlha {
       geo.setAttribute('normal', new THREE.BufferAttribute(c.normals, 3));
       geo.setAttribute('uv', new THREE.BufferAttribute(c.uvs, 2));
       geo.setAttribute('color', new THREE.BufferAttribute(c.colors, 3));
+      anexarAtributosTransicao(geo, c);
       geo.setIndex(new THREE.BufferAttribute(c.indices, 1));
 
       const x0 = c.cx * TAMANHO_CHUNK;
@@ -2217,21 +2286,47 @@ export class EngineIlha {
       }
     }
 
-    // 2. Remove chunks antigos da janela inicial sobrepostos à zona aplanada (o streaming renderiza a versão plana sem pilares/nascentes)
-    const margemChunk = raioTotal + TAMANHO_CHUNK * 0.75;
-    for (const grp of [this.grupoTerreno, this.grupoAgua]) {
+    // 2. Remove chunks antigos da janela inicial que tocam a zona aplanada e LIBERA esses chunks
+    //    para o streaming, que desenha a versão plana regenerada (sem pilares/nascentes).
+    //    Antes, a caixa de exclusão da janela inicial impedia o streaming de redesenhá-los,
+    //    deixando o chão da vila/acampamento invisível (via-se o céu através do terreno).
+    const grupos: Array<[THREE.Group, Set<string>]> = [
+      [this.grupoTerreno, this.chunksTerrenoJanelaRemovidos],
+      [this.grupoAgua, this.chunksAguaJanelaRemovidos],
+    ];
+    for (const [grp, removidos] of grupos) {
       for (let i = grp.children.length - 1; i >= 0; i--) {
         const obj = grp.children[i];
-        const cx = obj.userData.cx as number | undefined;
-        const cz = obj.userData.cz as number | undefined;
-        if (cx === undefined || cz === undefined) continue;
-        if (Math.abs(cx - cenaX) <= margemChunk && Math.abs(cz - cenaZ) <= margemChunk) {
-          grp.remove(obj);
-          if (obj instanceof THREE.Mesh) obj.geometry.dispose();
-        }
+        const centroCenaX = obj.userData.cx as number | undefined;
+        const centroCenaZ = obj.userData.cz as number | undefined;
+        if (centroCenaX === undefined || centroCenaZ === undefined) continue;
+        // userData guarda o centro do chunk em coordenadas de cena; streaming usa índices globais
+        // centro local da janela (cxLocal·16 + 8) -> centro global = origem da janela + centro local
+        const centroGlobalX = centroCenaX - this.offsetCenaX + this.origemJanelaX;
+        const centroGlobalZ = centroCenaZ - this.offsetCenaZ + this.origemJanelaZ;
+        const meia = TAMANHO_CHUNK * 0.5;
+        const pertoX = Math.max(centroGlobalX - meia, Math.min(zona.mundoX, centroGlobalX + meia));
+        const pertoZ = Math.max(centroGlobalZ - meia, Math.min(zona.mundoZ, centroGlobalZ + meia));
+        const dx = pertoX - zona.mundoX;
+        const dz = pertoZ - zona.mundoZ;
+        if (dx * dx + dz * dz > raioTotal * raioTotal) continue;
+        grp.remove(obj);
+        if (obj instanceof THREE.Mesh) obj.geometry.dispose();
+        removidos.add(`${Math.floor(centroGlobalX / TAMANHO_CHUNK)},${Math.floor(centroGlobalZ / TAMANHO_CHUNK)}`);
       }
     }
+    for (const chave of this.chunksTerrenoJanelaRemovidos) {
+      const sep = chave.indexOf(',');
+      this.streaming.liberarChunkJanelaInicial(Number(chave.slice(0, sep)), Number(chave.slice(sep + 1)));
+    }
+    for (const chave of this.chunksAguaJanelaRemovidos) {
+      const sep = chave.indexOf(',');
+      this.streaming.liberarChunkJanelaInicial(Number(chave.slice(0, sep)), Number(chave.slice(sep + 1)));
+    }
   }
+
+  private readonly chunksTerrenoJanelaRemovidos = new Set<string>();
+  private readonly chunksAguaJanelaRemovidos = new Set<string>();
 
   private posicionarVilaPertoSpawn(spawnGx: number, spawnGz: number): void {
     const m = this.mapaAtual;
@@ -2305,6 +2400,16 @@ export class EngineIlha {
     const amostrar = (x: number, z: number) => this.amostrarMundoCriatura(x, z);
     const resolverColisao = (x: number, z: number, footY: number, alt: number, raio: number) =>
       this.colisaoProps.resolverColisaoHorizontal(x, z, footY, alt, raio);
+    // Horta 4×7 da vila: sem mato/grama nascendo dentro (margem limpa de 0.6)
+    if (this.vila.celulasHorta.length > 0) {
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      for (const c of this.vila.celulasHorta) {
+        minX = Math.min(minX, c.x); maxX = Math.max(maxX, c.x);
+        minZ = Math.min(minZ, c.z); maxZ = Math.max(maxZ, c.z);
+      }
+      const margemHorta = 0.6 + 0.2;
+      this.coberturaGrama.registrarAreaSemGrama(minX - margemHorta, maxX + margemHorta, minZ - margemHorta, maxZ + margemHorta);
+    }
     this.criaturas.popularAldeia(this.vila, amostrar, usarSombras);
     this.criaturas.prePopularArredores({
       dt: 0.016,
