@@ -43,7 +43,7 @@ function criarTexturaRochaProps(): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null;
   const base = TILES['afloramento_rochoso'] ?? TILES['rocha_com_veios'];
   if (!base) return null;
-  const { topo } = gerarFacesBlocoTile({ ...base, cor: '#d9d9d9', corLateralFinal: '#cfcfcf' } as typeof base, 64);
+  const { topo } = gerarFacesBlocoTile({ ...base, cor: '#f2f2f2', corLateralFinal: '#eeeeee' } as typeof base, 64);
   const tex = new THREE.CanvasTexture(topo);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
@@ -84,12 +84,16 @@ function criarMaterialRochaTexturizada(tex: THREE.CanvasTexture | null): THREE.M
           vec4 cy = texture2D(map, vPosRocha.xz * escRocha);
           vec4 cz = texture2D(map, vPosRocha.xy * escRocha);
           vec4 sampledDiffuseColor = cx * nRocha.x + cy * nRocha.y + cz * nRocha.z;
-          diffuseColor *= sampledDiffuseColor;
+          // Clareia a textura: usa só o detalhe (contraste suave) em torno de branco, para a rocha
+          // manter sua cor natural (cinza/marrom/arenito/minério) sem ficar quase preta.
+          float lumRocha = dot(sampledDiffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+          float detalheRocha = clamp(1.0 + (lumRocha - 0.62) * 0.45, 0.86, 1.06);
+          diffuseColor.rgb *= detalheRocha;
         #endif
         `,
       );
   };
-  mat.customProgramCacheKey = () => 'prop-rocha-triplanar-v1';
+  mat.customProgramCacheKey = () => 'prop-rocha-triplanar-v2';
   return mat;
 }
 

@@ -60,6 +60,60 @@ const LINHA_ARVORES_BLOCOS: ReadonlyArray<number> = [
 ];
 
 
+/** Tipos de rocha grande / veio (mineráveis ou decorativos grandes) sujeitos à densidade esparsa. */
+export const TIPOS_ROCHA_GRANDE: ReadonlySet<TipoProp> = new Set<TipoProp>([
+  'pedra_grande',
+  'rocha_grande',
+  'mesa_rocha',
+  'veio_minerio',
+  'veio_carvao',
+  'veio_cobre',
+  'veio_ferro',
+  'veio_prata',
+  'veio_ouro',
+]);
+
+/**
+ * Lado (em tiles) da célula que pode conter no máximo UMA rocha grande/veio, por bioma.
+ * Alvo geral ~1 a cada 30×30 tiles, variando por bioma: campos/planícies/pradarias mais abertos,
+ * florestas esparsas, biomas rochosos/áridos/montanhosos um pouco mais pedregosos.
+ */
+export function ladoCelulaRochaGrande(bIdx: number): number {
+  switch (bIdx) {
+    // Montanhas, picos, cânions e terras vulcânicas: células de 23×23
+    case 7:
+    case 21:
+    case 17:
+    case 22:
+      return 23;
+    // Áridos/rochosos: deserto, savana, estepe, chapada, deserto salgado, costa de dunas, geleira: células de 25×25
+    case 2:
+    case 3:
+    case 8:
+    case 13:
+    case 15:
+    case 16:
+    case 18:
+      return 25;
+    // Campos abertos: planície, pradaria florida: células de 30×30
+    case 4:
+    case 20:
+      return 30;
+    // Florestas, taiga, pântanos e demais: células de 29×29
+    default:
+      return 29;
+  }
+}
+
+/** Verdadeiro se (gx, gz) é o único tile candidato a rocha grande dentro da sua célula do bioma. */
+export function ehCandidatoRochaGrande(gx: number, gz: number, bIdx: number, seedNum: number): boolean {
+  return ehAncoraCelula(gx, gz, ladoCelulaRochaGrande(bIdx), seedNum, 0x3d71a5c9, 0x6e2b9f13);
+}
+
+/** Escala das rochas mineráveis/veios: metade do tamanho anterior (1.38–1.80 → 0.69–0.90). */
+export const ESCALA_ROCHA_MINERAVEL_BASE = 0.69;
+export const ESCALA_ROCHA_MINERAVEL_VAR = 0.21;
+
 /** Verifica se o tile (gx, gz) está dentro de um ponto raro de mineração (cluster de 4–7 pedras/veios). */
 export function estaEmPontoMineracaoRaro(
   gx: number,
@@ -222,9 +276,14 @@ export function gerarPropsChunk(
       }
 
       // 1) Verifica se (gx, gz) faz parte de um ponto especial 15×15 de recurso concentrado
+      const candidatoRocha = !temAgua && hLajes > 0 && ehCandidatoRochaGrande(gx, gz, bIdx, seedNum);
       const cluster = !temAgua && hLajes > 0 ? obterClusterEspecial(gx, gz, seedNum, bIdx) : null;
+      // Dentro de um ponto especial, o candidato a rocha grande que não recebeu objeto do cluster
+      // segue para a etapa de mineração (senão a maioria dos candidatos era descartada).
+      let pularClusterRocha = false;
       if (cluster) {
-        if (dados.escarpa[i] === 1) continue;
+       blocoCluster: {
+        if (dados.escarpa[i] === 1) { if (candidatoRocha) { pularClusterRocha = true; break blocoCluster; } continue; }
         const hN = haloLajes[(hz - 1) * dimHalo1 + hx];
         const hS = haloLajes[(hz + 1) * dimHalo1 + hx];
         const hO = haloLajes[hz * dimHalo1 + (hx - 1)];
@@ -235,10 +294,12 @@ export function gerarPropsChunk(
           Math.abs(hLajes - hO),
           Math.abs(hLajes - hL),
         );
-        if (maxDelta > LIMITE_RAMPA) continue;
-        if (!ehAncoraCelula(gx, gz, cluster.espaco, seedNum, 0x517cc1b7, 0x9b5a3e21)) continue;
+        if (maxDelta > LIMITE_RAMPA) { if (candidatoRocha) { pularClusterRocha = true; break blocoCluster; } continue; }
+        if (!ehAncoraCelula(gx, gz, cluster.espaco, seedNum, 0x517cc1b7, 0x9b5a3e21)) { if (candidatoRocha) { pularClusterRocha = true; break blocoCluster; } continue; }
         const hRandC = hash2D(gx * 7 + 3, gz * 11 + 5, seedNum ^ 0x44f12a8d);
-        if (hRandC > cluster.densidade) continue;
+        if (hRandC > cluster.densidade) { if (candidatoRocha) { pularClusterRocha = true; break blocoCluster; } continue; }
+        // Pedreiras/minas especiais: rochas grandes esparsas (~1 a cada 30×30 tiles, conforme o bioma)
+        if (TIPOS_ROCHA_GRANDE.has(cluster.prop) && !ehCandidatoRochaGrande(gx, gz, bIdx, seedNum)) { if (candidatoRocha) { pularClusterRocha = true; break blocoCluster; } continue; }
 
         const yNW = getCanto(lx, lz, 0);
         const ySW = getCanto(lx, lz, 1);
@@ -247,7 +308,7 @@ export function gerarPropsChunk(
         const ehArvC = TIPOS_ARVORE_EXATA.has(cluster.prop);
         const spanC = Math.max(yNW, ySW, ySE, yNE) - Math.min(yNW, ySW, ySE, yNE);
         // Proíbe pedras/arbustos/objetos em inclinações acentuadas (ex.: rampas 45°) para não flutuarem
-        if (ehArvC ? spanC > 0.52 : spanC > ALTURA_LAJE + 0.03) continue;
+        if (ehArvC ? spanC > 0.52 : spanC > ALTURA_LAJE + 0.03) { if (candidatoRocha) { pularClusterRocha = true; break blocoCluster; } continue; }
 
         auxGeo.yNW = yNW;
         auxGeo.ySW = ySW;
@@ -283,16 +344,24 @@ export function gerarPropsChunk(
           bInfo ? bInfo.ventoIntensidade : 0.6,
         );
         continue;
+       }
       }
+      if (pularClusterRocha && dados.escarpa[i] === 1) continue;
 
       // 1b) Pontos de mineração na superfície (grandes rochas, carvão, cobre, ferro) e arbustos com espinhos
-      if (!temAgua && hLajes > 0 && dados.escarpa[i] === 0 && (!def.prop || !TIPOS_ARVORE_EXATA.has(def.prop))) {
+      if (
+        !temAgua &&
+        hLajes > 0 &&
+        dados.escarpa[i] === 0 &&
+        (!def.prop || !TIPOS_ARVORE_EXATA.has(def.prop) || candidatoRocha)
+      ) {
         const yNWm = getCanto(lx, lz, 0);
         const ySWm = getCanto(lx, lz, 1);
         const ySEm = getCanto(lx, lz, 2);
         const yNEm = getCanto(lx, lz, 3);
         const spanM = Math.max(yNWm, ySWm, ySEm, yNEm) - Math.min(yNWm, ySWm, ySEm, yNEm);
-        if (spanM <= ALTURA_LAJE * 0.90) {
+        // Candidatos esparsos a rocha grande aceitam pequenos degraus de 1 laje (afundando a base)
+        if (spanM <= (candidatoRocha ? ALTURA_LAJE * 1.6 : ALTURA_LAJE * 0.90)) {
           auxGeo.yNW = yNWm;
           auxGeo.ySW = ySWm;
           auxGeo.ySE = ySEm;
@@ -300,18 +369,18 @@ export function gerarPropsChunk(
           const bInfoM = LISTA_BIOMAS[bIdx];
           const ventoM = bInfoM ? bInfoM.ventoIntensidade : 0.6;
 
-          // Distribuição de pedras grandes e veios por bioma: ~1 a cada 20–30 tiles (~4%)
-          // + pontos raros de mineração com várias pedras/veios agrupados conforme o bioma
+          // Distribuição esparsa de rochas grandes e veios: no máximo 1 candidato por célula
+          // de ~23–30 tiles de lado conforme o bioma (~1 a cada 30×30 tiles no geral).
+          // Pontos raros de mineração apenas enriquecem o tipo de minério (sem amontoar rochas).
           const emClusterMin = estaEmPontoMineracaoRaro(gx, gz, bIdx, seedNum);
-          const rMin = hash2D(gx * 19 + 3, gz * 23 + 7, seedNum ^ 0x55e19a);
-          const chanceBase = bIdx === 7 || bIdx === 6 ? 0.048 : 0.038; // ~1 em 21..26 tiles
-          const chanceMin = emClusterMin ? 0.34 : chanceBase;
-          if (rMin < chanceMin) {
+          if (ehCandidatoRochaGrande(gx, gz, bIdx, seedNum)) {
             const rTipo = hash2D(gx * 7 + 13, gz * 11 + 29, seedNum ^ 0x9934c2);
             const escRocha = escolherRochaBioma(bIdx, hBlocos, emClusterMin, rTipo);
             const rotM = hash2D(gx + 31, gz + 17, seedNum ^ 0x4129) * Math.PI * 2;
-            // Pedras mineráveis sempre grandes e inconfundíveis (bem maiores que pedrinhas coletáveis com a mão)
-            const escM = 1.38 + hash2D(gx + 9, gz + 27, seedNum ^ 0x7712) * 0.42;
+            // Tamanho reduzido à metade a pedido (antes 1.38–1.80); ainda maior que as pedrinhas de mão
+            const escM =
+              ESCALA_ROCHA_MINERAVEL_BASE +
+              hash2D(gx + 9, gz + 27, seedNum ^ 0x7712) * ESCALA_ROCHA_MINERAVEL_VAR;
             const [mr, mg, mb] = hexParaRgb(escRocha.cor);
             const pyM = avaliarAlturaNaSuperficie(auxGeo, 0.5, 0.5) - (0.08 + spanM * 0.42);
             addProp(escRocha.tipo, gx + 0.5, pyM, gz + 0.5, escM, rotM, mr / 255, mg / 255, mb / 255, 0);
@@ -358,7 +427,11 @@ export function gerarPropsChunk(
         if (maxDelta > LIMITE_RAMPA || dados.escarpa[i] === 1) continue;
       }
 
-      if (!propInstanciaVisivel(def, gx, gz, 0, 256, seedNum, espacamentoFloresta)) continue;
+      // Rochas grandes decorativas vindas do tile (afloramentos, pedregulhos grandes, mesas, veios de tile)
+      // seguem a mesma densidade esparsa das rochas mineráveis
+      if (TIPOS_ROCHA_GRANDE.has(def.prop)) {
+        if (!ehCandidatoRochaGrande(gx, gz, bIdx, seedNum)) continue;
+      } else if (!propInstanciaVisivel(def, gx, gz, 0, 256, seedNum, espacamentoFloresta)) continue;
 
       const yNW = getCanto(lx, lz, 0);
       const ySW = getCanto(lx, lz, 1);
