@@ -142,7 +142,9 @@ export type TipoItemId =
   | 'bolsa_couro'
   | 'mochila_aventureiro'
   | 'mochila_expedicao'
-  | 'flecha';
+  | 'flecha'
+  | 'moeda'
+  | 'bolsa_mercador_15';
 
 export type TipoBlocoConstrucao =
   | 'tijolo_argila'
@@ -1270,6 +1272,33 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     cor: '#c9a66b',
     descricao: 'Munição para arco simples e arco de ferro.',
     material: 'Madeira e pedra',
+  },
+  moeda: {
+    id: 'moeda',
+    nome: 'Moeda',
+    categoria: 'recurso',
+    categoriaEconomia: 'minerio',
+    valorBase: 1,
+    peso: 0,
+    maxStack: 999,
+    cor: '#f5c542',
+    descricao: 'Moeda de ouro usada para comprar e vender itens na Loja da vila.',
+  },
+  bolsa_mercador_15: {
+    id: 'bolsa_mercador_15',
+    nome: 'Bolsa da Loja (15 slots)',
+    categoria: 'equipamento',
+    categoriaEconomia: 'equipamento',
+    valorBase: 85,
+    peso: 0.7,
+    maxStack: 1,
+    cor: '#a86b32',
+    material: 'Couro reforçado',
+    durabilidadeMax: 220,
+    descricao: 'Bolsa vendida na Loja da vila (+15 espaços na mochila e +35 kg de carga).',
+    slotEquip: 'mochila',
+    slotsBonus: 15,
+    cargaBonus: 35,
   },
 };
 

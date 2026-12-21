@@ -474,6 +474,25 @@ export class CoberturaGrama {
     return { id: melhorId, dist: melhorDist };
   }
 
+  /** Encontra o tufo de grama ainda vivo mais próximo dentro de um raio horizontal (usado pelos capinadores da vila). */
+  buscarTufoProximo(cx: number, cz: number, raio: number): { id: number; x: number; z: number } | null {
+    if (this.tufos.size === 0) return null;
+    const rSq = raio * raio;
+    let melhor: { id: number; x: number; z: number } | null = null;
+    let melhorDSq = rSq;
+    for (const t of this.tufos.values()) {
+      if (t.coletado || !t.mesh.visible) continue;
+      const dx = t.x - cx;
+      const dz = t.z - cz;
+      const dSq = dx * dx + dz * dz;
+      if (dSq <= melhorDSq) {
+        melhorDSq = dSq;
+        melhor = { id: t.id, x: t.x, z: t.z };
+      }
+    }
+    return melhor;
+  }
+
   /** Remove visualmente um tufo de grama coletado do tile. */
   coletarGrama(id: number): boolean {
     const t = this.tufos.get(id);

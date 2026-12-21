@@ -68,6 +68,8 @@ import { BarraEnergia } from './ui/BarraEnergia';
 import { BarraProgresso } from './ui/BarraProgresso';
 import { BarraVida } from './ui/BarraVida';
 import { MenuBau } from './ui/MenuBau';
+import { MenuLojaVila } from './ui/MenuLojaVila';
+import { comprarItemLoja, ehNoiteVila, venderItemLoja } from './jogo/iaVilaLogica';
 import { MenuForja, type EstadoForjaDados } from './ui/MenuForja';
 import { MenuForno, type EstadoFornoDados } from './ui/MenuForno';
 import { fabricarNaForja, type ReceitaForja, type TipoForja } from './jogo/recursosForjasLogica';
@@ -209,6 +211,7 @@ export default function App() {
   const [inventario, setInventario] = useState<EstadoInventario>(() => criarEstadoInventarioInicial());
   const [bau, setBau] = useState<Array<SlotInventario | null>>(() => criarBauTesteInicial());
   const [bauAberto, setBauAberto] = useState(false);
+  const [lojaVilaAberto, setLojaVilaAberto] = useState(false);
   const [inventarioAberto, setInventarioAberto] = useState(false);
   const [mapaExpandidoAberto, setMapaExpandidoAberto] = useState(false);
   const [celulasExploradas, setCelulasExploradas] = useState<Set<string>>(() => new Set());
@@ -281,6 +284,7 @@ export default function App() {
   const inventarioRef = useRef(inventario);
   const bauRef = useRef(bau);
   const bauAbertoRef = useRef(bauAberto);
+  const lojaVilaAbertoRef = useRef(lojaVilaAberto);
   const inventarioAbertoRef = useRef(inventarioAberto);
   const fornosRef = useRef(fornos);
   const fornoAbertoIdRef = useRef(fornoAbertoId);
@@ -324,6 +328,7 @@ export default function App() {
   }, [inventario]);
   useEffect(() => { bauRef.current = bau; }, [bau]);
   useEffect(() => { bauAbertoRef.current = bauAberto; }, [bauAberto]);
+  useEffect(() => { lojaVilaAbertoRef.current = lojaVilaAberto; }, [lojaVilaAberto]);
   useEffect(() => { inventarioAbertoRef.current = inventarioAberto; }, [inventarioAberto]);
   useEffect(() => { fornosRef.current = fornos; }, [fornos]);
   useEffect(() => { fornoAbertoIdRef.current = fornoAbertoId; }, [fornoAbertoId]);
@@ -487,19 +492,24 @@ export default function App() {
             timerFlashRef.current = null;
           }, 300);
         },
-        onQuedaComDano: (alturaBlocos, dano) => {
+        onQuedaComDano: (alturaTiles, dano, zeraEnergia) => {
           if (vidaMortaRef.current) return;
-          const protecao = atributosRef.current.protecao;
-          const danoFinal = Math.max(1, dano - Math.floor(protecao * 0.25));
-          setVida((atual) => (atual.morto ? atual : aplicarDanoVida(atual, danoFinal, 'Queda')));
           tocarSfxUi('drop');
-          setFlashDano(true);
-          if (timerFlashRef.current !== null) window.clearTimeout(timerFlashRef.current);
-          timerFlashRef.current = window.setTimeout(() => {
-            setFlashDano(false);
-            timerFlashRef.current = null;
-          }, 300);
-          mostrarAvisoHud(`Queda de ${alturaBlocos.toFixed(1).replace('.', ',')} blocos! -${danoFinal} vida`);
+          const tilesTxt = Math.round(alturaTiles);
+          if (dano > 0) {
+            const protecao = atributosRef.current.protecao;
+            const danoFinal = Math.max(1, dano - Math.floor(protecao * 0.25));
+            setVida((atual) => (atual.morto ? atual : aplicarDanoVida(atual, danoFinal, 'Queda')));
+            setFlashDano(true);
+            if (timerFlashRef.current !== null) window.clearTimeout(timerFlashRef.current);
+            timerFlashRef.current = window.setTimeout(() => {
+              setFlashDano(false);
+              timerFlashRef.current = null;
+            }, 300);
+            mostrarAvisoHud(`Queda de ${tilesTxt} tiles! -${danoFinal} vida${zeraEnergia ? ' e energia zerada' : ''}`);
+          } else if (zeraEnergia) {
+            mostrarAvisoHud(`Aterrissagem pesada (${tilesTxt} tiles)! Energia zerada`);
+          }
         },
         onInteragirSacoDormir: () => {
           if (
@@ -513,6 +523,26 @@ export default function App() {
             return;
           }
           setModalDormirAberto(true);
+        },
+        onInteragirLojaVila: () => {
+          if (
+            dormindoRef.current ||
+            inventarioAbertoRef.current ||
+            bauAbertoRef.current ||
+            fornoAbertoIdRef.current !== null ||
+            forjaAbertoIdRef.current !== null ||
+            modalDormirRef.current ||
+            vidaMortaRef.current
+          ) {
+            return;
+          }
+          if (ehNoiteVila(horaRef.current)) {
+            mostrarAvisoHud('A Loja está fechada à noite — o vendedor está dormindo!');
+            tocarSfxUi('denied');
+            return;
+          }
+          tocarSfxUi('menu_open');
+          setLojaVilaAberto(true);
         },
         onInteragirBau: () => {
           if (
@@ -1140,6 +1170,7 @@ export default function App() {
     const travado =
       inventarioAberto ||
       bauAberto ||
+      lojaVilaAberto ||
       fornoAbertoId !== null ||
       forjaAbertoId !== null ||
       modalDormirAberto ||
@@ -1153,6 +1184,7 @@ export default function App() {
   }, [
     inventarioAberto,
     bauAberto,
+    lojaVilaAberto,
     fornoAbertoId,
     forjaAbertoId,
     modalDormirAberto,
@@ -1945,6 +1977,7 @@ export default function App() {
                   `${alvoMira.nome} (${alvoMira.vida}/${alvoMira.vidaMax}) · ${alvoMira.dica}`}
                 {alvoMira.tipo === 'bau' && 'Clique esquerdo: Abrir baú'}
                 {alvoMira.tipo === 'saco_dormir' && 'Clique esquerdo: Dormir'}
+                {alvoMira.tipo === 'loja_vila' && 'Clique esquerdo: Abrir Loja da Vila'}
               </div>
             )}
 
@@ -1952,6 +1985,33 @@ export default function App() {
             <div className="pointer-events-none fixed left-1/2 top-16 z-40 -translate-x-1/2 rounded-lg border border-[#f4c668]/45 bg-[#0e161e]/92 px-3.5 py-1.5 text-xs font-semibold text-[#f4c668] shadow-xl">
               {avisoHud}
             </div>
+          )}
+
+          {lojaVilaAberto && !vida.morto && !dormindo && (
+            <MenuLojaVila
+              inventario={inventario}
+              onComprar={(ofertaId) => {
+                const res = comprarItemLoja(inventarioRef.current, ofertaId);
+                if (res.sucesso) {
+                  setInventario(res.inventario);
+                  tocarSfxUi('craft');
+                } else {
+                  tocarSfxUi('denied');
+                }
+                return { sucesso: res.sucesso, mensagem: res.mensagem };
+              }}
+              onVender={(slotIdx, qtd) => {
+                const res = venderItemLoja(inventarioRef.current, slotIdx, qtd);
+                if (res.sucesso) {
+                  setInventario(res.inventario);
+                  tocarSfxUi('confirm');
+                } else {
+                  tocarSfxUi('denied');
+                }
+                return { sucesso: res.sucesso, mensagem: res.mensagem };
+              }}
+              onFechar={() => setLojaVilaAberto(false)}
+            />
           )}
 
           {forjaAbertoId && forjas[forjaAbertoId] && !vida.morto && !dormindo && (

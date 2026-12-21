@@ -310,7 +310,8 @@ export function gerarPropsChunk(
             const rTipo = hash2D(gx * 7 + 13, gz * 11 + 29, seedNum ^ 0x9934c2);
             const escRocha = escolherRochaBioma(bIdx, hBlocos, emClusterMin, rTipo);
             const rotM = hash2D(gx + 31, gz + 17, seedNum ^ 0x4129) * Math.PI * 2;
-            const escM = 0.94 + hash2D(gx + 9, gz + 27, seedNum ^ 0x7712) * 0.34;
+            // Pedras mineráveis sempre grandes e inconfundíveis (bem maiores que pedrinhas coletáveis com a mão)
+            const escM = 1.38 + hash2D(gx + 9, gz + 27, seedNum ^ 0x7712) * 0.42;
             const [mr, mg, mb] = hexParaRgb(escRocha.cor);
             const pyM = avaliarAlturaNaSuperficie(auxGeo, 0.5, 0.5) - (0.08 + spanM * 0.42);
             addProp(escRocha.tipo, gx + 0.5, pyM, gz + 0.5, escM, rotM, mr / 255, mg / 255, mb / 255, 0);

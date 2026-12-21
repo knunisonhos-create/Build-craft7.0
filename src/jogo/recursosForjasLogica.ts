@@ -90,7 +90,6 @@ const ARVORES_NORMAIS = new Set<TipoProp>([
 ]);
 
 const ROCHAS_COMUNS = new Set<TipoProp>([
-  'pedra',
   'pedra_grande',
   'rocha_grande',
   'mesa_rocha',

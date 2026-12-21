@@ -30,6 +30,11 @@ import {
   testarAcertoCone,
 } from './combateLogica';
 import type { VilaHexagonal } from './vila';
+import {
+  avaliarRotinaMorador,
+  criarMoradoresVilaNivel1,
+  type PapelMoradorVila,
+} from '../jogo/iaVilaLogica';
 
 export interface ResultadoAtaque {
   uid: number;
@@ -70,6 +75,12 @@ export interface ContextoAtualizacaoCriaturas {
     raio: number,
   ) => [number, number];
   onDanoJogador: (dano: number, fonte: string) => void;
+  /** Busca um tufo de grama dentro da área da vila para os capinadores arrancarem. */
+  buscarGramaNaVila?: (cx: number, cz: number, raio: number) => { id: number; x: number; z: number } | null;
+  /** Remove um tufo de grama arrancado por um capinador da vila. */
+  arrancarGramaNaVila?: (id: number) => boolean;
+  /** Emite partículas de sementes jogadas pelo cuidador de galinhas. */
+  emitirParticulasSementes?: (x: number, y: number, z: number) => void;
 }
 
 interface EntidadeAtiva {
@@ -123,6 +134,15 @@ interface EntidadeAtiva {
   ultSecoZ: number;
   raioCorpo: number;
   alturaCorpo: number;
+  papelVila?: PapelMoradorVila;
+  casaVilaIdx?: number;
+  dormindoNaCasa: boolean;
+  mestreUid?: number;
+  cordaMesh?: THREE.Mesh;
+  tufoAlvoId?: number;
+  hortaCelulaIdx: number;
+  tempoTrabalhoVila: number;
+  anguloPasseioVila: number;
 }
 
 function calcularRaioCorpo(def: DefinicaoCriatura): number {
@@ -194,7 +214,16 @@ export class GerenciadorCriaturas {
   private cooldownGlobalDano = 0;
   private aldeiaPopulada = false;
   private frameCount = 0;
-  private filaAldeia: Array<{ tipo: TipoCriatura; x: number; z: number; raio: number; ang: number }> = [];
+  private filaAldeia: Array<{
+    tipo: TipoCriatura;
+    x: number;
+    z: number;
+    raio: number;
+    ang: number;
+    papelVila?: PapelMoradorVila;
+    casaVilaIdx?: number;
+    vincularAoPapel?: PapelMoradorVila;
+  }> = [];
 
   private obterCache(tipo: TipoCriatura): CacheMateriaisEspecie {
     let c = this.cachesPorEspecie.get(tipo);
@@ -207,6 +236,11 @@ export class GerenciadorCriaturas {
 
   limpar(): void {
     for (const e of this.entidades) {
+      if (e.cordaMesh) {
+        this.grupo.remove(e.cordaMesh);
+        e.cordaMesh.geometry.dispose();
+        (e.cordaMesh.material as THREE.Material).dispose();
+      }
       this.grupo.remove(e.inst.root);
       descartarGeometriasCriatura(e.inst.root);
     }
@@ -290,6 +324,10 @@ export class GerenciadorCriaturas {
       ultSecoZ: z,
       raioCorpo: calcularRaioCorpo(def),
       alturaCorpo: def.id === 'pombo' || def.id === 'galinha' ? 0.85 : 1.72,
+      dormindoNaCasa: false,
+      hortaCelulaIdx: 0,
+      tempoTrabalhoVila: 0,
+      anguloPasseioVila: yaw,
     };
     this.entidades.push(entidade);
     return entidade;
@@ -299,6 +337,11 @@ export class GerenciadorCriaturas {
     const e = this.entidades[idx];
     this.restaurarMaterialFlash(e);
     e.matsOriginais.clear();
+    if (e.cordaMesh) {
+      this.grupo.remove(e.cordaMesh);
+      e.cordaMesh.geometry.dispose();
+      (e.cordaMesh.material as THREE.Material).dispose();
+    }
     this.grupo.remove(e.inst.root);
     descartarGeometriasCriatura(e.inst.root);
     this.entidades.splice(idx, 1);
@@ -500,31 +543,60 @@ export class GerenciadorCriaturas {
     if (!vila.ativa || this.aldeiaPopulada) return;
     this.aldeiaPopulada = true;
 
-    const aldeoes: TipoCriatura[] = ['aldeao', 'aldea', 'aldeao', 'aldea', 'aldeao', 'aldea'];
-    const numGuardas = 4;
-
+    const moradores = criarMoradoresVilaNivel1();
     this.filaAldeia.length = 0;
-    for (let i = 0; i < aldeoes.length; i++) {
-      const tipo = aldeoes[i];
-      const ang = (i / aldeoes.length) * Math.PI * 2 + 0.25;
-      const raio = 4.2 + (i % 2) * 1.9;
-      const x = vila.centroX + Math.cos(ang) * raio;
-      const z = vila.centroZ + Math.sin(ang) * raio;
-      this.filaAldeia.push({ tipo, x, z, raio, ang });
-    }
-    // Posiciona os 4 guardas na parte de fora da vila (nas 4 entradas, raio 14.4)
-    for (let i = 0; i < numGuardas; i++) {
-      const ang = (i / numGuardas) * Math.PI * 2;
-      const raio = 14.4;
-      const x = vila.centroX + Math.cos(ang) * raio;
-      const z = vila.centroZ + Math.sin(ang) * raio;
-      this.filaAldeia.push({ tipo: 'guarda', x, z, raio, ang });
-    }
-    for (let i = 0; i < 4; i++) {
-      const ang = Math.random() * Math.PI * 2;
-      const px = vila.centroX + Math.cos(ang) * (2.5 + Math.random() * 5.5);
-      const pz = vila.centroZ + Math.sin(ang) * (2.5 + Math.random() * 5.5);
-      this.filaAldeia.push({ tipo: i < 2 ? 'pombo' : 'galinha', x: px, z: pz, raio: 4.5, ang });
+
+    for (const m of moradores) {
+      const casa = vila.casas[m.casaIdx];
+      const ang = (m.indice / moradores.length) * Math.PI * 2 + 0.2;
+      let x = casa ? casa.portaX : vila.centroX + Math.cos(ang) * 5.0;
+      let z = casa ? casa.portaZ : vila.centroZ + Math.sin(ang) * 5.0;
+      let raio = 5.0;
+
+      if (m.papel === 'vendedor' && casa) {
+        x = casa.interiorX;
+        z = casa.interiorZ;
+        raio = 0;
+      } else if (m.papel === 'guarda') {
+        x = vila.centroX + 14.4;
+        z = vila.centroZ;
+        raio = 14.4;
+      } else if (m.papel === 'agricultor' && vila.celulasHorta.length > 0) {
+        const cel = vila.celulasHorta[m.indice % vila.celulasHorta.length];
+        x = cel.x;
+        z = cel.z;
+        raio = 3.0;
+      } else if (m.papel === 'condutor_animal') {
+        x = vila.centroX + Math.cos(ang) * 11.0;
+        z = vila.centroZ + Math.sin(ang) * 11.0;
+        raio = 11.0;
+      }
+
+      this.filaAldeia.push({
+        tipo: m.modelo,
+        x,
+        z,
+        raio,
+        ang,
+        papelVila: m.papel,
+        casaVilaIdx: m.casaIdx,
+      });
+
+      // Animais acompanhantes (vaca na corda para o condutor; 3 galinhas para a cuidadora)
+      if (m.animalCompanheiro && m.qtdCompanheiros) {
+        for (let k = 0; k < m.qtdCompanheiros; k++) {
+          const aOff = ang - 0.18 - k * 0.22;
+          const distOff = m.animalCompanheiro === 'galinha' ? 1.4 + k * 0.6 : 2.1;
+          this.filaAldeia.push({
+            tipo: m.animalCompanheiro,
+            x: x - Math.cos(aOff) * distOff,
+            z: z - Math.sin(aOff) * distOff,
+            raio,
+            ang: aOff,
+            vincularAoPapel: m.papel,
+          });
+        }
+      }
     }
   }
 
@@ -788,7 +860,35 @@ export class GerenciadorCriaturas {
       }
 
       if (info && (defItem.voa || !info.ehAgua)) {
-        const ent = this.criarEntidade(item.tipo, spawnX, spawnZ, info.altura, ehMorador, ctx.usarSombras);
+        // Vendedor fica exatamente dentro da Loja atrás do balcão sem ser empurrado pela colisão da casa
+        const ehVendedor = item.papelVila === 'vendedor';
+        const pxFinal = ehVendedor ? item.x : spawnX;
+        const pzFinal = ehVendedor ? item.z : spawnZ;
+        const ent = this.criarEntidade(
+          item.tipo,
+          pxFinal,
+          pzFinal,
+          info.altura,
+          ehMorador || Boolean(item.vincularAoPapel),
+          ctx.usarSombras,
+        );
+        ent.papelVila = item.papelVila;
+        ent.casaVilaIdx = item.casaVilaIdx;
+        ent.anguloPasseioVila = item.ang;
+        if (item.papelVila === 'agricultor') {
+          this.anexarEnxada3D(ent);
+          ent.hortaCelulaIdx = (item.casaVilaIdx ?? 0) * 7;
+        }
+        if (item.vincularAoPapel) {
+          const mestre = this.entidades.find((o) => o.papelVila === item.vincularAoPapel);
+          if (mestre) {
+            ent.mestreUid = mestre.uid;
+            if (item.vincularAoPapel === 'condutor_animal') {
+              ent.cordaMesh = this.criarCorda3D();
+              this.grupo.add(ent.cordaMesh);
+            }
+          }
+        }
         if (ehMorador) {
           ent.alvoX = ctx.vila.centroX + Math.cos(item.ang + 1.0) * item.raio;
           ent.alvoZ = ctx.vila.centroZ + Math.sin(item.ang + 1.0) * item.raio;
@@ -1319,7 +1419,71 @@ export class GerenciadorCriaturas {
     e.modoAnim = 'fly';
   }
 
+  private anexarEnxada3D(e: EntidadeAtiva): void {
+    const grp = new THREE.Group();
+    const matCabo = new THREE.MeshStandardMaterial({ color: 0x7c4d25, roughness: 0.9, flatShading: true });
+    const matLamina = new THREE.MeshStandardMaterial({ color: 0x8e99a6, roughness: 0.65, metalness: 0.35, flatShading: true });
+    const cabo = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.05, 0.05), matCabo);
+    cabo.position.set(0, 0.2, 0);
+    const lamina = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.08, 0.06), matLamina);
+    lamina.position.set(0.11, 0.68, 0.05);
+    grp.add(cabo, lamina);
+    grp.position.set(-0.34, 0.72, 0.24);
+    grp.rotation.set(0.55, 0, -0.18);
+    e.inst.root.add(grp);
+  }
+
+  private criarCorda3D(): THREE.Mesh {
+    const geo = new THREE.CylinderGeometry(0.025, 0.025, 1.0, 5);
+    const mat = new THREE.MeshStandardMaterial({ color: 0xc29b61, roughness: 0.95 });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.frustumCulled = false;
+    return mesh;
+  }
+
+  private atualizarCordaEntre(corda: THREE.Mesh, ax: number, ay: number, az: number, bx: number, by: number, bz: number): void {
+    const dx = bx - ax;
+    const dy = by - ay;
+    const dz = bz - az;
+    const dist = Math.max(0.05, Math.hypot(dx, dy, dz));
+    corda.position.set((ax + bx) * 0.5, (ay + by) * 0.5, (az + bz) * 0.5);
+    corda.scale.set(1, dist, 1);
+    corda.quaternion.setFromUnitVectors(
+      new THREE.Vector3(0, 1, 0),
+      new THREE.Vector3(dx / dist, dy / dist, dz / dist),
+    );
+  }
+
   private atualizarPassivo(e: EntidadeAtiva, ctx: ContextoAtualizacaoCriaturas, dt: number): void {
+    if (e.mestreUid !== undefined) {
+      const mestre = this.entidades.find((o) => o.uid === e.mestreUid);
+      if (mestre) {
+        if (mestre.dormindoNaCasa) {
+          if (e.cordaMesh) e.cordaMesh.visible = false;
+          e.modoAnim = 'idle';
+          return;
+        }
+        const distAlvo = e.def.id === 'galinha' ? 1.35 : 2.05;
+        const d = Math.hypot(mestre.x - e.x, mestre.z - e.z);
+        if (d > distAlvo) {
+          this.moverEmDirecao(e, mestre.x, mestre.z, e.def.velocidade * 1.25, dt, ctx);
+          e.modoAnim = 'walk';
+        } else {
+          const angM = Math.atan2(mestre.x - e.x, mestre.z - e.z);
+          e.yaw = aproximarAngulo(e.yaw, angM, dt * 3.0);
+          e.modoAnim = e.def.id === 'galinha' && mestre.modoAnim === 'atk' ? 'atk' : 'idle';
+        }
+        if (e.cordaMesh) {
+          e.cordaMesh.visible = true;
+          const maoX = mestre.x - Math.cos(mestre.yaw) * 0.25 + Math.sin(mestre.yaw) * 0.2;
+          const maoZ = mestre.z + Math.sin(mestre.yaw) * 0.25 + Math.cos(mestre.yaw) * 0.2;
+          const pescX = e.x + Math.sin(e.yaw) * 0.48;
+          const pescZ = e.z + Math.cos(e.yaw) * 0.48;
+          this.atualizarCordaEntre(e.cordaMesh, maoX, mestre.y + 0.92, maoZ, pescX, e.y + 0.88, pescZ);
+        }
+        return;
+      }
+    }
     const distJ = ctx.jogadorMorto
       ? Infinity
       : Math.hypot(e.x - ctx.jogadorX, e.z - ctx.jogadorZ);
@@ -1373,7 +1537,170 @@ export class GerenciadorCriaturas {
     }
   }
 
+  private gerenciarSonoNaCasa(e: EntidadeAtiva, ctx: ContextoAtualizacaoCriaturas, dt: number): boolean {
+    const papel = e.papelVila ?? (e.def.comportamento === 'guarda' ? 'guarda' : 'morador');
+    const rotina = avaliarRotinaMorador(papel, ctx.hora);
+    const casa = e.casaVilaIdx !== undefined ? ctx.vila.casas[e.casaVilaIdx] : ctx.vila.casas[0];
+
+    if (rotina === 'dormindo') {
+      if (e.dormindoNaCasa) {
+        e.inst.root.visible = false;
+        e.modoAnim = 'idle';
+        return true;
+      }
+      if (!casa || papel === 'vendedor') {
+        e.dormindoNaCasa = true;
+        e.inst.root.visible = false;
+        return true;
+      }
+      const dPorta = Math.hypot(casa.portaX - e.x, casa.portaZ - e.z);
+      if (dPorta <= 0.85) {
+        e.dormindoNaCasa = true;
+        e.x = casa.interiorX;
+        e.z = casa.interiorZ;
+        e.inst.root.visible = false;
+        e.modoAnim = 'idle';
+      } else {
+        this.moverEmDirecao(e, casa.portaX, casa.portaZ, e.def.velocidade * 1.15, dt, ctx);
+        e.modoAnim = 'walk';
+      }
+      return true;
+    }
+
+    if (e.dormindoNaCasa) {
+      e.dormindoNaCasa = false;
+      e.inst.root.visible = true;
+      if (casa) {
+        if (papel === 'vendedor') {
+          e.x = casa.interiorX;
+          e.z = casa.interiorZ;
+          e.yaw = casa.yaw;
+        } else {
+          e.x = casa.portaX;
+          e.z = casa.portaZ;
+          e.yaw = casa.yaw;
+        }
+        const am = ctx.amostrarMundo(e.x, e.z);
+        if (am) e.y = am.altura;
+      }
+    }
+    return false;
+  }
+
   private atualizarAldeao(e: EntidadeAtiva, ctx: ContextoAtualizacaoCriaturas, dt: number): void {
+    if (this.gerenciarSonoNaCasa(e, ctx, dt)) return;
+
+    if (e.papelVila === 'vendedor') {
+      const loja = ctx.vila.casas[0];
+      if (loja) {
+        e.x = loja.interiorX;
+        e.z = loja.interiorZ;
+        e.y = loja.y + 0.12;
+        const dJog = Math.hypot(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+        const yawAlvo = dJog < 7.0 ? Math.atan2(ctx.jogadorX - e.x, ctx.jogadorZ - e.z) : loja.yaw;
+        e.yaw = aproximarAngulo(e.yaw, yawAlvo, dt * 4.0);
+      }
+      e.modoAnim = 'idle';
+      return;
+    }
+
+    if (e.papelVila === 'capinador') {
+      if (e.tempoTrabalhoVila > 0) {
+        e.tempoTrabalhoVila -= dt;
+        e.modoAnim = 'atk';
+        if (e.tempoTrabalhoVila <= 0 && e.tufoAlvoId !== undefined) {
+          ctx.arrancarGramaNaVila?.(e.tufoAlvoId);
+          e.tufoAlvoId = undefined;
+        }
+        return;
+      }
+      if (e.tufoAlvoId === undefined) {
+        e.tempoDecisao -= dt;
+        if (e.tempoDecisao <= 0) {
+          const tufo = ctx.buscarGramaNaVila?.(ctx.vila.centroX, ctx.vila.centroZ, ctx.vila.raio);
+          if (tufo) {
+            e.tufoAlvoId = tufo.id;
+            e.alvoX = tufo.x;
+            e.alvoZ = tufo.z;
+          } else {
+            const ang = Math.random() * Math.PI * 2;
+            e.alvoX = ctx.vila.centroX + Math.cos(ang) * (3.5 + Math.random() * 7.5);
+            e.alvoZ = ctx.vila.centroZ + Math.sin(ang) * (3.5 + Math.random() * 7.5);
+          }
+          e.tempoDecisao = 2.5 + Math.random() * 2.5;
+        }
+      }
+      const dAlvo = Math.hypot(e.alvoX - e.x, e.alvoZ - e.z);
+      if (dAlvo > 0.65) {
+        this.moverEmDirecao(e, e.alvoX, e.alvoZ, e.def.velocidade, dt, ctx);
+        e.modoAnim = 'walk';
+      } else if (e.tufoAlvoId !== undefined) {
+        e.tempoTrabalhoVila = 0.9;
+        e.modoAnim = 'atk';
+      } else {
+        e.modoAnim = 'idle';
+      }
+      return;
+    }
+
+    if (e.papelVila === 'agricultor' && ctx.vila.celulasHorta.length > 0) {
+      const celulas = ctx.vila.celulasHorta;
+      const cel = celulas[e.hortaCelulaIdx % celulas.length];
+      if (e.tempoTrabalhoVila > 0) {
+        e.tempoTrabalhoVila -= dt;
+        e.modoAnim = 'atk';
+        if (e.tempoTrabalhoVila <= 0) {
+          e.hortaCelulaIdx = (e.hortaCelulaIdx + 1) % celulas.length;
+        }
+        return;
+      }
+      const dCel = Math.hypot(cel.x - e.x, cel.z - e.z);
+      if (dCel > 0.48) {
+        this.moverEmDirecao(e, cel.x, cel.z, e.def.velocidade * 0.92, dt, ctx);
+        e.modoAnim = 'walk';
+      } else {
+        e.tempoTrabalhoVila = 1.6 + Math.random() * 0.9;
+        e.modoAnim = 'atk';
+      }
+      return;
+    }
+
+    if (e.papelVila === 'condutor_animal') {
+      e.anguloPasseioVila += dt * 0.14;
+      const raioPasseio = 11.0;
+      const tx = ctx.vila.centroX + Math.cos(e.anguloPasseioVila) * raioPasseio;
+      const tz = ctx.vila.centroZ + Math.sin(e.anguloPasseioVila) * raioPasseio;
+      this.moverEmDirecao(e, tx, tz, e.def.velocidade * 0.85, dt, ctx);
+      e.modoAnim = 'walk';
+      return;
+    }
+
+    if (e.papelVila === 'cuidador_galinhas') {
+      if (e.tempoTrabalhoVila > 0) {
+        e.tempoTrabalhoVila -= dt;
+        e.modoAnim = 'atk';
+        return;
+      }
+      e.tempoDecisao -= dt;
+      const dAlvo = Math.hypot(e.alvoX - e.x, e.alvoZ - e.z);
+      if (dAlvo > 0.55) {
+        this.moverEmDirecao(e, e.alvoX, e.alvoZ, e.def.velocidade * 0.85, dt, ctx);
+        e.modoAnim = 'walk';
+      } else {
+        e.tempoTrabalhoVila = 1.25;
+        ctx.emitirParticulasSementes?.(
+          e.x + Math.sin(e.yaw) * 0.7,
+          e.y + 0.85,
+          e.z + Math.cos(e.yaw) * 0.7,
+        );
+        const ang = Math.random() * Math.PI * 2;
+        e.alvoX = ctx.vila.centroX + Math.cos(ang) * (3.0 + Math.random() * 5.0);
+        e.alvoZ = ctx.vila.centroZ + Math.sin(ang) * (3.0 + Math.random() * 5.0);
+        e.tempoDecisao = 3.5 + Math.random() * 2.5;
+        e.modoAnim = 'atk';
+      }
+      return;
+    }
     // Se houver monstro muito perto, corre em direção à praça central da vila
     let ameaca: EntidadeAtiva | null = null;
     let menorDSq = 9.0 * 9.0;
@@ -1421,6 +1748,8 @@ export class GerenciadorCriaturas {
   }
 
   private atualizarGuarda(e: EntidadeAtiva, ctx: ContextoAtualizacaoCriaturas, dt: number): void {
+    // Guarda Nível 1 vigia a vila APENAS durante a noite; durante o dia descansa dentro de casa
+    if (this.gerenciarSonoNaCasa(e, ctx, dt)) return;
     // Intercepta qualquer monstro hostil se aproximando do guarda ou da vila
     let alvoMonstro: EntidadeAtiva | null = null;
     let menorDistSq = Infinity;

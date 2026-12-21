@@ -1,32 +1,44 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { calcularDanoQueda, ALTURA_QUEDA_SEGURA_BLOCOS } from './vidaLogica';
+import {
+  avaliarImpactoQueda,
+  calcularDanoQueda,
+  ALTURA_QUEDA_ENERGIA_TILES,
+  ALTURA_QUEDA_DANO_TILES,
+} from './vidaLogica';
 import { avaliarColisaoArmaMonstro } from '../render/combateLogica';
 import { GerenciadorCriaturas } from '../render/gerenciadorCriaturas';
 import type { TipoCriatura } from '../render/criaturas/catalogo';
 
-// ---- Dano de queda ----
-test('queda segura até 3,5 blocos não causa dano', () => {
-  assert.equal(ALTURA_QUEDA_SEGURA_BLOCOS, 3.5);
-  assert.equal(calcularDanoQueda(0, false), 0);
-  assert.equal(calcularDanoQueda(3, false), 0); // pulo normal (3 blocos)
-  assert.equal(calcularDanoQueda(3.5, false), 0);
+// ---- Dano de queda (escala de tiles: 1 bloco = 4 tiles) ----
+test('queda abaixo de 8 tiles (2 blocos) não causa dano nem perda de energia', () => {
+  assert.equal(ALTURA_QUEDA_ENERGIA_TILES, 8);
+  assert.equal(ALTURA_QUEDA_DANO_TILES, 12);
+  for (const h of [0, 3, 7.9]) {
+    assert.deepEqual(avaliarImpactoQueda(h, false), { danoVida: 0, zeraEnergia: false });
+  }
 });
 
-test('quedas altas causam dano progressivo', () => {
-  const d5 = calcularDanoQueda(5, false);
-  const d8 = calcularDanoQueda(8, false);
-  const d14 = calcularDanoQueda(14, false);
-  assert.ok(d5 >= 5 && d5 <= 9, 'queda de 5 blocos machuca ~7 (' + d5 + ')');
-  assert.ok(d8 >= 17 && d8 <= 23, 'queda de 8 blocos machuca ~20 (' + d8 + ')');
-  assert.ok(d14 >= 40, 'queda de 14+ blocos é letal (' + d14 + ')');
-  assert.ok(d5 < d8 && d8 < d14);
+test('queda entre 8 e 12 tiles zera toda a energia sem causar dano de vida', () => {
+  for (const h of [8, 9.5, 11.9]) {
+    assert.deepEqual(avaliarImpactoQueda(h, false), { danoVida: 0, zeraEnergia: true });
+    assert.equal(calcularDanoQueda(h, false), 0);
+  }
 });
 
-test('cair na água amortece a queda', () => {
-  assert.equal(calcularDanoQueda(8, true), 0);
-  assert.equal(calcularDanoQueda(30, true), 0);
+test('queda a partir de 12 tiles (3 blocos) causa dano progressivo de vida e zera energia', () => {
+  const i12 = avaliarImpactoQueda(12, false);
+  const i16 = avaliarImpactoQueda(16, false);
+  const i22 = avaliarImpactoQueda(22, false);
+  assert.equal(i12.zeraEnergia, true);
+  assert.ok(i12.danoVida >= 4 && i12.danoVida <= 6, '12 tiles machuca ~5 (' + i12.danoVida + ')');
+  assert.ok(i16.danoVida > i12.danoVida && i22.danoVida >= 40, 'dano cresce até ficar letal');
+});
+
+test('cair na água amortece a queda completamente (0 dano e 0 perda de energia)', () => {
+  assert.deepEqual(avaliarImpactoQueda(10, true), { danoVida: 0, zeraEnergia: false });
+  assert.deepEqual(avaliarImpactoQueda(30, true), { danoVida: 0, zeraEnergia: false });
 });
 
 // ---- Golpe diagonal do "golem" (Troll Gigante / Monstro das Neves) ----

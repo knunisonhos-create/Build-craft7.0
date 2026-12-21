@@ -126,7 +126,8 @@ export type AlvoMiraFP =
   | { tipo: 'forja'; forjaId: string; forjaTipo: TipoForja }
   | { tipo: 'nodo_coleta'; nome: string; dica: string; vida: number; vidaMax: number }
   | { tipo: 'bau' }
-  | { tipo: 'saco_dormir' };
+  | { tipo: 'saco_dormir' }
+  | { tipo: 'loja_vila' };
 
 export interface CallbacksEngine {
   onHoverTile: (info: InfoTileInspecionado | null) => void;
@@ -137,11 +138,12 @@ export interface CallbacksEngine {
   onContextoPerdido: (perdido: boolean) => void;
   onHoraAuto?: (hora: number) => void;
   onDanoJogador?: (dano: number, fonte: string) => void;
-  onQuedaComDano?: (alturaBlocos: number, dano: number) => void;
+  onQuedaComDano?: (alturaTiles: number, dano: number, zeraEnergia: boolean) => void;
   onInteragirSacoDormir?: () => void;
   onInteragirBau?: () => void;
   onInteragirForno?: (fornoId: string) => void;
   onInteragirForja?: (forjaId: string) => void;
+  onInteragirLojaVila?: () => void;
   onColetarDropsNodo?: (drops: DropColeta[], nomeNodo: string) => void;
   onAvisoColeta?: (mensagem: string) => void;
   onColetarTerra?: (gx: number, gz: number) => void;
@@ -684,7 +686,7 @@ export class EngineIlha {
             lentoSubida: false,
           },
         onPointerLockChange: (ativo) => this.callbacksFP?.onPointerLockChange(ativo),
-        onQuedaComDano: (alturaBlocos, dano) => this.callbacks.onQuedaComDano?.(alturaBlocos, dano),
+        onQuedaComDano: (alturaTiles, dano, zeraEnergia) => this.callbacks.onQuedaComDano?.(alturaTiles, dano, zeraEnergia),
         onAvaliarAlturaGlobal: (wx, wz) =>
           this.streaming.obterElevacaoInterpoladaGlobal(wx - this.offsetCenaX, wz - this.offsetCenaZ),
         onAmostraBordaGlobal: (gx, gz) =>
@@ -1526,6 +1528,31 @@ export class EngineIlha {
       }
     }
 
+    // 1a2. Interação com a Loja da vila (balcão/janela aberta)
+    if (this.vila.ativa && this.vila.posicaoBalcaoLoja && this.vila.alvosInteracaoLoja.length > 0) {
+      const b = this.vila.posicaoBalcaoLoja;
+      const dlx = this.cameraFP.posicao.x - b.x;
+      const dlz = this.cameraFP.posicao.z - b.z;
+      if (dlx * dlx + dlz * dlz <= 5.2 * 5.2) {
+        if (usarCentro) {
+          this.ndcInteracao.set(0, 0);
+        } else {
+          const rect = this.renderer.domElement.getBoundingClientRect();
+          this.ndcInteracao.set(
+            ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
+            -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1,
+          );
+        }
+        this.raycasterInteracao.setFromCamera(this.ndcInteracao, this.cameraFP.camera);
+        this.raycasterInteracao.far = 5.4;
+        const hitsLoja = this.raycasterInteracao.intersectObjects(this.vila.alvosInteracaoLoja, false);
+        if (hitsLoja.length > 0) {
+          this.callbacks.onInteragirLojaVila?.();
+          return true;
+        }
+      }
+    }
+
         // 1b. Interação com fornos de tijolos simples posicionados no mundo
     const alvosForno = this.fornos.obterAlvosInteracao();
     if (alvosForno.length > 0) {
@@ -1977,6 +2004,25 @@ export class EngineIlha {
       }
     }
 
+    if (this.vila.ativa && this.vila.posicaoBalcaoLoja && this.vila.alvosInteracaoLoja.length > 0) {
+      const b = this.vila.posicaoBalcaoLoja;
+      const dlx = this.cameraFP.posicao.x - b.x;
+      const dlz = this.cameraFP.posicao.z - b.z;
+      if (dlx * dlx + dlz * dlz <= 5.2 * 5.2) {
+        this.ndcInteracao.set(0, 0);
+        this.raycasterInteracao.setFromCamera(this.ndcInteracao, this.cameraFP.camera);
+        this.raycasterInteracao.far = 5.4;
+        const hitsLoja = this.raycasterInteracao.intersectObjects(this.vila.alvosInteracaoLoja, false);
+        if (hitsLoja.length > 0) {
+          if (this.ultimoAlvoMiraChave !== 'loja_vila') {
+            this.ultimoAlvoMiraChave = 'loja_vila';
+            this.callbacks.onAlvoMiraChange?.({ tipo: 'loja_vila' });
+          }
+          return;
+        }
+      }
+    }
+
     if (this.acampamento.ativo) {
       this.raycasterInteracao.far = 4.2;
       const hitsCamp = this.raycasterInteracao.intersectObjects(
@@ -2125,6 +2171,68 @@ export class EngineIlha {
     };
   }
 
+  /**
+   * Registra a zona de aplanamento no streaming E sincroniza o mapa inicial + remove malhas antigas
+   * sobrepostas (evitando pilares/nascentes da janela inicial atravessando a vila ou o acampamento).
+   */
+  private aplicarZonaAplanamentoGlobal(zona: {
+    mundoX: number;
+    mundoZ: number;
+    alturaAlvo: number;
+    raioPlano: number;
+    raioTransicao: number;
+  }): void {
+    this.streaming.registrarZonaAplanamento(zona);
+
+    const m = this.mapaAtual;
+    if (!m) return;
+    const tam = m.tamanho;
+    const metade = tam * 0.5;
+    const cenaX = zona.mundoX + this.offsetCenaX;
+    const cenaZ = zona.mundoZ + this.offsetCenaZ;
+    const raioTotal = zona.raioPlano + zona.raioTransicao;
+
+    // 1. Atualiza elevacao/tipoAgua do mapa inicial para que física e amostragem vejam o chão 100% plano e seco
+    const gxMin = Math.max(0, Math.floor(cenaX + metade - raioTotal - 1));
+    const gxMax = Math.min(tam - 1, Math.ceil(cenaX + metade + raioTotal + 1));
+    const gzMin = Math.max(0, Math.floor(cenaZ + metade - raioTotal - 1));
+    const gzMax = Math.min(tam - 1, Math.ceil(cenaZ + metade + raioTotal + 1));
+    for (let lz = gzMin; lz <= gzMax; lz++) {
+      const sz = lz - metade + 0.5;
+      const dz = sz - cenaZ;
+      for (let lx = gxMin; lx <= gxMax; lx++) {
+        const sx = lx - metade + 0.5;
+        const dx = sx - cenaX;
+        const dist = Math.hypot(dx, dz);
+        if (dist > raioTotal) continue;
+        const i = lz * tam + lx;
+        if (dist <= zona.raioPlano) {
+          m.elevacao[i] = zona.alturaAlvo;
+          m.tipoAgua[i] = 0;
+        } else {
+          const tt = (dist - zona.raioPlano) / Math.max(0.001, zona.raioTransicao);
+          const ss = tt * tt * (3 - 2 * tt);
+          m.elevacao[i] = zona.alturaAlvo * (1 - ss) + m.elevacao[i] * ss;
+        }
+      }
+    }
+
+    // 2. Remove chunks antigos da janela inicial sobrepostos à zona aplanada (o streaming renderiza a versão plana sem pilares/nascentes)
+    const margemChunk = raioTotal + TAMANHO_CHUNK * 0.75;
+    for (const grp of [this.grupoTerreno, this.grupoAgua]) {
+      for (let i = grp.children.length - 1; i >= 0; i--) {
+        const obj = grp.children[i];
+        const cx = obj.userData.cx as number | undefined;
+        const cz = obj.userData.cz as number | undefined;
+        if (cx === undefined || cz === undefined) continue;
+        if (Math.abs(cx - cenaX) <= margemChunk && Math.abs(cz - cenaZ) <= margemChunk) {
+          grp.remove(obj);
+          if (obj instanceof THREE.Mesh) obj.geometry.dispose();
+        }
+      }
+    }
+  }
+
   private posicionarVilaPertoSpawn(spawnGx: number, spawnGz: number): void {
     const m = this.mapaAtual;
     if (!m) return;
@@ -2138,20 +2246,33 @@ export class EngineIlha {
 
     for (let i = 0; i < 24; i++) {
       const ang = (i / 24) * Math.PI * 2;
-      for (const r of [16, 21, 26]) {
+      for (const r of [18, 24, 30, 36]) {
         const cx = spawnSX + Math.cos(ang) * r;
         const cz = spawnSZ + Math.sin(ang) * r;
         const centro = this.amostrarMundoCriatura(cx, cz);
         if (!centro || centro.ehAgua) continue;
         let aguaCount = 0;
         let varH = 0;
-        for (let k = 0; k < 6; k++) {
-          const a2 = (k / 6) * Math.PI * 2;
-          const p = this.amostrarMundoCriatura(cx + Math.cos(a2) * 8.5, cz + Math.sin(a2) * 8.5);
-          if (!p || p.ehAgua) aguaCount++;
-          else varH += Math.abs(p.altura - centro.altura);
+        let maxDiff = 0;
+        for (const raioAmostra of [4.5, 9.5, 15.5]) {
+          for (let k = 0; k < 8; k++) {
+            const a2 = (k / 8) * Math.PI * 2;
+            const p = this.amostrarMundoCriatura(
+              cx + Math.cos(a2) * raioAmostra,
+              cz + Math.sin(a2) * raioAmostra,
+            );
+            if (!p || p.ehAgua) {
+              aguaCount++;
+            } else {
+              const d = Math.abs(p.altura - centro.altura);
+              varH += d;
+              if (d > maxDiff) maxDiff = d;
+            }
+          }
         }
-        const custo = aguaCount * 15 + varH;
+        // Rejeita fortemente locais sobre nascentes/rios ou penhascos íngremes
+        const penalidadePenhasco = maxDiff > 1.8 ? (maxDiff - 1.8) * 18 : 0;
+        const custo = aguaCount * 40 + varH + penalidadePenhasco;
         if (custo < melhorCusto) {
           melhorCusto = custo;
           melhorX = cx;
@@ -2160,15 +2281,16 @@ export class EngineIlha {
       }
     }
 
-    // Aplana o terreno da vila antes de construir casas e praça para evitar desníveis e buracos
-    const altVila = this.amostrarMundoCriatura(melhorX, melhorZ)?.altura ?? 1.0;
-    this.streaming.registrarZonaAplanamento({
+    // Aplana o terreno da vila (casas, praça, loja e horta 4×7) no streaming E no mapa inicial
+    const altVila = Math.max(0.5, this.amostrarMundoCriatura(melhorX, melhorZ)?.altura ?? 1.0);
+    const zonaVila = {
       mundoX: melhorX - this.offsetCenaX,
       mundoZ: melhorZ - this.offsetCenaZ,
-      alturaAlvo: Math.max(0.5, altVila),
-      raioPlano: 13.5,
-      raioTransicao: 6.0,
-    });
+      alturaAlvo: altVila,
+      raioPlano: 17.5,
+      raioTransicao: 6.5,
+    };
+    this.aplicarZonaAplanamentoGlobal(zonaVila);
 
     const usarSombras = !this.isSoftwareGl && this.qualidade !== 'baixa';
     this.vila.construir(
@@ -2176,6 +2298,7 @@ export class EngineIlha {
       melhorZ,
       (x, z) => this.amostrarMundoCriatura(x, z)?.altura ?? 0,
       usarSombras,
+      (x, z) => Boolean(this.amostrarMundoCriatura(x, z)?.ehAgua),
     );
     this.colisaoProps.registrarCilindros('vila_estruturas', this.vila.obterCilindrosColisao());
 
@@ -2260,7 +2383,7 @@ export class EngineIlha {
 
     // Aplana o terreno do acampamento inicial (spawn + fogueira + baú) para nunca haver buraco sob a fogueira
     const altCamp = this.amostrarMundoCriatura(campX, campZ)?.altura ?? 1.0;
-    this.streaming.registrarZonaAplanamento({
+    this.aplicarZonaAplanamentoGlobal({
       mundoX: campX - this.offsetCenaX,
       mundoZ: campZ - this.offsetCenaZ,
       alturaAlvo: Math.max(0.5, altCamp),
@@ -2599,6 +2722,9 @@ export class EngineIlha {
         resolverColisao: (x, z, footY, alt, raio) =>
           this.colisaoProps.resolverColisaoHorizontal(x, z, footY, alt, raio),
         onDanoJogador: (d, f) => this.callbacks.onDanoJogador?.(d, f),
+        buscarGramaNaVila: (cx, cz, raio) => this.coberturaGrama.buscarTufoProximo(cx, cz, raio),
+        arrancarGramaNaVila: (id) => this.coberturaGrama.coletarGrama(id),
+        emitirParticulasSementes: (x, y, z) => this.projeteis.emitirImpacto(x, y, z, 0xd8c36a, 8),
       });
       this.atualizarProjeteis(dt);
       this.recursosChao.atualizarDrops(this.tempoAcumulado);

@@ -276,9 +276,9 @@ export interface ParametrosAtaqueArma {
  * Retorna o custo de energia (stamina) e o tempo de recarga (cooldown em segundos)
  * de acordo com o peso/tipo da arma ou ferramenta equipada.
  */
-export const PAUSA_RECUPERACAO_ATAQUE_SEG = 1.35;
-export const REGEN_ENERGIA_PARADO_SEG = 13;
-export const REGEN_ENERGIA_ANDANDO_SEG = 8;
+export const PAUSA_RECUPERACAO_ATAQUE_SEG = 0.9;
+export const REGEN_ENERGIA_PARADO_SEG = 19.5;
+export const REGEN_ENERGIA_ANDANDO_SEG = 12;
 
 export function obterParametrosAtaqueArma(itemId?: TipoItemId | null): ParametrosAtaqueArma {
   if (!itemId) return { custoEnergia: 12, cooldownSeg: 0.42 };

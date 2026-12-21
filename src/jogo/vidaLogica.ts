@@ -184,16 +184,41 @@ export function restaurarUmCoracao(estado: EstadoVida): EstadoVida {
 }
 
 
-/** Altura de queda (em blocos/tiles) a partir da qual o jogador começa a sofrer dano. */
-export const ALTURA_QUEDA_SEGURA_BLOCOS = 3.5;
+/** Altura mínima de queda (em tiles verticais) em que o jogador perde toda a energia (2 blocos = 8 tiles). */
+export const ALTURA_QUEDA_ENERGIA_TILES = 8;
+
+/** Altura mínima de queda (em tiles verticais) a partir da qual o jogador sofre dano de vida (3 blocos = 12 tiles). */
+export const ALTURA_QUEDA_DANO_TILES = 12;
+
+/** Alias legado mantido para compatibilidade. */
+export const ALTURA_QUEDA_SEGURA_BLOCOS = ALTURA_QUEDA_DANO_TILES;
+
+export interface ResultadoImpactoQueda {
+  danoVida: number;
+  zeraEnergia: boolean;
+}
 
 /**
- * Dano de queda: 0 até 3,5 blocos; acima disso cresce ~4,5 de vida por bloco extra.
- * Ex.: 5 blocos ≈ 7, 8 blocos ≈ 20, 12+ blocos é letal (40 de vida total).
- * Cair dentro d'água amortece a queda (0 de dano).
+ * Avalia o impacto de uma queda em tiles verticais (1 tile = ALTURA_LAJE = 0.25 u; 4 tiles = 1 bloco):
+ * - Na água: 0 dano, 0 perda de energia.
+ * - < 8 tiles (< 2 blocos): 0 dano, 0 perda de energia.
+ * - 8 a < 12 tiles (2 a < 3 blocos): 0 dano de vida, mas zera toda a energia.
+ * - >= 12 tiles (>= 3 blocos): dano progressivo de vida (~4,5 por tile a partir do 12º) + zera toda a energia.
  */
-export function calcularDanoQueda(alturaQuedaBlocos: number, naAgua: boolean): number {
-  if (naAgua) return 0;
-  if (!Number.isFinite(alturaQuedaBlocos) || alturaQuedaBlocos <= ALTURA_QUEDA_SEGURA_BLOCOS) return 0;
-  return Math.max(1, Math.round((alturaQuedaBlocos - ALTURA_QUEDA_SEGURA_BLOCOS) * 4.5));
+export function avaliarImpactoQueda(alturaQuedaTiles: number, naAgua: boolean): ResultadoImpactoQueda {
+  if (naAgua || !Number.isFinite(alturaQuedaTiles) || alturaQuedaTiles < ALTURA_QUEDA_ENERGIA_TILES) {
+    return { danoVida: 0, zeraEnergia: false };
+  }
+  if (alturaQuedaTiles < ALTURA_QUEDA_DANO_TILES) {
+    return { danoVida: 0, zeraEnergia: true };
+  }
+  const danoVida = Math.max(1, Math.round((alturaQuedaTiles - (ALTURA_QUEDA_DANO_TILES - 1)) * 4.5));
+  return { danoVida, zeraEnergia: true };
+}
+
+/**
+ * Retorna apenas o dano de vida da queda (0 abaixo de 12 tiles ou na água).
+ */
+export function calcularDanoQueda(alturaQuedaTiles: number, naAgua: boolean): number {
+  return avaliarImpactoQueda(alturaQuedaTiles, naAgua).danoVida;
 }

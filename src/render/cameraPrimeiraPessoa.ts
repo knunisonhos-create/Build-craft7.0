@@ -22,7 +22,7 @@ import {
 } from '../gen/relevoSuperficie';
 import { clamp } from '../gen/ruido';
 import { PAUSA_RECUPERACAO_ATAQUE_SEG, atualizarRegenEnergia } from './combateLogica';
-import { calcularDanoQueda } from '../jogo/vidaLogica';
+import { avaliarImpactoQueda } from '../jogo/vidaLogica';
 import { ALTURA_AGUA_MAR, ALTURA_LAJE, ALTURA_LAJE as ALTURA_LAJE_QUEDA, type ResultadoGeracaoWorker } from '../tipos';
 
 export const FOV_PRIMEIRA_PESSOA = 70;
@@ -120,8 +120,8 @@ export interface CallbacksPrimeiraPessoa {
   onCliqueEsquerdoEspecial?: (clientX: number, clientY: number, usarCentro: boolean) => boolean;
   onBotaoEsquerdoSolto?: () => void;
   onAtingirLimiteMundo?: () => void;
-  /** Chamado ao aterrissar depois de uma queda que causou dano. */
-  onQuedaComDano?: (alturaBlocos: number, dano: number) => void;
+  /** Chamado ao aterrissar depois de uma queda com impacto (zera energia a partir de 8 tiles; tira vida a partir de 12 tiles). */
+  onQuedaComDano?: (alturaTiles: number, dano: number, zeraEnergia: boolean) => void;
 }
 
 export class ControladorPrimeiraPessoa {
@@ -356,9 +356,16 @@ export class ControladorPrimeiraPessoa {
     const inicio = this.alturaInicioQueda;
     this.alturaInicioQueda = null;
     if (inicio === null) return;
-    const blocos = (inicio - pisoFinal) / ALTURA_LAJE_QUEDA;
-    const dano = calcularDanoQueda(blocos, naAgua);
-    if (dano > 0) this.callbacks.onQuedaComDano?.(blocos, dano);
+    const tiles = (inicio - pisoFinal) / ALTURA_LAJE_QUEDA;
+    const impacto = avaliarImpactoQueda(tiles, naAgua);
+    if (impacto.zeraEnergia) {
+      this.energia = 0;
+      this.pausaRegenEnergiaSeg = Math.max(this.pausaRegenEnergiaSeg, 1.0);
+      this.emitirEnergia(true);
+    }
+    if (impacto.danoVida > 0 || impacto.zeraEnergia) {
+      this.callbacks.onQuedaComDano?.(tiles, impacto.danoVida, impacto.zeraEnergia);
+    }
   }
 
   private emitirEnergia(forcar = false): void {

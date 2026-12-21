@@ -44,7 +44,6 @@ function dimensoesHitboxNodo(tipo: TipoProp, escala: number): { raio: number; al
     return { raio: 0.72 * escala, altura: 0.95 * escala };
   }
   if (
-    tipo === 'pedra' ||
     tipo === 'pedra_grande' ||
     tipo === 'rocha_grande' ||
     tipo === 'mesa_rocha' ||

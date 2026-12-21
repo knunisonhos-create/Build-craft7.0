@@ -1,0 +1,275 @@
+/**
+ * Lógica pura do sistema de IA da Vila Nível 1 (5 casas, 10 moradores) e da Loja.
+ *
+ * Composição exata da Vila Nível 1 (10 moradores):
+ *   - 1 Guarda Noturno (vigia a vila apenas à noite; descansa de dia)
+ *   - 1 Vendedor (fica dentro da Loja atrás do balcão de dia; dorme à noite)
+ *   - 2 Capinadores (andam pela vila procurando e arrancando grama dentro da área da vila)
+ *   - 2 Agricultores (seguram enxada e trabalham uma horta retangular 4×7 ao lado da vila)
+ *   - 1 Condutor de Gado (passeia ao redor da vila puxando vaca ou cavalo com corda no pescoço)
+ *   - 1 Cuidador de Galinhas (joga sementes pelo chão com 2–3 galinhas seguindo)
+ *   - 2 Moradores Livres (andam aleatoriamente pela vila e param de vez em quando)
+ *
+ * À noite (18:30–06:00), todos exceto o Guarda vão até a porta da sua casa e dormem lá dentro.
+ */
+
+import {
+  CATALOGO_ITENS,
+  adicionarItemNaMochila,
+  removerItemDaMochila,
+  contarItemNaMochila,
+  type EstadoInventario,
+  type TipoItemId,
+} from './inventarioLogica';
+
+export const NIVEL_VILA_INICIAL = 1;
+export const CASAS_VILA_NIVEL_1 = 5;
+export const MORADORES_VILA_NIVEL_1 = 10;
+
+export const HORTA_COLUNAS = 4;
+export const HORTA_LINHAS = 7;
+
+export type PapelMoradorVila =
+  | 'guarda'
+  | 'vendedor'
+  | 'capinador'
+  | 'agricultor'
+  | 'condutor_animal'
+  | 'cuidador_galinhas'
+  | 'morador';
+
+export interface DefinicaoMoradorVila {
+  indice: number;
+  papel: PapelMoradorVila;
+  nomePapel: string;
+  modelo: 'aldeao' | 'aldea' | 'guarda';
+  /** Índice da casa (0..4; casa 0 é a Loja). */
+  casaIdx: number;
+  /** Animal acompanhante, quando houver. */
+  animalCompanheiro?: 'vaca' | 'cavalo' | 'galinha';
+  qtdCompanheiros?: number;
+}
+
+/**
+ * Gera exatamente os 10 moradores de uma Vila Nível 1 (5 casas, 2 moradores por casa).
+ */
+export function criarMoradoresVilaNivel1(): DefinicaoMoradorVila[] {
+  return [
+    { indice: 0, papel: 'vendedor', nomePapel: 'Vendedor', modelo: 'aldeao', casaIdx: 0 },
+    { indice: 1, papel: 'guarda', nomePapel: 'Guarda', modelo: 'guarda', casaIdx: 1 },
+    { indice: 2, papel: 'capinador', nomePapel: 'Capinador', modelo: 'aldeao', casaIdx: 1 },
+    { indice: 3, papel: 'capinador', nomePapel: 'Capinadora', modelo: 'aldea', casaIdx: 2 },
+    { indice: 4, papel: 'agricultor', nomePapel: 'Agricultor', modelo: 'aldeao', casaIdx: 2 },
+    { indice: 5, papel: 'agricultor', nomePapel: 'Agricultora', modelo: 'aldea', casaIdx: 3 },
+    {
+      indice: 6,
+      papel: 'condutor_animal',
+      nomePapel: 'Condutor',
+      modelo: 'aldeao',
+      casaIdx: 3,
+      animalCompanheiro: 'vaca',
+      qtdCompanheiros: 1,
+    },
+    {
+      indice: 7,
+      papel: 'cuidador_galinhas',
+      nomePapel: 'Cuidadora de Galinhas',
+      modelo: 'aldea',
+      casaIdx: 4,
+      animalCompanheiro: 'galinha',
+      qtdCompanheiros: 3,
+    },
+    { indice: 8, papel: 'morador', nomePapel: 'Morador', modelo: 'aldeao', casaIdx: 4 },
+    { indice: 9, papel: 'morador', nomePapel: 'Moradora', modelo: 'aldea', casaIdx: 0 },
+  ];
+}
+
+/** Retorna true quando é noite na rotina da vila (18:30 até 06:00). */
+export function ehNoiteVila(hora: number): boolean {
+  const h = ((hora % 24) + 24) % 24;
+  return h >= 18.5 || h < 6.0;
+}
+
+/**
+ * Decide se o morador deve estar ativo no seu trabalho ou descansando/dormindo dentro da casa.
+ * - Guarda: trabalha APENAS à noite; descansa durante o dia.
+ * - Todos os outros moradores: trabalham durante o dia; entram nas casas e dormem à noite.
+ */
+export function avaliarRotinaMorador(papel: PapelMoradorVila, hora: number): 'ativo' | 'dormindo' {
+  const noite = ehNoiteVila(hora);
+  if (papel === 'guarda') {
+    return noite ? 'ativo' : 'dormindo';
+  }
+  return noite ? 'dormindo' : 'ativo';
+}
+
+export interface CelulaHorta {
+  col: number;
+  lin: number;
+  x: number;
+  z: number;
+}
+
+/**
+ * Gera as 28 células (4×7) da área de agricultura da vila centradas em (centroX, centroZ).
+ */
+export function gerarCelulasHorta4x7(
+  centroX: number,
+  centroZ: number,
+  passo = 1.0,
+): CelulaHorta[] {
+  const celulas: CelulaHorta[] = [];
+  const offX = ((HORTA_COLUNAS - 1) * passo) / 2;
+  const offZ = ((HORTA_LINHAS - 1) * passo) / 2;
+  for (let lin = 0; lin < HORTA_LINHAS; lin++) {
+    for (let col = 0; col < HORTA_COLUNAS; col++) {
+      celulas.push({
+        col,
+        lin,
+        x: centroX + col * passo - offX,
+        z: centroZ + lin * passo - offZ,
+      });
+    }
+  }
+  return celulas;
+}
+
+/**
+ * Escolhe o ângulo (yaw em radianos, Three.js +Z = 0) mais livre para a porta de uma casa ou da Loja.
+ * Testa primeiro o ângulo preferencial (voltado para a praça) e variações angulares; rejeita direções
+ * com água ou degrau/bloco bloqueando a saída na frente da porta.
+ */
+export function escolherOrientacaoPortaLivre(
+  casaX: number,
+  casaZ: number,
+  alturaCasa: number,
+  angPreferencial: number,
+  amostrarTerreno: (x: number, z: number) => { altura: number; bloqueado: boolean },
+  distTeste = 2.6,
+): number {
+  const deslocamentos = [0, Math.PI / 3, -Math.PI / 3, (2 * Math.PI) / 3, -(2 * Math.PI) / 3, Math.PI];
+  let melhorAng = angPreferencial;
+  let melhorCusto = Infinity;
+
+  for (let i = 0; i < deslocamentos.length; i++) {
+    const ang = angPreferencial + deslocamentos[i];
+    const fx = Math.sin(ang);
+    const fz = Math.cos(ang);
+    const p1 = amostrarTerreno(casaX + fx * distTeste, casaZ + fz * distTeste);
+    const p2 = amostrarTerreno(casaX + fx * (distTeste + 1.1), casaZ + fz * (distTeste + 1.1));
+    const desnivel = Math.max(Math.abs(p1.altura - alturaCasa), Math.abs(p2.altura - alturaCasa));
+    const bloq = (p1.bloqueado ? 100 : 0) + (p2.bloqueado ? 60 : 0);
+    // Pequena preferência por manter voltada para a praça quando o chão está livre e plano
+    const custo = bloq + desnivel * 20 + i * 0.25;
+    if (custo < melhorCusto) {
+      melhorCusto = custo;
+      melhorAng = ang;
+    }
+  }
+  return melhorAng;
+}
+
+// ============================================================================
+// LOJA DA VILA (COMPRA & VENDA COM MOEDAS)
+// ============================================================================
+
+export interface OfertaLojaVila {
+  id: string;
+  itemId: TipoItemId;
+  quantidade: number;
+  precoMoedas: number;
+  categoriaLoja: 'bolsa' | 'ferramenta' | 'comida';
+}
+
+export const OFERTAS_LOJA_VILA: ReadonlyArray<OfertaLojaVila> = [
+  { id: 'loja_bolsa_15', itemId: 'bolsa_mercador_15', quantidade: 1, precoMoedas: 85, categoriaLoja: 'bolsa' },
+  { id: 'loja_machado_pedra', itemId: 'machado_pedra', quantidade: 1, precoMoedas: 16, categoriaLoja: 'ferramenta' },
+  { id: 'loja_picareta_pedra', itemId: 'picareta_pedra', quantidade: 1, precoMoedas: 18, categoriaLoja: 'ferramenta' },
+  { id: 'loja_martelo_pedra', itemId: 'martelo_pedra', quantidade: 1, precoMoedas: 18, categoriaLoja: 'ferramenta' },
+  { id: 'loja_foice_pedra', itemId: 'foice_pedra', quantidade: 1, precoMoedas: 14, categoriaLoja: 'ferramenta' },
+  { id: 'loja_pa_madeira', itemId: 'pa_madeira', quantidade: 1, precoMoedas: 12, categoriaLoja: 'ferramenta' },
+  { id: 'loja_pao', itemId: 'pao', quantidade: 2, precoMoedas: 10, categoriaLoja: 'comida' },
+  { id: 'loja_erva', itemId: 'erva_medicinal', quantidade: 2, precoMoedas: 12, categoriaLoja: 'comida' },
+];
+
+export function contarMoedas(inv: EstadoInventario): number {
+  return contarItemNaMochila(inv, 'moeda');
+}
+
+export function calcularValorVendaItem(itemId: TipoItemId): number {
+  if (itemId === 'moeda') return 0;
+  const def = CATALOGO_ITENS[itemId];
+  return Math.max(1, Math.round(def.valorBase * 0.7));
+}
+
+export interface ResultadoTransacaoLoja {
+  sucesso: boolean;
+  inventario: EstadoInventario;
+  mensagem: string;
+}
+
+export function comprarItemLoja(
+  inv: EstadoInventario,
+  ofertaId: string,
+): ResultadoTransacaoLoja {
+  const oferta = OFERTAS_LOJA_VILA.find((o) => o.id === ofertaId);
+  if (!oferta) {
+    return { sucesso: false, inventario: inv, mensagem: 'Oferta não encontrada.' };
+  }
+  const moedas = contarMoedas(inv);
+  if (moedas < oferta.precoMoedas) {
+    return {
+      sucesso: false,
+      inventario: inv,
+      mensagem: `Moedas insuficientes (precisa de ${oferta.precoMoedas}, você tem ${moedas}).`,
+    };
+  }
+  const semMoedas = removerItemDaMochila(inv, 'moeda', oferta.precoMoedas);
+  if (!semMoedas.ok) {
+    return { sucesso: false, inventario: inv, mensagem: 'Moedas insuficientes.' };
+  }
+  const resAdd = adicionarItemNaMochila(semMoedas.inv, oferta.itemId, oferta.quantidade);
+  if (resAdd.adicionados < oferta.quantidade) {
+    return { sucesso: false, inventario: inv, mensagem: 'Mochila cheia para receber o item.' };
+  }
+  const nomeItem = CATALOGO_ITENS[oferta.itemId].nome;
+  return {
+    sucesso: true,
+    inventario: resAdd.inv,
+    mensagem: `Comprou ${oferta.quantidade}× ${nomeItem} por ${oferta.precoMoedas} moedas!`,
+  };
+}
+
+export function venderItemLoja(
+  inv: EstadoInventario,
+  slotIdx: number,
+  quantidade = 1,
+): ResultadoTransacaoLoja {
+  const slot = inv.mochila[slotIdx];
+  if (!slot || quantidade <= 0) {
+    return { sucesso: false, inventario: inv, mensagem: 'Nenhum item selecionado.' };
+  }
+  if (slot.itemId === 'moeda') {
+    return { sucesso: false, inventario: inv, mensagem: 'Não é possível vender moedas.' };
+  }
+  const qtdVenda = Math.min(slot.quantidade, Math.max(1, Math.floor(quantidade)));
+  const valorUnit = calcularValorVendaItem(slot.itemId);
+  const totalMoedas = valorUnit * qtdVenda;
+
+  const novaMochila = inv.mochila.map((s, idx) => {
+    if (idx !== slotIdx || !s) return s;
+    const rest = s.quantidade - qtdVenda;
+    return rest > 0 ? { ...s, quantidade: rest } : null;
+  });
+  const invPosRemocao: EstadoInventario = { ...inv, mochila: novaMochila };
+  const resMoeda = adicionarItemNaMochila(invPosRemocao, 'moeda', totalMoedas);
+  if (resMoeda.adicionados < totalMoedas) {
+    return { sucesso: false, inventario: inv, mensagem: 'Sem espaço na mochila para receber moedas.' };
+  }
+  const nomeItem = CATALOGO_ITENS[slot.itemId].nome;
+  return {
+    sucesso: true,
+    inventario: resMoeda.inv,
+    mensagem: `Vendeu ${qtdVenda}× ${nomeItem} por ${totalMoedas} moedas!`,
+  };
+}
