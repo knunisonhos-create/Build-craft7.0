@@ -159,6 +159,7 @@ export class ControladorPrimeiraPessoa {
   private pesoMovimento = 0;
   private pesoAgua = 0;
   private ultimaEnergiaEmitida = 100;
+  private energiaTravadaSobrevivencia = false;
 
   private escalando = false;
   private escaladaT = 0;
@@ -311,6 +312,33 @@ export class ControladorPrimeiraPessoa {
     } catch {
       // Fallback silencioso para drag-to-look
     }
+  }
+
+  definirEnergiaTravadaSobrevivencia(travada: boolean): void {
+    this.energiaTravadaSobrevivencia = travada;
+    if (travada && this.energia > 0) {
+      this.energia = 0;
+      this.emitirEnergia(true);
+    }
+  }
+
+  obterEnergia(): number {
+    return this.energia;
+  }
+
+  consumirEnergia(custo: number): boolean {
+    if (this.energiaTravadaSobrevivencia) {
+      if (this.energia > 0) {
+        this.energia = 0;
+        this.emitirEnergia(true);
+      }
+      return false;
+    }
+    if (custo <= 0) return true;
+    if (this.energia < custo) return false;
+    this.energia = Math.max(0, this.energia - custo);
+    this.emitirEnergia(true);
+    return true;
   }
 
   private emitirEnergia(forcar = false): void {
@@ -975,7 +1003,9 @@ export class ControladorPrimeiraPessoa {
       gastandoEnergia = true;
     }
 
-    if (!gastandoEnergia) {
+    if (this.energiaTravadaSobrevivencia) {
+      this.energia = 0;
+    } else if (!gastandoEnergia) {
       const regen = tentandoMover ? REGEN_ENERGIA_ANDANDO : REGEN_ENERGIA_PARADO;
       this.energia = Math.min(this.energiaMax, this.energia + regen * dtLim);
     }
@@ -1184,6 +1214,9 @@ export class ControladorPrimeiraPessoa {
   private readonly onPointerLockChange = () => {
     const travado = typeof document !== 'undefined' && document.pointerLockElement === this.dom;
     this.pointerLockAtivo = travado;
+    if (this.ativo) {
+      this.dom.style.cursor = travado ? 'none' : 'default';
+    }
     this.callbacks.onPointerLockChange(travado);
   };
 
@@ -1207,8 +1240,10 @@ export class ControladorPrimeiraPessoa {
         const tile = this.obterTileNaTela(0, 0, true);
         if (tile) this.callbacks.onCliqueTile(tile[0], tile[1]);
       } else if (e.button === 2) {
+        // Clique direito durante o controle de câmera libera o mouse e desliga o controle de câmera
         e.preventDefault();
-        this.callbacks.onBotaoDireito?.();
+        this.sairPointerLock();
+        this.dom.style.cursor = 'default';
       }
       return;
     }
@@ -1227,16 +1262,17 @@ export class ControladorPrimeiraPessoa {
       return;
     }
 
-    if (e.button === 0 || e.button === 2 || e.button === 1) {
-      if (e.button === 2 || e.button === 1) e.preventDefault();
-      this.arrastando = true;
-      this.moveuNoArraste = false;
-      this.inicioDragX = e.clientX;
-      this.inicioDragY = e.clientY;
-      this.ultimoPointerX = e.clientX;
-      this.ultimoPointerY = e.clientY;
-      this.dom.setPointerCapture(e.pointerId);
-      this.dom.style.cursor = 'grabbing';
+    // Com o mouse solto, clicar com botão esquerdo ou direito fora de qualquer botão (no canvas)
+    // retoma imediatamente o controle de câmera sem cursor (e entra em tela cheia se permitido)
+    if (e.button === 0 || e.button === 2) {
+      if (e.button === 2) e.preventDefault();
+      if (this.permitirPointerLock) {
+        if (typeof document !== 'undefined' && !document.fullscreenElement) {
+          document.documentElement.requestFullscreen?.().catch(() => {});
+        }
+        this.solicitarPointerLock();
+      }
+      return;
     }
   };
 

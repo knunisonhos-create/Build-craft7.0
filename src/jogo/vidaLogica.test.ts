@@ -49,21 +49,21 @@ test('coração que chega a 0 explode permanentemente e não regenera mais', () 
   assert.equal(contarCoracoesVivos(s), 3);
 });
 
-test('golpe único maior que 10 explode imediatamente o coração mais à esquerda', () => {
+test('golpe único maior que 10 explode imediatamente o coração mais à direita', () => {
   let s = criarEstadoVidaInicial();
   s = aplicarDanoVida(s, 12, 'monstro_neves');
-  assert.deepEqual(s.coracoes, [0, 10, 10, 10]);
-  assert.deepEqual(s.explodido, [true, false, false, false]);
-  assert.equal(s.explosoes[0].indice, 0);
+  assert.deepEqual(s.coracoes, [10, 10, 10, 0]);
+  assert.deepEqual(s.explodido, [false, false, false, true]);
+  assert.equal(s.explosoes[0].indice, 3);
 
   s = aplicarDanoVida(s, 15, 'lobisomem');
-  assert.deepEqual(s.coracoes, [0, 0, 10, 10]);
-  assert.deepEqual(s.explodido, [true, true, false, false]);
-  assert.equal(s.explosoes[0].indice, 1);
+  assert.deepEqual(s.coracoes, [10, 10, 0, 0]);
+  assert.deepEqual(s.explodido, [false, false, true, true]);
+  assert.equal(s.explosoes[0].indice, 2);
 
   // Não regenera corações explodidos
   s = regenerarVidaSegundo(s);
-  assert.deepEqual(s.coracoes, [0, 0, 10, 10]);
+  assert.deepEqual(s.coracoes, [10, 10, 0, 0]);
 });
 
 test('perder os 4 corações mata o jogador', () => {

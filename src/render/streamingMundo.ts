@@ -46,6 +46,7 @@ import {
   type MensagemDoWorker,
   type MensagemParaWorker,
   type ParametrosGeracao,
+  type ZonaAplanamento,
   type ResultadoChunkWorker,
   type TemposEtapaChunk,
 } from '../tipos';
@@ -359,6 +360,70 @@ export class StreamingMundo {
       this.ultimoHorizonteCx = Number.NaN;
       this.ultimoHorizonteCz = Number.NaN;
     }
+  }
+
+  /**
+   * Registra uma zona de aplanamento (acampamento inicial, vila) nos parâmetros do mundo
+   * e regenera imediatamente os chunks afetados para eliminar buracos/desníveis sob estruturas.
+   */
+  registrarZonaAplanamento(zona: ZonaAplanamento): void {
+    if (!this.parametros) return;
+    const existentes = this.parametros.zonasAplanadas ? [...this.parametros.zonasAplanadas] : [];
+    existentes.push(zona);
+    this.parametros = { ...this.parametros, zonasAplanadas: existentes };
+
+    const raioTotal = zona.raioPlano + zona.raioTransicao + 2;
+    const cxMin = Math.floor((zona.mundoX - raioTotal) / TAMANHO_CHUNK);
+    const cxMax = Math.floor((zona.mundoX + raioTotal) / TAMANHO_CHUNK);
+    const czMin = Math.floor((zona.mundoZ - raioTotal) / TAMANHO_CHUNK);
+    const czMax = Math.floor((zona.mundoZ + raioTotal) / TAMANHO_CHUNK);
+    const seedSnap = this.seedAtual;
+
+    for (let cz = czMin; cz <= czMax; cz++) {
+      for (let cx = cxMin; cx <= cxMax; cx++) {
+        const chave = chaveChunk(cx, cz);
+        const lru = this.lruDados.get(chave);
+        if (lru) {
+          this.bytesLruTotal = Math.max(0, this.bytesLruTotal - lru.bytes);
+          this.lruDados.delete(chave);
+        }
+        const ent = this.chunks.get(chave);
+        if (ent) {
+          this.descartarMalhasEntrada(ent);
+          this.chunks.delete(chave);
+        }
+        const emVooId = this.emVooPorChave.get(chave);
+        if (emVooId !== undefined) {
+          this.emVoo.delete(emVooId);
+          this.emVooPorChave.delete(chave);
+        }
+        const res = gerarChunk(cx, cz, seedSnap, 1, this.parametros, this.ctxHorizonte ?? undefined);
+        const bytes = estimarBytesDados(res.dados);
+        const nova: EntradaChunk = {
+          cx,
+          cz,
+          chave,
+          estado: 'PRONTO_MALHA',
+          lodAtual: 1,
+          dados: res.dados,
+          bytesDados: bytes,
+          pendenteTerreno: res.malhaTerreno,
+          pendenteAgua: res.malhaAgua,
+          pendenteProps: res.lotesProps,
+          malhaTerreno: null,
+          malhaAgua: null,
+          malhaGrama: null,
+          grupoRecursos: null,
+          grupoProps: null,
+          propsDisposables: [],
+          ultimoAcessoMs: performance.now(),
+          falhas: 0,
+        };
+        this.chunks.set(chave, nova);
+        this.inserirLru(chave, res.dados, bytes);
+      }
+    }
+    this.versaoChunks++;
   }
 
   definirParametrosStreaming(raioRenderChunks: number, uploadsPorFrame: number, usarSombras: boolean): void {

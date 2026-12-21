@@ -12,8 +12,8 @@ export interface ConfigAudio {
 
 const CONFIG_PADRAO: ConfigAudio = {
   mudo: false,
-  volumeMusica: 0.45,
-  volumeSfx: 0.65,
+  volumeMusica: 0.68,
+  volumeSfx: 0.34,
 };
 
 type OuvinteAudio = (config: ConfigAudio) => void;

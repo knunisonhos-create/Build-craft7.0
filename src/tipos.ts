@@ -195,6 +195,14 @@ export interface DefinicaoBioma {
   tiles: RegraTile[];
 }
 
+export interface ZonaAplanamento {
+  mundoX: number;
+  mundoZ: number;
+  alturaAlvo: number;
+  raioPlano: number;
+  raioTransicao: number;
+}
+
 export interface ParametrosGeracao {
   seed: string;
   tamanho: TamanhoMapa;
@@ -210,6 +218,7 @@ export interface ParametrosGeracao {
   biomaInicial?: number;       // Índice do bioma inicial escolhido (0..8)
   raioRenderChunks?: number;   // Padrão 10 chunks
   uploadsPorFrame?: number;    // Padrão 2 uploads de malha por frame
+  zonasAplanadas?: ZonaAplanamento[]; // Zonas planas (acampamento inicial, vilas)
 }
 
 /** Limite máximo de densidade de floresta: 1 árvore a cada 4×4 tiles. */

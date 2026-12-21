@@ -68,7 +68,15 @@ function prepararPeca(
   aoBase = 1.0,
 ): THREE.BufferGeometry {
   const g = geoBase.index ? geoBase.toNonIndexed() : geoBase.clone();
-  if (g.hasAttribute('uv')) g.deleteAttribute('uv');
+  if (!g.hasAttribute('uv')) {
+    const pAttr = g.getAttribute('position');
+    const uvs = new Float32Array(pAttr.count * 2);
+    for (let i = 0; i < pAttr.count; i++) {
+      uvs[i * 2] = pAttr.getX(i) * 0.5 + 0.5;
+      uvs[i * 2 + 1] = pAttr.getY(i) * 0.5 + 0.5;
+    }
+    g.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  }
   if (g.hasAttribute('tangent')) g.deleteAttribute('tangent');
 
   g.scale(esc[0], esc[1], esc[2]);
@@ -604,9 +612,94 @@ interface UniformsVento {
   uVentoAtivo: { value: number };
 }
 
-function criarMaterialFolhagemComVento(uniformsVento: UniformsVento): THREE.MeshStandardMaterial {
+/** Textura procedural de casca de árvore com fibras e sulcos verticais (64×64). */
+function criarTexturaCascaVertical(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  const img = ctx.createImageData(64, 64);
+  let s = 7331;
+  const rnd = () => {
+    s = (s * 16807) % 2147483647;
+    return s / 2147483647;
+  };
+  // Perfil vertical de sulcos por coluna X
+  const colSulco = new Float32Array(64);
+  for (let x = 0; x < 64; x++) {
+    colSulco[x] = (x % 4 === 0 ? -26 : x % 4 === 2 ? 16 : 0) + (rnd() - 0.5) * 18;
+  }
+  for (let y = 0; y < 64; y++) {
+    for (let x = 0; x < 64; x++) {
+      const onda = Math.sin(y * 0.35 + x * 0.7) * 8;
+      const micro = (rnd() - 0.5) * 14;
+      const no = (x > 26 && x < 34 && y > 22 && y < 36) ? -22 : 0;
+      const v = Math.max(155, Math.min(255, Math.round(220 + colSulco[x] + onda + micro + no)));
+      const k = (y * 64 + x) * 4;
+      img.data[k] = v;
+      img.data[k + 1] = Math.max(145, v - 6);
+      img.data[k + 2] = Math.max(135, v - 14);
+      img.data[k + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 3);
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Textura procedural de folhagem em tufos de folhas para copas de árvores (64×64). */
+function criarTexturaFolhas(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  ctx.fillStyle = '#cfcfcf';
+  ctx.fillRect(0, 0, 64, 64);
+  let s = 9187;
+  const rnd = () => {
+    s = (s * 16807) % 2147483647;
+    return s / 2147483647;
+  };
+  for (let i = 0; i < 160; i++) {
+    const x = rnd() * 64;
+    const y = rnd() * 64;
+    const rx = 2.2 + rnd() * 3.5;
+    const ry = 1.6 + rnd() * 2.6;
+    const ang = rnd() * Math.PI;
+    const lum = Math.round(178 + rnd() * 75);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(ang);
+    ctx.fillStyle = `rgb(${lum},${Math.min(255, lum + 8)},${Math.max(150, lum - 8)})`;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function criarMaterialFolhagemComVento(uniformsVento: UniformsVento, mapaFolhas: THREE.CanvasTexture | null): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     color: '#ffffff',
+    map: mapaFolhas ?? undefined,
     vertexColors: true,
     roughness: 1.0,
     metalness: 0.0,
@@ -660,6 +753,9 @@ export class GerenciadorProps {
   readonly grupo = new THREE.Group();
   private readonly modelos: Record<TipoProp, ModeloProp>;
   private readonly matRigido: THREE.MeshStandardMaterial;
+  private readonly matRigidoArvore: THREE.MeshStandardMaterial;
+  private readonly texCasca: THREE.CanvasTexture | null;
+  private readonly texFolhas: THREE.CanvasTexture | null;
   private readonly matCristal: THREE.MeshStandardMaterial;
   private readonly matFruta: THREE.MeshStandardMaterial;
   private readonly matFolhagem: THREE.MeshStandardMaterial;
@@ -725,7 +821,18 @@ export class GerenciadorProps {
       emissiveIntensity: 0.26,
       flatShading: true,
     });
-    this.matFolhagem = criarMaterialFolhagemComVento(this.uniformsVento);
+    this.texCasca = criarTexturaCascaVertical();
+    this.texFolhas = criarTexturaFolhas();
+    this.matRigidoArvore = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      map: this.texCasca ?? undefined,
+      vertexColors: true,
+      roughness: 0.96,
+      metalness: 0.0,
+      envMapIntensity: 0.52,
+      flatShading: true,
+    });
+    this.matFolhagem = criarMaterialFolhagemComVento(this.uniformsVento, this.texFolhas);
   }
 
   limpar(): void {
@@ -801,7 +908,7 @@ export class GerenciadorProps {
       if (mod.rigido) {
         criarInst(
           mod.rigido,
-          mod.ehCristal ? this.matCristal : mod.ehFruta ? this.matFruta : this.matRigido,
+          mod.ehCristal ? this.matCristal : mod.ehFruta ? this.matFruta : ehArvore ? this.matRigidoArvore : this.matRigido,
           Boolean(mod.tingirRigido),
           false,
         );
@@ -915,7 +1022,7 @@ export class GerenciadorProps {
       if (mod.rigido) {
         criarInst(
           mod.rigido,
-          mod.ehCristal ? this.matCristal : mod.ehFruta ? this.matFruta : this.matRigido,
+          mod.ehCristal ? this.matCristal : mod.ehFruta ? this.matFruta : ehArvore ? this.matRigidoArvore : this.matRigido,
           Boolean(mod.tingirRigido),
           false,
         );
@@ -940,6 +1047,9 @@ export class GerenciadorProps {
     for (const m of this.spriteMats) m.dispose();
     for (const t of this.spriteTexs) t.dispose();
     this.matRigido.dispose();
+    this.matRigidoArvore.dispose();
+    this.texCasca?.dispose();
+    this.texFolhas?.dispose();
     this.matCristal.dispose();
     this.matFruta.dispose();
     this.matFolhagem.dispose();

@@ -639,6 +639,36 @@ export function gerarDadosChunkPuro(
   // 3. Guarda de espigão 1×1 isolado (sem limiter global Δ <= 4)
   const tilesAlteradosEspigao = guardaEspigaoIsolado(lajes, ehTerra, dim);
 
+  // 4. Aplanamento suave de áreas especiais (acampamento inicial e vilas) para evitar buracos sob fogueira e casas
+  const zonasAplanadas = parametros.zonasAplanadas;
+  if (zonasAplanadas && zonasAplanadas.length > 0) {
+    for (let zi = 0; zi < zonasAplanadas.length; zi++) {
+      const z = zonasAplanadas[zi];
+      const raioTotal = z.raioPlano + z.raioTransicao;
+      const lajeAlvo = Math.max(1, blocosParaLajes(z.alturaAlvo));
+      for (let lz = 0; lz < dim; lz++) {
+        const gz = origemZ + lz;
+        const dz = gz + 0.5 - z.mundoZ;
+        if (Math.abs(dz) > raioTotal) continue;
+        for (let lx = 0; lx < dim; lx++) {
+          const gx = origemX + lx;
+          const dx = gx + 0.5 - z.mundoX;
+          const dist = Math.hypot(dx, dz);
+          if (dist > raioTotal) continue;
+          const idx = lz * dim + lx;
+          if (!ehTerra[idx]) continue;
+          if (dist <= z.raioPlano) {
+            lajes[idx] = lajeAlvo;
+          } else {
+            const t = (dist - z.raioPlano) / Math.max(0.001, z.raioTransicao);
+            const s = t * t * (3 - 2 * t);
+            lajes[idx] = Math.max(1, Math.round(lajeAlvo * (1 - s) + lajes[idx] * s));
+          }
+        }
+      }
+    }
+  }
+
   // Refinamento físico final de clima e bioma após altura real definida
   for (let i = 0; i < n; i++) {
     if (!ehTerra[i]) continue;

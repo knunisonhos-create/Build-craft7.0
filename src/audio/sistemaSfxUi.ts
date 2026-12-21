@@ -43,21 +43,21 @@ const URLS_SFX: Record<TipoSfxUi, string> = {
 };
 
 const GANHO_SFX: Record<TipoSfxUi, number> = {
-  click: 0.72,
-  hover: 0.22,
-  pebble: 0.6,
-  confirm: 0.78,
-  start: 0.85,
-  latch: 0.68,
-  cancel: 0.62,
-  close: 0.62,
-  denied: 0.72,
-  tab: 0.66,
-  menu_open: 0.72,
-  equip: 0.74,
-  craft: 0.82,
-  gather: 0.7,
-  drop: 0.68,
+  click: 0.24,
+  hover: 0.08,
+  pebble: 0.22,
+  confirm: 0.28,
+  start: 0.34,
+  latch: 0.24,
+  cancel: 0.22,
+  close: 0.22,
+  denied: 0.26,
+  tab: 0.22,
+  menu_open: 0.26,
+  equip: 0.28,
+  craft: 0.34,
+  gather: 0.28,
+  drop: 0.26,
 };
 
 const COOLDOWN_MS: Partial<Record<TipoSfxUi, number>> = {

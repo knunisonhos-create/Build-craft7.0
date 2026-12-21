@@ -69,7 +69,7 @@ import { HORA_INICIAL_JOGO, avancarHoraCiclo } from './ceuLogica';
 import { SistemaChuva } from './chuva';
 import { CoberturaGrama, alturaCoberturaGramaTile } from './coberturaGrama';
 import { ColisaoProps3D } from './colisaoProps';
-import { obterDropsCriatura } from './combateLogica';
+import { obterDropsCriatura, obterParametrosAtaqueArma } from './combateLogica';
 import {
   GerenciadorCriaturas,
   type InfoAmostraMundoCriatura,
@@ -502,6 +502,7 @@ export class EngineIlha {
   private inicioJanelaFps = 0;
   private ultimoSyncHoraMs = 0;
   private ultimoSyncAudioMs = 0;
+  private proxAtaquePermitidoMs = 0;
   private ultimoVisChunkX = Number.NaN;
   private ultimoVisChunkZ = Number.NaN;
   private ultimoVisChunkEmFP = false;
@@ -594,7 +595,7 @@ export class EngineIlha {
         aoCarregarPropsChunk: (chave, lotes, ox, oz, grupoProps) => {
           this.colisaoProps.registrarChunk(chave, lotes, ox, oz);
           if (grupoProps) {
-            this.nodosColeta.registrarChunk(chave, lotes, grupoProps, this.horaTotalJogo);
+            this.nodosColeta.registrarChunk(chave, lotes, grupoProps, this.horaTotalJogo, ox, oz);
           }
         },
         aoRemoverChunk: (chave) => {
@@ -628,8 +629,9 @@ export class EngineIlha {
     this.particulas = new SistemaParticulas(256, this.mapaMetaTex, 380);
     this.scene.add(this.particulas.pontos);
 
-    this.chuva = new SistemaChuva(256, this.mapaMetaTex, 850);
+    this.chuva = new SistemaChuva(256, this.mapaMetaTex, 1800);
     this.scene.add(this.chuva.pontos);
+    this.scene.add(this.chuva.linhas);
 
     this.destaqueHover = criarDestaqueTile();
     this.destaqueFixo = criarDestaqueTile();
@@ -1530,52 +1532,53 @@ export class EngineIlha {
 
     const alvoDrop = this.recursosChao.buscarDropAlvo(raioOrig, raioDir, 4.2);
     if (alvoDrop) {
-      if (this.armaFP.dispararColetaMao()) {
-        const aceito = this.callbacks.onColetarDrop
-          ? this.callbacks.onColetarDrop(alvoDrop.itemId, alvoDrop.quantidade)
-          : true;
-        if (aceito) {
-          this.recursosChao.coletarDrop(alvoDrop.id);
-          this.ultimoCheckMiraMs = 0;
-        }
+      const aceito = this.callbacks.onColetarDrop
+        ? this.callbacks.onColetarDrop(alvoDrop.itemId, alvoDrop.quantidade)
+        : true;
+      if (aceito) {
+        this.armaFP.dispararColetaMao();
+        this.recursosChao.coletarDrop(alvoDrop.id);
+        this.ultimoCheckMiraMs = 0;
       }
       return true;
     }
 
     const alvoRec = this.recursosChao.buscarRecursoAlvo(raioOrig, raioDir, 4.2);
     if (alvoRec) {
-      if (this.armaFP.dispararColetaMao()) {
-        const aceito = this.callbacks.onColetarRecursoChao
-          ? this.callbacks.onColetarRecursoChao(alvoRec.subtipo)
-          : true;
-        if (aceito) {
-          this.recursosChao.coletarRecurso(alvoRec.id);
-          this.ultimoCheckMiraMs = 0;
-        }
+      const aceito = this.callbacks.onColetarRecursoChao
+        ? this.callbacks.onColetarRecursoChao(alvoRec.subtipo)
+        : true;
+      if (aceito) {
+        this.armaFP.dispararColetaMao();
+        this.recursosChao.coletarRecurso(alvoRec.id);
+        this.ultimoCheckMiraMs = 0;
       }
       return true;
     }
 
     const alvoGrama = this.coberturaGrama.buscarGramaAlvo(raioOrig, raioDir, 3.8);
     if (alvoGrama) {
-      if (this.armaFP.dispararColetaMao()) {
-        const aceito = this.callbacks.onColetarGrama
-          ? this.callbacks.onColetarGrama()
-          : true;
-        if (aceito) {
-          this.coberturaGrama.coletarGrama(alvoGrama.id);
-          this.ultimoCheckMiraMs = 0;
-        }
+      const aceito = this.callbacks.onColetarGrama
+        ? this.callbacks.onColetarGrama()
+        : true;
+      if (aceito) {
+        this.armaFP.dispararColetaMao();
+        this.coberturaGrama.coletarGrama(alvoGrama.id);
+        this.ultimoCheckMiraMs = 0;
       }
       return true;
     }
 
     // 2c. Coleta ativa em árvores, rochas grandes, veios de carvão/cobre/ferro e arbustos (incluindo espinhos)
-    const alvoNodo = this.nodosColeta.buscarNodoAlvo(raioOrig, raioDir, 3.9);
+    const alvoNodo = this.nodosColeta.buscarNodoAlvo(raioOrig, raioDir, 4.3);
     if (alvoNodo) {
+      const agoraMs = performance.now();
+      const paramsArma = obterParametrosAtaqueArma(this.armaEquipadaAtual);
+      if (agoraMs < this.proxAtaquePermitidoMs) {
+        return true;
+      }
       const aval = avaliarColetaNodo(alvoNodo.tipo, this.armaEquipadaAtual);
       if (aval.danoJogador > 0) {
-        this.armaFP.dispararColetaMao();
         this.callbacks.onDanoJogador?.(aval.danoJogador, aval.causaDano ?? 'Arbusto com espinhos');
         if (aval.aviso) this.callbacks.onAvisoColeta?.(aval.aviso);
         this.projeteis.emitirImpacto(alvoNodo.x, alvoNodo.y + 0.55, alvoNodo.z, 0xd93848, 8);
@@ -1585,10 +1588,16 @@ export class EngineIlha {
         if (aval.aviso) this.callbacks.onAvisoColeta?.(aval.aviso);
         return true;
       }
+      if (!this.cameraFP.consumirEnergia(paramsArma.custoEnergia)) {
+        this.callbacks.onAvisoColeta?.('Sem energia! Coma ou descanse para agir.');
+        return true;
+      }
+      this.proxAtaquePermitidoMs = agoraMs + paramsArma.cooldownSeg * 1000;
       const animOk = this.armaEquipadaAtual
         ? this.armaFP.dispararAtaque()
         : this.armaFP.dispararColetaMao();
       if (animOk) {
+        // Durabilidade só gasta porque de fato acertou um recurso válido
         if (this.armaEquipadaAtual) this.callbacks.onAtaqueArma?.();
         const resHit = this.nodosColeta.atingirNodo(alvoNodo.id, aval.danoAoNodo, this.horaTotalJogo);
         const corPart =
@@ -1619,10 +1628,18 @@ export class EngineIlha {
       return true;
     }
 
-        // 3. Coleta de terra seca com a pá de madeira apontando para um chão de terra
+    // 3. Coleta de terra seca com a pá de madeira apontando para um chão de terra
     if (this.armaEquipadaAtual === 'pa_madeira') {
       const tileTerra = this.obterTileTerraAlcancavel(clientX, clientY, usarCentro);
       if (tileTerra) {
+        const agoraMs = performance.now();
+        const paramsPa = obterParametrosAtaqueArma('pa_madeira');
+        if (agoraMs < this.proxAtaquePermitidoMs) return true;
+        if (!this.cameraFP.consumirEnergia(paramsPa.custoEnergia)) {
+          this.callbacks.onAvisoColeta?.('Sem energia! Coma ou descanse para agir.');
+          return true;
+        }
+        this.proxAtaquePermitidoMs = agoraMs + paramsPa.cooldownSeg * 1000;
         if (this.armaFP.dispararAtaque()) {
           this.callbacks.onAtaqueArma?.();
           this.callbacks.onColetarTerra?.(tileTerra[0], tileTerra[1]);
@@ -1631,19 +1648,31 @@ export class EngineIlha {
       }
     }
 
-    // 4. Golpe / disparo com a arma equipada em primeira pessoa (ou soco desarmado)
+    // 4. Golpe / disparo com a arma equipada em primeira pessoa (ou soco desarmado se houver inimigo à frente)
+    const agoraMs = performance.now();
+    const paramsArma = obterParametrosAtaqueArma(this.armaEquipadaAtual);
+    if (agoraMs < this.proxAtaquePermitidoMs) {
+      return true;
+    }
+
     if (this.armaEquipadaAtual) {
       const arma = this.armaEquipadaAtual;
       const defArma = CATALOGO_ITENS[arma];
       const dano = 1 + (defArma?.danoBonus ?? 0);
       const ehArco = arma === 'arco_simples' || arma === 'arco_ferro';
 
+      if (!this.cameraFP.consumirEnergia(paramsArma.custoEnergia)) {
+        this.callbacks.onAvisoColeta?.('Sem energia! Coma ou descanse para atacar.');
+        return true;
+      }
+      this.proxAtaquePermitidoMs = agoraMs + paramsArma.cooldownSeg * 1000;
+
       if (this.armaFP.dispararAtaque()) {
-        this.callbacks.onAtaqueArma?.();
         this.cameraFP.camera.getWorldPosition(this.tmpOrigCombate);
         this.cameraFP.camera.getWorldDirection(this.tmpDirCombate);
 
         if (ehArco) {
+          this.callbacks.onAtaqueArma?.();
           this.projeteis.dispararFlecha(
             this.tmpOrigCombate,
             this.tmpDirCombate,
@@ -1653,7 +1682,7 @@ export class EngineIlha {
           );
         } else {
           const temAlcance = Boolean(defArma?.aplicacoes?.some((a) => a.tipo === 'alcance'));
-          const alcance = temAlcance ? 3.2 : 2.2;
+          const alcance = temAlcance ? 3.2 : 2.3;
           const acertos = this.criaturas.atingirCriaturasNaArea(
             this.tmpOrigCombate,
             this.tmpDirCombate,
@@ -1663,6 +1692,8 @@ export class EngineIlha {
             6.0,
           );
           if (acertos.length > 0) {
+            // Durabilidade só é descontada quando o golpe realmente acerta um alvo!
+            this.callbacks.onAtaqueArma?.();
             this.processarAcertosCombate(acertos);
           }
         }
@@ -1670,21 +1701,25 @@ export class EngineIlha {
       return true;
     }
 
-    // Soco desarmado (dano = 1, alcance 2,2 blocos, sem gastar durabilidade)
-    if (this.armaFP.dispararColetaMao()) {
-      this.cameraFP.camera.getWorldPosition(this.tmpOrigCombate);
-      this.cameraFP.camera.getWorldDirection(this.tmpDirCombate);
-      const acertos = this.criaturas.atingirCriaturasNaArea(
-        this.tmpOrigCombate,
-        this.tmpDirCombate,
-        2.2,
-        Math.PI / 3,
-        1,
-        4.5,
-      );
-      if (acertos.length > 0) {
-        this.processarAcertosCombate(acertos);
+    // Soco desarmado: só dispara se houver criatura no alcance (nunca anima mão de coleta no chão vazio!)
+    this.cameraFP.camera.getWorldPosition(this.tmpOrigCombate);
+    this.cameraFP.camera.getWorldDirection(this.tmpDirCombate);
+    const acertosMao = this.criaturas.atingirCriaturasNaArea(
+      this.tmpOrigCombate,
+      this.tmpDirCombate,
+      2.2,
+      Math.PI / 3,
+      1,
+      4.5,
+    );
+    if (acertosMao.length > 0) {
+      if (!this.cameraFP.consumirEnergia(paramsArma.custoEnergia)) {
+        this.callbacks.onAvisoColeta?.('Sem energia! Coma ou descanse para atacar.');
+        return true;
       }
+      this.proxAtaquePermitidoMs = agoraMs + paramsArma.cooldownSeg * 1000;
+      this.armaFP.dispararColetaMao();
+      this.processarAcertosCombate(acertosMao);
       return true;
     }
 
@@ -2024,6 +2059,16 @@ export class EngineIlha {
       }
     }
 
+    // Aplana o terreno da vila antes de construir casas e praça para evitar desníveis e buracos
+    const altVila = this.amostrarMundoCriatura(melhorX, melhorZ)?.altura ?? 1.0;
+    this.streaming.registrarZonaAplanamento({
+      mundoX: melhorX - this.offsetCenaX,
+      mundoZ: melhorZ - this.offsetCenaZ,
+      alturaAlvo: Math.max(0.5, altVila),
+      raioPlano: 13.5,
+      raioTransicao: 6.0,
+    });
+
     const usarSombras = !this.isSoftwareGl && this.qualidade !== 'baixa';
     this.vila.construir(
       melhorX,
@@ -2112,11 +2157,21 @@ export class EngineIlha {
       }
     }
 
+    // Aplana o terreno do acampamento inicial (spawn + fogueira + baú) para nunca haver buraco sob a fogueira
+    const altCamp = this.amostrarMundoCriatura(campX, campZ)?.altura ?? 1.0;
+    this.streaming.registrarZonaAplanamento({
+      mundoX: campX - this.offsetCenaX,
+      mundoZ: campZ - this.offsetCenaZ,
+      alturaAlvo: Math.max(0.5, altCamp),
+      raioPlano: 6.8,
+      raioTransicao: 4.5,
+    });
+
     this.acampamento.construir(
       campX,
       campZ,
       yaw,
-      (x, z) => this.amostrarMundoCriatura(x, z)?.altura ?? 0,
+      (x, z) => this.amostrarMundoCriatura(x, z)?.altura ?? altCamp,
     );
     const posBau = this.acampamento.obterPosicaoBau();
     const yFogueira = this.amostrarMundoCriatura(campX, campZ)?.altura ?? 0;
@@ -2136,6 +2191,14 @@ export class EngineIlha {
     if (this.modoJogo && !this.acampamento.ativo) {
       this.posicionarAcampamentoNoSpawn(gx, gz);
     }
+  }
+
+  definirEnergiaTravadaSobrevivencia(travada: boolean): void {
+    this.cameraFP.definirEnergiaTravadaSobrevivencia(travada);
+  }
+
+  solicitarPointerLock(): void {
+    this.cameraFP.solicitarPointerLock();
   }
 
   definirModoJogo(ativo: boolean): void {
@@ -2461,13 +2524,30 @@ export class EngineIlha {
       this.renderer.getPixelRatio(),
       mostrarEfeitos && animar,
     );
+    let intensidadeChuvaFrame = 0;
+    const nZonasFrame = this.uniformsTerreno.uNumZonasChuva.value;
+    const zonasVecFrame = this.uniformsTerreno.uZonasChuva.value;
+    for (let zi = 0; zi < nZonasFrame; zi++) {
+      const z = zonasVecFrame[zi];
+      if (z.z <= 0.5 || z.w <= 0.01) continue;
+      const d = Math.hypot(alvoX - z.x, alvoZ - z.y);
+      if (d < z.z + 8) {
+        const borda = Math.min(1, (z.z + 8 - d) / (z.z * 0.28 + 8));
+        intensidadeChuvaFrame = Math.max(intensidadeChuvaFrame, borda * z.w);
+      }
+    }
+    const alvoYChuva = emFP ? this.cameraFP.posicao.y : 4.0;
     this.chuva.atualizar(
       this.tempoAcumulado,
       this.ventoX,
       this.ventoZ,
       zoom,
       this.renderer.getPixelRatio(),
-      mostrarEfeitos && animar,
+      modoNormal && animar,
+      alvoX,
+      alvoYChuva,
+      alvoZ,
+      intensidadeChuvaFrame,
     );
 
     if (this.callbacks.onAmbienteAudio && agora - this.ultimoSyncAudioMs > 450) {

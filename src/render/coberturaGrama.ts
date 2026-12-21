@@ -347,7 +347,7 @@ export class CoberturaGrama {
             calcularGeometriaTopTile(dadosRelevo, tx, tz, geoP, ALTURA_LAJE);
             const span = Math.max(geoP.yNW, geoP.ySW, geoP.ySE, geoP.yNE) - Math.min(geoP.yNW, geoP.ySW, geoP.ySE, geoP.yNE);
             // Evita grama flutuando em rampas de 45° ou encostas inclinadas (>= 2 lajes)
-            if (span > ALTURA_LAJE + 0.03) continue;
+            if (span > ALTURA_LAJE * 0.85) continue;
 
             for (let q = 0; q < qtdMax; q++) {
               const hr = hash2D(tx * 5 + q * 13, tz * 7 + q * 17, seedNum ^ 0x1a2b3c4d);
@@ -360,7 +360,7 @@ export class CoberturaGrama {
 
               const lx = clamp(0.18 + hash2D(tx + q * 31, tz + 3, seedNum ^ 101) * 0.64, 0.1, 0.9);
               const lz = clamp(0.18 + hash2D(tx + 7, tz + q * 37, seedNum ^ 211) * 0.64, 0.1, 0.9);
-              const y = Math.max(ALTURA_AGUA_MAR, avaliarAlturaNaSuperficie(geoP, lx, lz)) - 0.02;
+              const y = Math.max(ALTURA_AGUA_MAR, avaliarAlturaNaSuperficie(geoP, lx, lz)) - (0.04 + span * 0.32);
               if (y < minY) minY = y;
               if (y > maxY) maxY = y;
 
@@ -533,7 +533,7 @@ export class CoberturaGrama {
 
         calcularGeometriaTopTileHalo(haloRef, lx, lz, geoP, ALTURA_LAJE);
         const span = Math.max(geoP.yNW, geoP.ySW, geoP.ySE, geoP.yNE) - Math.min(geoP.yNW, geoP.ySW, geoP.ySE, geoP.yNE);
-        if (span > ALTURA_LAJE + 0.03) continue;
+        if (span > ALTURA_LAJE * 0.85) continue;
 
         const bIdx = bioma[i];
         const dens = densidadeGramaTile(bIdx, def.detalhe);
@@ -552,7 +552,7 @@ export class CoberturaGrama {
 
           const ox = clamp(0.18 + hash2D(gx + q * 31, gz + 3, seedNum ^ 101) * 0.64, 0.1, 0.9);
           const oz = clamp(0.18 + hash2D(gx + 7, gz + q * 37, seedNum ^ 211) * 0.64, 0.1, 0.9);
-          const y = Math.max(ALTURA_AGUA_MAR, avaliarAlturaNaSuperficie(geoP, ox, oz)) - 0.02;
+          const y = Math.max(ALTURA_AGUA_MAR, avaliarAlturaNaSuperficie(geoP, ox, oz)) - (0.04 + span * 0.32);
           if (y < minY) minY = y;
           if (y > maxY) maxY = y;
 

@@ -22,6 +22,7 @@ import {
   type DadosChunkPuro,
   type LotePropInstancias,
   type TipoProp,
+  type ZonaAplanamento,
 } from '../../tipos';
 import { avaliarAlturaNaSuperficie, criarGeometriaTopTileVazia } from '../relevoSuperficie';
 import { AGUA_FOZ, AGUA_LAGOA, AGUA_MAR, AGUA_OASIS, AGUA_RIO } from '../rios';
@@ -63,6 +64,7 @@ export function gerarPropsChunk(
   seedNum: number,
   espacamentoFloresta: number,
   getCanto: (lx: number, lz: number, cIdx: number) => number,
+  zonasAplanadas?: ZonaAplanamento[],
 ): LotePropInstancias[] {
   const { cx, cz, dimHalo1, tile, bioma, tipoAgua, temperatura, lajes, elevacao, haloLajes } = dados;
   const origemX = cx * TAMANHO_CHUNK;
@@ -104,6 +106,22 @@ export function gerarPropsChunk(
       const hBlocos = hLajes * ALTURA_LAJE;
       const ta = tipoAgua[i];
       const temAgua = ta !== AGUA_NENHUMA_LOCAL || def.ehAgua;
+
+      // Mantém livres de árvores/pedras as áreas aplanadas de acampamento e vila
+      if (zonasAplanadas && zonasAplanadas.length > 0) {
+        let dentroZona = false;
+        for (let zi = 0; zi < zonasAplanadas.length; zi++) {
+          const z = zonasAplanadas[zi];
+          const rLim = z.raioPlano + 1.2;
+          const dx = gx + 0.5 - z.mundoX;
+          const dz = gz + 0.5 - z.mundoZ;
+          if (dx * dx + dz * dz <= rLim * rLim) {
+            dentroZona = true;
+            break;
+          }
+        }
+        if (dentroZona) continue;
+      }
 
       // 0) Anel de pedras 3D obrigatório ao redor de toda nascente
       if (!temAgua && dados.ehAnelNascente[i] === 1) {
@@ -174,7 +192,7 @@ export function gerarPropsChunk(
         auxGeo.ySE = ySE;
         auxGeo.yNE = yNE;
         const inclinado = spanC > 0.12;
-        const afundarTerra = ehArvC ? (inclinado ? 0.30 : 0.06) : (inclinado ? 0.10 : 0.03);
+        const afundarTerra = ehArvC ? (0.08 + spanC * 0.45) : (0.06 + spanC * 0.42);
         const jx = ehArvC ? 0 : (hash2D(gx + 17, gz + 3, seedNum ^ 101) - 0.5) * 0.42;
         const jz = ehArvC ? 0 : (hash2D(gx + 7, gz + 29, seedNum ^ 211) - 0.5) * 0.42;
         const rot = ehArvC
@@ -212,7 +230,7 @@ export function gerarPropsChunk(
         const ySEm = getCanto(lx, lz, 2);
         const yNEm = getCanto(lx, lz, 3);
         const spanM = Math.max(yNWm, ySWm, ySEm, yNEm) - Math.min(yNWm, ySWm, ySEm, yNEm);
-        if (spanM <= ALTURA_LAJE + 0.04) {
+        if (spanM <= ALTURA_LAJE * 0.90) {
           auxGeo.yNW = yNWm;
           auxGeo.ySW = ySWm;
           auxGeo.ySE = ySEm;
@@ -245,7 +263,7 @@ export function gerarPropsChunk(
               const rotM = hash2D(gx + 31, gz + 17, seedNum ^ 0x4129) * Math.PI * 2;
               const escM = 0.92 + hash2D(gx + 9, gz + 27, seedNum ^ 0x7712) * 0.36;
               const [mr, mg, mb] = hexParaRgb(corMin);
-              const pyM = avaliarAlturaNaSuperficie(auxGeo, 0.5, 0.5) - 0.05;
+              const pyM = avaliarAlturaNaSuperficie(auxGeo, 0.5, 0.5) - (0.08 + spanM * 0.42);
               addProp(tipoMin, gx + 0.5, pyM, gz + 0.5, escM, rotM, mr / 255, mg / 255, mb / 255, 0);
               continue;
             }
@@ -258,7 +276,7 @@ export function gerarPropsChunk(
             if (rEsp < 0.32) {
               const rotE = hash2D(gx + 7, gz + 19, seedNum ^ 0x8231) * Math.PI * 2;
               const escE = 0.9 + hash2D(gx + 11, gz + 23, seedNum ^ 0x6142) * 0.28;
-              const pyE = avaliarAlturaNaSuperficie(auxGeo, 0.5, 0.5) - 0.03;
+              const pyE = avaliarAlturaNaSuperficie(auxGeo, 0.5, 0.5) - (0.06 + spanM * 0.38);
               addProp('arbusto_espinhos', gx + 0.5, pyE, gz + 0.5, escE, rotE, 1, 1, 1, ventoM);
               continue;
             }

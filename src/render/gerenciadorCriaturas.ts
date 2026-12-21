@@ -24,7 +24,9 @@ import {
   type ModoAnimacaoCriatura,
 } from './criaturas/helpersHex';
 import {
+  avaliarColisaoArmaMonstro,
   intersecarSegmentoCilindroVertical,
+  obterTamanhoBandoCriatura,
   testarAcertoCone,
 } from './combateLogica';
 import type { VilaHexagonal } from './vila';
@@ -87,6 +89,10 @@ interface EntidadeAtiva {
   tempoDecisao: number;
   cooldownAtaque: number;
   tempoAtaqueAnim: number;
+  ataqueEmAndamento: boolean;
+  ataqueDuracao: number;
+  ataqueProgresso: number;
+  ataqueJaAcertou: boolean;
   tempoVoo: number;
   voando: boolean;
   alturaVoo: number;
@@ -130,7 +136,7 @@ const RAIO_SPAWN_HOSTIL_MAX = 100;
 const RAIO_DESPAWN = 125;
 const RAIO_SEGURO_ACAMPAMENTO = 24;
 const RAIO_SEGURO_VILA = 20;
-const MAX_HOSTIS_REGIAO = 4;
+const MAX_HOSTIS_REGIAO = 10;
 const DIST_MIN_ENTRE_HOSTIS = 22;
 const DIST_MIN_ENTRE_HOSTIS_SQ = DIST_MIN_ENTRE_HOSTIS * DIST_MIN_ENTRE_HOSTIS;
 const CHANCE_PERMITIR_HOSTIL = 0.18;
@@ -243,6 +249,10 @@ export class GerenciadorCriaturas {
       tempoDecisao: 0.4 + Math.random() * 3.0,
       cooldownAtaque: 0,
       tempoAtaqueAnim: 0,
+      ataqueEmAndamento: false,
+      ataqueDuracao: 0.68,
+      ataqueProgresso: 0,
+      ataqueJaAcertou: false,
       tempoVoo: 3 + Math.random() * 7,
       voando: voandoInicial,
       alturaVoo,
@@ -580,7 +590,20 @@ export class GerenciadorCriaturas {
       if (atualizarCooldown) {
         this.cooldownSpawnHostil = 22 + Math.random() * 20;
       }
+      const tamBando = obterTamanhoBandoCriatura(escolhida.id);
+      const restantesPermitidos = Math.max(1, escolhida.maxAtivos - this.contarPorTipo(escolhida.id));
+      const qtdCriar = Math.min(tamBando, restantesPermitidos);
       this.criarEntidade(escolhida.id, sx, sz, amostra.altura, false, ctx.usarSombras);
+      for (let b = 1; b < qtdCriar; b++) {
+        const angB = (b / Math.max(1, qtdCriar - 1)) * Math.PI * 2 + Math.random() * 0.9;
+        const raioB = 1.8 + Math.random() * 2.8;
+        const bx = sx + Math.cos(angB) * raioB;
+        const bz = sz + Math.sin(angB) * raioB;
+        const amB = ctx.amostrarMundo(bx, bz);
+        if (amB && !amB.ehAgua && !this.estaEmZonaSegura(ctx, bx, bz)) {
+          this.criarEntidade(escolhida.id, bx, bz, amB.altura, false, ctx.usarSombras);
+        }
+      }
       return true;
     }
     return false;
@@ -1203,13 +1226,40 @@ export class GerenciadorCriaturas {
       e.y += (alvoY - e.y) * Math.min(1, dt * 2.5);
       e.modoAnim = dJ < 6.0 ? 'swoop' : 'fly';
 
-      if (dJ <= e.def.raioAtaque && e.cooldownAtaque <= 0 && this.cooldownGlobalDano <= 0) {
+      if (e.ataqueEmAndamento) {
+        e.ataqueProgresso += dt / Math.max(0.2, e.ataqueDuracao);
+        e.modoAnim = 'atk';
+        if (!e.ataqueJaAcertou && !ctx.jogadorMorto && this.cooldownGlobalDano <= 0) {
+          const hit = avaliarColisaoArmaMonstro({
+            monstroX: e.x,
+            monstroY: e.y,
+            monstroZ: e.z,
+            monstroYaw: e.yaw,
+            escala: e.def.escala,
+            alcanceArma: e.def.raioAtaque,
+            progressoAnim: e.ataqueProgresso,
+            jogadorX: ctx.jogadorX,
+            jogadorY: ctx.jogadorY,
+            jogadorZ: ctx.jogadorZ,
+          });
+          if (hit.acertou) {
+            e.ataqueJaAcertou = true;
+            e.tempoSemAcertarGolpe = 0;
+            this.cooldownGlobalDano = COOLDOWN_DANO_JOGADOR;
+            ctx.onDanoJogador(e.def.dano, e.def.nome);
+          }
+        }
+        if (e.ataqueProgresso >= 1) {
+          e.ataqueEmAndamento = false;
+        }
+      } else if (dJ <= e.def.raioAtaque && e.cooldownAtaque <= 0) {
         e.cooldownAtaque = e.def.cooldownAtaque;
+        e.ataqueEmAndamento = true;
+        e.ataqueDuracao = 0.65;
+        e.ataqueProgresso = 0;
+        e.ataqueJaAcertou = false;
         e.tempoAtaqueAnim = 0.65;
         e.modoAnim = 'atk';
-        e.tempoSemAcertarGolpe = 0;
-        this.cooldownGlobalDano = COOLDOWN_DANO_JOGADOR;
-        ctx.onDanoJogador(e.def.dano, e.def.nome);
       }
       return;
     }
@@ -1447,18 +1497,56 @@ export class GerenciadorCriaturas {
         return;
       }
 
-      this.moverEmDirecao(e, ctx.jogadorX, ctx.jogadorZ, e.def.velocidadePerseguicao, dt, ctx);
-      e.modoAnim =
-        e.def.id === 'lobisomem_quad' && distJog > 5.0 ? 'run' : 'walk';
+      // Enquanto executa a animação de golpe, vira-se para o jogador e testa colisão real da arma na janela ativa
+      if (e.ataqueEmAndamento) {
+        e.ataqueProgresso += dt / Math.max(0.2, e.ataqueDuracao);
+        const angAlvo = Math.atan2(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+        e.yaw = aproximarAngulo(e.yaw, angAlvo, dt * 4.0);
+        e.modoAnim = 'atk';
+        if (!e.ataqueJaAcertou && !ctx.jogadorMorto && this.cooldownGlobalDano <= 0) {
+          const hit = avaliarColisaoArmaMonstro({
+            monstroX: e.x,
+            monstroY: e.y,
+            monstroZ: e.z,
+            monstroYaw: e.yaw,
+            escala: e.def.escala,
+            alcanceArma: e.def.raioAtaque,
+            progressoAnim: e.ataqueProgresso,
+            jogadorX: ctx.jogadorX,
+            jogadorY: ctx.jogadorY,
+            jogadorZ: ctx.jogadorZ,
+          });
+          if (hit.acertou) {
+            e.ataqueJaAcertou = true;
+            e.tempoSemAcertarGolpe = 0;
+            this.cooldownGlobalDano = COOLDOWN_DANO_JOGADOR;
+            ctx.onDanoJogador(e.def.dano, e.def.nome);
+          }
+        }
+        if (e.ataqueProgresso >= 1) {
+          e.ataqueEmAndamento = false;
+        }
+        return;
+      }
+
+      // Aproxima-se até a distância de ataque (mantendo folga mínima para não sobrepor o jogador)
+      if (distJog > Math.max(0.95, e.def.raioAtaque * 0.72)) {
+        this.moverEmDirecao(e, ctx.jogadorX, ctx.jogadorZ, e.def.velocidadePerseguicao, dt, ctx);
+        e.modoAnim = e.def.id === 'lobisomem_quad' && distJog > 5.0 ? 'run' : 'walk';
+      } else {
+        const angAlvo = Math.atan2(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+        e.yaw = aproximarAngulo(e.yaw, angAlvo, dt * 6.0);
+        e.modoAnim = 'idle';
+      }
 
       if (distJog <= e.def.raioAtaque && e.cooldownAtaque <= 0) {
         e.cooldownAtaque = e.def.cooldownAtaque;
-        e.tempoAtaqueAnim = 0.62;
-        if (this.cooldownGlobalDano <= 0 && Math.abs(ctx.jogadorY - e.y) < 3.2) {
-          e.tempoSemAcertarGolpe = 0;
-          this.cooldownGlobalDano = COOLDOWN_DANO_JOGADOR;
-          ctx.onDanoJogador(e.def.dano, e.def.nome);
-        }
+        e.ataqueEmAndamento = true;
+        e.ataqueDuracao = 0.68;
+        e.ataqueProgresso = 0;
+        e.ataqueJaAcertou = false;
+        e.tempoAtaqueAnim = 0.68;
+        e.modoAnim = 'atk';
       }
       return;
     }

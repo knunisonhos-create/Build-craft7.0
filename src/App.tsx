@@ -72,6 +72,14 @@ import { MenuForja, type EstadoForjaDados } from './ui/MenuForja';
 import { MenuForno, type EstadoFornoDados } from './ui/MenuForno';
 import { fabricarNaForja, type ReceitaForja, type TipoForja } from './jogo/recursosForjasLogica';
 import { MenuInventario } from './ui/MenuInventario';
+import {
+  aplicarSonoSobrevivencia,
+  avancarSobrevivencia,
+  energiaTravadaPorSobrevivencia,
+  revelarAreaExplorada,
+  type MarcadorMapa,
+} from './jogo/sobrevivenciaLogica';
+import { MapaExpandido } from './ui/MapaExpandido';
 import { Minimapa, type HandleMinimapa, type MarcadoresMinimapa } from './ui/Minimapa';
 import {
   BIOMAS_SELECIONAVEIS,
@@ -108,6 +116,10 @@ interface SaveLimpo {
   nodosEsgotados?: string[];
   moitasRespawn?: Record<string, number>;
   recursosChaoColetados?: string[];
+  fome?: number;
+  sono?: number;
+  celulasExploradas?: string[];
+  marcadoresMapa?: MarcadorMapa[];
 }
 
 function sortearSeed(prefixo?: string): string {
@@ -143,6 +155,10 @@ function carregarSaveLimpo(): SaveLimpo | null {
       nodosEsgotados: Array.isArray(data.nodosEsgotados) ? data.nodosEsgotados : [],
       moitasRespawn: data.moitasRespawn && typeof data.moitasRespawn === 'object' ? data.moitasRespawn : {},
       recursosChaoColetados: Array.isArray(data.recursosChaoColetados) ? data.recursosChaoColetados : [],
+      fome: typeof data.fome === 'number' ? data.fome : 100,
+      sono: typeof data.sono === 'number' ? data.sono : 100,
+      celulasExploradas: Array.isArray(data.celulasExploradas) ? data.celulasExploradas : [],
+      marcadoresMapa: Array.isArray(data.marcadoresMapa) ? data.marcadoresMapa : [],
     };
   } catch {
     return null;
@@ -192,6 +208,14 @@ export default function App() {
   const [bau, setBau] = useState<Array<SlotInventario | null>>(() => criarBauTesteInicial());
   const [bauAberto, setBauAberto] = useState(false);
   const [inventarioAberto, setInventarioAberto] = useState(false);
+  const [mapaExpandidoAberto, setMapaExpandidoAberto] = useState(false);
+  const [celulasExploradas, setCelulasExploradas] = useState<Set<string>>(() => new Set());
+  const [marcadoresMapa, setMarcadoresMapa] = useState<MarcadorMapa[]>([]);
+  const [posJogadorMapa, setPosJogadorMapa] = useState<{ x: number; z: number; yaw: number }>({
+    x: 0,
+    z: 0,
+    yaw: 0,
+  });
   const [fornos, setFornos] = useState<Record<string, EstadoFornoDados>>({});
   const [fornoAbertoId, setFornoAbertoId] = useState<string | null>(null);
   const [forjas, setForjas] = useState<Record<string, EstadoForjaDados>>({});
@@ -261,6 +285,9 @@ export default function App() {
   const forjasRef = useRef(forjas);
   const forjaAbertoIdRef = useRef(forjaAbertoId);
   const modalDormirRef = useRef(modalDormirAberto);
+  const mapaExpandidoRef = useRef(mapaExpandidoAberto);
+  const celulasExploradasRef = useRef(celulasExploradas);
+  const marcadoresMapaRef = useRef(marcadoresMapa);
   const dormindoRef = useRef(dormindo);
   const vidaMortaRef = useRef(vida.morto);
   const modoConstrucaoRef = useRef(modoConstrucao);
@@ -281,7 +308,14 @@ export default function App() {
   useEffect(() => { biomaAtualRef.current = biomaAtual; }, [biomaAtual]);
   useEffect(() => { mapaRef.current = mapa; }, [mapa]);
   useEffect(() => { atributosRef.current = atributos; }, [atributos]);
-  useEffect(() => { inventarioRef.current = inventario; }, [inventario]);
+  useEffect(() => {
+    inventarioRef.current = inventario;
+    const travada = energiaTravadaPorSobrevivencia({ fome: inventario.fome, sono: inventario.sono });
+    engineRef.current?.definirEnergiaTravadaSobrevivencia(travada);
+    if (travada) {
+      setEnergiaFP(0);
+    }
+  }, [inventario]);
   useEffect(() => { bauRef.current = bau; }, [bau]);
   useEffect(() => { bauAbertoRef.current = bauAberto; }, [bauAberto]);
   useEffect(() => { inventarioAbertoRef.current = inventarioAberto; }, [inventarioAberto]);
@@ -290,6 +324,9 @@ export default function App() {
   useEffect(() => { forjasRef.current = forjas; }, [forjas]);
   useEffect(() => { forjaAbertoIdRef.current = forjaAbertoId; }, [forjaAbertoId]);
   useEffect(() => { modalDormirRef.current = modalDormirAberto; }, [modalDormirAberto]);
+  useEffect(() => { mapaExpandidoRef.current = mapaExpandidoAberto; }, [mapaExpandidoAberto]);
+  useEffect(() => { celulasExploradasRef.current = celulasExploradas; }, [celulasExploradas]);
+  useEffect(() => { marcadoresMapaRef.current = marcadoresMapa; }, [marcadoresMapa]);
   useEffect(() => { dormindoRef.current = dormindo; }, [dormindo]);
   useEffect(() => { vidaMortaRef.current = vida.morto; }, [vida.morto]);
   useEffect(() => { modoConstrucaoRef.current = modoConstrucao; }, [modoConstrucao]);
@@ -384,11 +421,42 @@ export default function App() {
         },
         onViewportMinimap: (vp) => {
           minimapRef.current?.atualizarViewportMundo(vp);
+          setPosJogadorMapa((prev) => {
+            if (
+              Math.abs(prev.x - vp.mundoX) < 0.25 &&
+              Math.abs(prev.z - vp.mundoZ) < 0.25 &&
+              Math.abs(prev.yaw - (0)) < 0.08
+            ) {
+              return prev;
+            }
+            return { x: vp.mundoX, z: vp.mundoZ, yaw: 0 };
+          });
+          if (telaRef.current === 'jogando') {
+            const mudou = revelarAreaExplorada(celulasExploradasRef.current, vp.mundoX, vp.mundoZ);
+            if (mudou) {
+              setCelulasExploradas(new Set(celulasExploradasRef.current));
+            }
+          }
         },
         onContextoPerdido: (perdido) => setContextoPerdido(perdido),
         onHoraAuto: (h) => {
+          const horaAnterior = horaRef.current;
           horaRef.current = h;
           setHora(h);
+          if (telaRef.current === 'jogando' && !dormindoRef.current && !vidaMortaRef.current) {
+            let deltaHoras = h - horaAnterior;
+            if (deltaHoras < -12) deltaHoras += 24;
+            if (deltaHoras > 0 && deltaHoras < 2) {
+              setInventario((prev) => {
+                const prox = avancarSobrevivencia(
+                  { fome: prev.fome, sono: prev.sono },
+                  deltaHoras,
+                );
+                if (prox.fome === prev.fome && prox.sono === prev.sono) return prev;
+                return { ...prev, fome: prox.fome, sono: prox.sono };
+              });
+            }
+          }
           sistemaTrilha.atualizarContexto({
             emJogo: telaRef.current === 'jogando',
             biomaId: ambienteAudioRef.current.biomaId,
@@ -821,10 +889,22 @@ export default function App() {
         setModoConstrucao(false);
         engine.definirModoConstrucao(false);
         engine.definirEstadoSonoAnim(0);
+        setInventario((prev) => ({
+          ...prev,
+          fome: typeof s.fome === 'number' ? s.fome : 100,
+          sono: typeof s.sono === 'number' ? s.sono : 100,
+        }));
+        const celulasSave = new Set<string>(s.celulasExploradas ?? []);
+        revelarAreaExplorada(celulasSave, s.posX, s.posZ);
+        celulasExploradasRef.current = celulasSave;
+        setCelulasExploradas(new Set(celulasSave));
+        setMarcadoresMapa(s.marcadoresMapa ?? []);
+        setMapaExpandidoAberto(false);
         setTela('jogando');
         engine.definirModoJogo(true);
         engine.sincronizarPosicaoPrimeiraPessoa(s.posX, s.posZ);
         engine.cameraCtrl.irParaTile(s.posX, s.posZ, true, 1.3);
+        window.requestAnimationFrame(() => engine.solicitarPointerLock());
       } else if (pendente.tipo === 'novo') {
         const bioma = pendente.bioma;
         const mundo = escolherSpawnJogador(res, bioma?.indice);
@@ -854,10 +934,18 @@ export default function App() {
         setModoConstrucao(false);
         engine.definirModoConstrucao(false);
         engine.definirEstadoSonoAnim(0);
+        setInventario((prev) => ({ ...prev, fome: 100, sono: 100 }));
+        const celulasNovas = new Set<string>();
+        revelarAreaExplorada(celulasNovas, mundo.spawn.x, mundo.spawn.y);
+        celulasExploradasRef.current = celulasNovas;
+        setCelulasExploradas(new Set(celulasNovas));
+        setMarcadoresMapa([]);
+        setMapaExpandidoAberto(false);
         setTela('jogando');
         engine.definirModoJogo(true);
         engine.sincronizarPosicaoPrimeiraPessoa(mundo.spawn.x, mundo.spawn.y);
         engine.cameraCtrl.irParaTile(mundo.spawn.x, mundo.spawn.y, true, 1.3);
+        window.requestAnimationFrame(() => engine.solicitarPointerLock());
 
         const novoSave: SaveLimpo = {
           parametros: res.parametros,
@@ -1024,14 +1112,25 @@ export default function App() {
       inventarioAberto ||
       bauAberto ||
       fornoAbertoId !== null ||
+      forjaAbertoId !== null ||
       modalDormirAberto ||
+      mapaExpandidoAberto ||
       dormindo ||
       vida.morto;
     engineRef.current?.definirBloqueadoInput(travado);
     if (travado) {
       engineRef.current?.sairPointerLock();
     }
-  }, [inventarioAberto, bauAberto, fornoAbertoId, modalDormirAberto, dormindo, vida.morto]);
+  }, [
+    inventarioAberto,
+    bauAberto,
+    fornoAbertoId,
+    forjaAbertoId,
+    modalDormirAberto,
+    mapaExpandidoAberto,
+    dormindo,
+    vida.morto,
+  ]);
 
   useEffect(() => {
     engineRef.current?.definirBauAberto(bauAberto);
@@ -1276,17 +1375,36 @@ export default function App() {
       if (alvo && (alvo.tagName === 'INPUT' || alvo.tagName === 'TEXTAREA')) return;
       if (ev.repeat || dormindoRef.current || vidaMortaRef.current) return;
 
+      if (ev.code === 'KeyM') {
+        ev.preventDefault();
+        setModalDormirAberto(false);
+        setBauAberto(false);
+        setFornoAbertoId(null);
+        setForjaAbertoId(null);
+        setInventarioAberto(false);
+        setMapaExpandidoAberto((aberto) => !aberto);
+        return;
+      }
+
       if (ev.code === 'KeyQ') {
         ev.preventDefault();
         setModalDormirAberto(false);
         setBauAberto(false);
         setFornoAbertoId(null);
+        setForjaAbertoId(null);
+        setMapaExpandidoAberto(false);
         setInventarioAberto((aberto) => !aberto);
         return;
       }
 
       if (ev.code === 'Escape') {
-        if (fornoAbertoIdRef.current !== null) {
+        if (mapaExpandidoRef.current) {
+          ev.preventDefault();
+          setMapaExpandidoAberto(false);
+        } else if (forjaAbertoIdRef.current !== null) {
+          ev.preventDefault();
+          setForjaAbertoId(null);
+        } else if (fornoAbertoIdRef.current !== null) {
           ev.preventDefault();
           setFornoAbertoId(null);
         } else if (bauAbertoRef.current) {
@@ -1314,8 +1432,9 @@ export default function App() {
         inventarioAbertoRef.current ||
         bauAbertoRef.current ||
         fornoAbertoIdRef.current !== null ||
-            forjaAbertoIdRef.current !== null ||
-        modalDormirRef.current
+        forjaAbertoIdRef.current !== null ||
+        modalDormirRef.current ||
+        mapaExpandidoRef.current
       ) {
         return;
       }
@@ -1389,8 +1508,10 @@ export default function App() {
       rafSonoRef.current = null;
     }
 
-    const ehNoite = horaRef.current < 6 || horaRef.current >= 18;
+    const horaInicioSono = horaRef.current;
+    const ehNoite = horaInicioSono < 6 || horaInicioSono >= 18;
     const novaHora = ehNoite ? 6.0 : 19.0;
+    const horasDormidas = ((novaHora - horaInicioSono) % 24 + 24) % 24 || 8;
     const tInicio = performance.now();
     let trocouHorario = false;
 
@@ -1411,7 +1532,13 @@ export default function App() {
         setHora(novaHora);
         engineRef.current?.definirHora(novaHora);
         setVida((atual) => restaurarUmCoracao(atual));
-        setInventario((prev) => ({ ...prev, sono: 0 }));
+        setInventario((prev) => {
+          const posSono = aplicarSonoSobrevivencia(
+            { fome: prev.fome, sono: prev.sono },
+            horasDormidas,
+          );
+          return { ...prev, fome: posSono.fome, sono: posSono.sono };
+        });
       }
 
       if (decorrido < 1500) {
@@ -1433,6 +1560,9 @@ export default function App() {
   }, []);
 
   const handleEscolherBioma = useCallback((bioma: OpcaoBiomaInicial) => {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    }
     const params: ParametrosGeracao = {
       ...PARAMETROS_PADRAO,
       seed: sortearSeed(bioma.id.split('_')[0]),
@@ -1459,6 +1589,9 @@ export default function App() {
   const handleCarregarJogo = useCallback(() => {
     const salvo = carregarSaveLimpo();
     if (!salvo) return;
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    }
     setSaveExistente(salvo);
     const params: ParametrosGeracao = {
       ...PARAMETROS_PADRAO,
@@ -1495,6 +1628,10 @@ export default function App() {
         energia: energiaRef.current,
         atualizadoEm: Date.now(),
         forjas: Object.values(forjasRef.current),
+        fome: inventarioRef.current.fome,
+        sono: inventarioRef.current.sono,
+        celulasExploradas: Array.from(celulasExploradasRef.current),
+        marcadoresMapa: marcadoresMapaRef.current,
         ...(engineRef.current ? engineRef.current.exportarEstadoColeta() : {}),
       };
       gravarSaveLimpo(save);
@@ -1533,6 +1670,7 @@ export default function App() {
     setBauAberto(false);
     setFornoAbertoId(null);
     setInventarioAberto(false);
+    setMapaExpandidoAberto(false);
     setModalDormirAberto(false);
     setDormindo(false);
     setFadeSono(0);
@@ -1543,7 +1681,9 @@ export default function App() {
 
   const handleRenascer = useCallback(() => {
     setVida(criarEstadoVidaInicial());
+    setInventario((prev) => ({ ...prev, fome: 100, sono: 100 }));
     setEnergiaFP(100);
+    setMapaExpandidoAberto(false);
     setFlashDano(false);
     setBauAberto(false);
     setFornoAbertoId(null);
@@ -1716,7 +1856,12 @@ export default function App() {
           </div>
 
           <BarraVida estado={vida} />
-          <BarraEnergia energia={energiaFP} maxEnergia={atributos.estaminaMax} />
+          <BarraEnergia
+            energia={energiaFP}
+            maxEnergia={atributos.estaminaMax}
+            fome={inventario.fome}
+            sono={inventario.sono}
+          />
           <BarraAcoes
             inventario={inventario}
             modoConstrucao={modoConstrucao}
@@ -1926,6 +2071,30 @@ export default function App() {
             onZoom={(fator) => engineRef.current?.cameraCtrl.ajustarZoom(fator)}
             onGirar={(delta) => engineRef.current?.cameraCtrl.girar(delta)}
             marcadores={marcadoresMinimapa}
+            onAbrirMapaExpandido={() => setMapaExpandidoAberto(true)}
+            celulasExploradas={celulasExploradas}
+            marcadoresCustom={marcadoresMapa}
+          />
+
+          <MapaExpandido
+            aberto={mapaExpandidoAberto}
+            onFechar={() => setMapaExpandidoAberto(false)}
+            rgba={mapa?.minimapRgba ?? null}
+            tamanhoMapa={mapa?.tamanho ?? 128}
+            jogadorMundoX={posJogadorMapa.x}
+            jogadorMundoZ={posJogadorMapa.z}
+            jogadorYaw={posJogadorMapa.yaw}
+            celulasExploradas={celulasExploradas}
+            marcadores={marcadoresMapa}
+            onAdicionarMarcador={(m) =>
+              setMarcadoresMapa((prev) => [
+                ...prev,
+                { ...m, id: `mk_${Date.now()}_${Math.floor(Math.random() * 9999)}` },
+              ])
+            }
+            onRemoverMarcador={(id) =>
+              setMarcadoresMapa((prev) => prev.filter((m) => m.id !== id))
+            }
           />
         </>
       )}

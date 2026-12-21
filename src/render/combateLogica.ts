@@ -266,3 +266,130 @@ export function obterDropsCriatura(tipo: TipoCriatura, rng: () => number = Math.
       ];
   }
 }
+
+export interface ParametrosAtaqueArma {
+  custoEnergia: number;
+  cooldownSeg: number;
+}
+
+/**
+ * Retorna o custo de energia (stamina) e o tempo de recarga (cooldown em segundos)
+ * de acordo com o peso/tipo da arma ou ferramenta equipada.
+ */
+export function obterParametrosAtaqueArma(itemId?: TipoItemId | null): ParametrosAtaqueArma {
+  if (!itemId) return { custoEnergia: 5, cooldownSeg: 0.42 };
+  if (itemId === 'adaga' || itemId.startsWith('foice_')) {
+    return { custoEnergia: 7, cooldownSeg: 0.44 };
+  }
+  if (itemId.startsWith('espada_')) {
+    return { custoEnergia: 10, cooldownSeg: 0.55 };
+  }
+  if (itemId === 'pa_madeira') {
+    return { custoEnergia: 9, cooldownSeg: 0.58 };
+  }
+  if (itemId.startsWith('lanca_')) {
+    return { custoEnergia: 13, cooldownSeg: 0.68 };
+  }
+  if (itemId.startsWith('arco_')) {
+    return { custoEnergia: 11, cooldownSeg: 0.72 };
+  }
+  if (itemId.startsWith('machado_')) {
+    return { custoEnergia: 14, cooldownSeg: 0.74 };
+  }
+  if (itemId.startsWith('picareta_')) {
+    return { custoEnergia: 14, cooldownSeg: 0.76 };
+  }
+  if (itemId.startsWith('martelo_')) {
+    return { custoEnergia: 18, cooldownSeg: 0.88 };
+  }
+  return { custoEnergia: 8, cooldownSeg: 0.50 };
+}
+
+/**
+ * Retorna quantos indivíduos devem surgir juntos em bando para cada espécie.
+ * Goblins surgem em bandos de 3 a 5; lobos em alcateias de 2 a 3.
+ */
+export function obterTamanhoBandoCriatura(
+  tipo: TipoCriatura,
+  rng: () => number = Math.random,
+): number {
+  const r = Math.max(0, Math.min(0.999999, rng()));
+  if (tipo === 'goblin' || tipo === 'goblin_neve') {
+    return 3 + Math.floor(r * 3); // 3, 4 ou 5
+  }
+  if (tipo === 'lobo') {
+    return 2 + Math.floor(r * 2); // 2 ou 3
+  }
+  return 1;
+}
+
+export interface ResultadoColisaoArmaMonstro {
+  emJanelaAtiva: boolean;
+  acertou: boolean;
+  pontoArma: Ponto3D;
+}
+
+/**
+ * Calcula a posição mundial do ponto de colisão da arma/garra de um monstro durante
+ * sua animação de ataque (progresso 0..1) e verifica se esse ponto colide com o corpo
+ * do jogador durante a janela ativa do golpe (0.36..0.64).
+ */
+export function avaliarColisaoArmaMonstro(params: {
+  monstroX: number;
+  monstroY: number;
+  monstroZ: number;
+  monstroYaw: number;
+  escala: number;
+  alcanceArma: number;
+  progressoAnim: number;
+  jogadorX: number;
+  jogadorY: number;
+  jogadorZ: number;
+  raioCorpoJogador?: number;
+}): ResultadoColisaoArmaMonstro {
+  const {
+    monstroX,
+    monstroY,
+    monstroZ,
+    monstroYaw,
+    escala,
+    alcanceArma,
+    progressoAnim,
+    jogadorX,
+    jogadorY,
+    jogadorZ,
+    raioCorpoJogador = 0.42,
+  } = params;
+
+  // Direção frontal do monstro (Three.js: yaw=0 aponta para +Z)
+  const fx = Math.sin(monstroYaw);
+  const fz = Math.cos(monstroYaw);
+  // Eixo lateral direito para varredura do golpe
+  const rx = Math.cos(monstroYaw);
+  const rz = -Math.sin(monstroYaw);
+
+  const emJanelaAtiva = progressoAnim >= 0.36 && progressoAnim <= 0.64;
+  // Durante a janela ativa, a arma varre à frente do monstro
+  const tVarredura = Math.max(0, Math.min(1, (progressoAnim - 0.36) / 0.28));
+  const arcoLateral = Math.sin((tVarredura - 0.5) * Math.PI) * (0.45 * Math.max(0.7, escala));
+  const avanco = Math.max(0.85, alcanceArma * 0.68) * (0.75 + 0.25 * Math.sin(tVarredura * Math.PI));
+
+  const pontoArma: Ponto3D = {
+    x: monstroX + fx * avanco + rx * arcoLateral,
+    y: monstroY + 0.85 * Math.max(0.75, escala),
+    z: monstroZ + fz * avanco + rz * arcoLateral,
+  };
+
+  if (!emJanelaAtiva) {
+    return { emJanelaAtiva: false, acertou: false, pontoArma };
+  }
+
+  const dx = jogadorX - pontoArma.x;
+  const dz = jogadorZ - pontoArma.z;
+  const distHoriz = Math.hypot(dx, dz);
+  const distVert = Math.abs((jogadorY - 0.5) - pontoArma.y);
+  const raioArma = Math.max(0.58, 0.48 * escala);
+  const acertou = distHoriz <= raioArma + raioCorpoJogador && distVert <= Math.max(1.5, 1.15 * escala);
+
+  return { emJanelaAtiva: true, acertou, pontoArma };
+}

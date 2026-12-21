@@ -13,6 +13,7 @@ import { clamp } from '../gen/ruido';
 import type { ViewportMinimap } from '../render/engine';
 import { TAMANHO_CHUNK } from '../tipos';
 import type { CoordTile, ZonaChuva } from '../jogo/mundoAtivo';
+import { TAMANHO_CELULA_NEVOA, type MarcadorMapa } from '../jogo/sobrevivenciaLogica';
 
 export type ResolverChunkMinimap = (
   cx: number,
@@ -45,6 +46,9 @@ interface PropsMinimapa {
   marcadores?: MarcadoresMinimapa;
   mostrarTrajetoria?: boolean;
   onAlternarTrajetoria?: () => void;
+  onAbrirMapaExpandido?: () => void;
+  celulasExploradas?: Set<string>;
+  marcadoresCustom?: MarcadorMapa[];
 }
 
 interface EntradaCacheChunk {
@@ -69,6 +73,9 @@ export const Minimapa = forwardRef<HandleMinimapa, PropsMinimapa>(function Minim
     marcadores,
     mostrarTrajetoria = false,
     onAlternarTrajetoria,
+    onAbrirMapaExpandido,
+    celulasExploradas,
+    marcadoresCustom,
   },
   ref,
 ) {
@@ -86,6 +93,10 @@ export const Minimapa = forwardRef<HandleMinimapa, PropsMinimapa>(function Minim
   const mostrarTrajRef = useRef(mostrarTrajetoria);
   mostrarTrajRef.current = mostrarTrajetoria;
   const arrastandoRef = useRef(false);
+  const celulasExploradasRef = useRef(celulasExploradas);
+  const marcadoresCustomRef = useRef(marcadoresCustom);
+  celulasExploradasRef.current = celulasExploradas;
+  marcadoresCustomRef.current = marcadoresCustom;
 
   const obterChunkCanvas = (
     cx: number,
@@ -226,6 +237,47 @@ export const Minimapa = forwardRef<HandleMinimapa, PropsMinimapa>(function Minim
       ctx.beginPath();
       ctx.arc(cpx, cpx, 3.2, 0, Math.PI * 2);
       ctx.fill();
+
+      // Névoa de guerra: escurece áreas ainda não exploradas no minimapa
+      const celulasExp = celulasExploradasRef.current;
+      if (celulasExp && celulasExp.size > 0) {
+        const tamCelPx = TAMANHO_CELULA_NEVOA * esc;
+        const wxMin = vp.mundoX - (LADO_PX * 0.5) / esc;
+        const wxMax = vp.mundoX + (LADO_PX * 0.5) / esc;
+        const wzMin = vp.mundoZ - (LADO_PX * 0.5) / esc;
+        const wzMax = vp.mundoZ + (LADO_PX * 0.5) / esc;
+        const cx0 = Math.floor(wxMin / TAMANHO_CELULA_NEVOA);
+        const cx1 = Math.floor(wxMax / TAMANHO_CELULA_NEVOA);
+        const cz0 = Math.floor(wzMin / TAMANHO_CELULA_NEVOA);
+        const cz1 = Math.floor(wzMax / TAMANHO_CELULA_NEVOA);
+        ctx.fillStyle = 'rgba(6, 10, 16, 0.94)';
+        for (let cz = cz0; cz <= cz1; cz++) {
+          for (let cx = cx0; cx <= cx1; cx++) {
+            if (celulasExp.has(cx + ',' + cz)) continue;
+            const sx = LADO_PX * 0.5 + (cx * TAMANHO_CELULA_NEVOA - vp.mundoX) * esc;
+            const sy = LADO_PX * 0.5 + (cz * TAMANHO_CELULA_NEVOA - vp.mundoZ) * esc;
+            ctx.fillRect(sx - 0.5, sy - 0.5, tamCelPx + 1.2, tamCelPx + 1.2);
+          }
+        }
+      }
+
+      // Marcadores personalizados do jogador
+      const mCustom = marcadoresCustomRef.current;
+      if (mCustom && mCustom.length > 0) {
+        for (let mi = 0; mi < mCustom.length; mi++) {
+          const mc = mCustom[mi];
+          const mx = LADO_PX * 0.5 + (mc.mundoX - vp.mundoX) * esc;
+          const my = LADO_PX * 0.5 + (mc.mundoZ - vp.mundoZ) * esc;
+          if (mx < -6 || mx > LADO_PX + 6 || my < -6 || my > LADO_PX + 6) continue;
+          ctx.beginPath();
+          ctx.arc(mx, my, 3.6, 0, Math.PI * 2);
+          ctx.fillStyle = mc.cor;
+          ctx.fill();
+          ctx.lineWidth = 1.2;
+          ctx.strokeStyle = '#091018';
+          ctx.stroke();
+        }
+      }
 
       // Marcador do acampamento inicial (fogueira + saco de dormir)
       if (vp.acampamento) {
@@ -477,7 +529,13 @@ export const Minimapa = forwardRef<HandleMinimapa, PropsMinimapa>(function Minim
         height={LADO_PX}
         aria-label="Minimapa interativo da ilha"
         className="block cursor-crosshair"
+        title={marcadores?.modoJogo && onAbrirMapaExpandido ? 'Clique para abrir o Mapa Expandido (M)' : 'Minimapa interativo'}
         onPointerDown={(e) => {
+          if (marcadores?.modoJogo && onAbrirMapaExpandido) {
+            e.stopPropagation();
+            onAbrirMapaExpandido();
+            return;
+          }
           arrastandoRef.current = true;
           e.currentTarget.setPointerCapture(e.pointerId);
           moverPorEvento(e);

@@ -184,19 +184,26 @@ export class VilaHexagonal {
       casa.position.set(cx, cy, cz);
       casa.rotation.y = Math.atan2(centroX - cx, centroZ - cz);
 
+      // Gira o prisma hexagonal em 30° (PI/6) para que uma parede plana fique voltada para +Z (praça),
+      // evitando que a porta caia em uma quina do hexágono.
+      const rotFacePlana = Math.PI / 6;
+
       const base = new THREE.Mesh(geoBaseCasa, this.matPedra);
       base.position.y = -1.15;
+      base.rotation.y = rotFacePlana;
       base.receiveShadow = true;
       casa.add(base);
 
       const parede = new THREE.Mesh(geoParede, this.matParede);
       parede.position.y = 1.3;
+      parede.rotation.y = rotFacePlana;
       parede.castShadow = usarSombras;
       parede.receiveShadow = true;
       casa.add(parede);
 
       const telhado = new THREE.Mesh(geoTelhado, this.matTelha);
       telhado.position.y = 3.45;
+      telhado.rotation.y = rotFacePlana;
       telhado.castShadow = usarSombras;
       casa.add(telhado);
 
@@ -205,14 +212,17 @@ export class VilaHexagonal {
       chamine.castShadow = usarSombras;
       casa.add(chamine);
 
+      // Porta centralizada na parede plana frontal (+Z, apótema ≈ 2.20 * cos(30°) ≈ 1.905)
       const porta = new THREE.Mesh(geoPorta, this.matPorta);
-      porta.position.set(0, 0.72, 1.96);
+      porta.position.set(0, 0.72, 1.92);
       casa.add(porta);
 
+      // Janelas centralizadas nas duas paredes planas adjacentes (±60°)
       for (const side of [-1, 1]) {
+        const angJan = side * (Math.PI / 3);
         const jan = new THREE.Mesh(geoJanela, this.matJanela);
-        jan.position.set(side * 1.12, 1.55, 1.55);
-        jan.rotation.y = side * 0.52;
+        jan.position.set(Math.sin(angJan) * 1.92, 1.55, Math.cos(angJan) * 1.92);
+        jan.rotation.y = angJan;
         casa.add(jan);
       }
 

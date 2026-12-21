@@ -1,3 +1,4 @@
+import { aplicarComidaSobrevivencia, energiaTravadaPorSobrevivencia } from './sobrevivenciaLogica';
 /**
  * Sistema de inventário, equipamentos, atributos do jogador, baú e itens de construção.
  *
@@ -1206,8 +1207,8 @@ export function criarEstadoInventarioInicial(): EstadoInventario {
       'escada_madeira_amarrada',
     ],
     construcaoAtivaIdx: 0,
-    fome: 0,
-    sono: 0,
+    fome: 100,
+    sono: 100,
   };
 }
 
@@ -1274,8 +1275,8 @@ export function calcularAtributosJogador(
     if (inv.mochila[i] !== null) slotsUsados++;
   }
 
-  const penalidade = Math.floor((inv.fome + inv.sono) * 0.4);
-  const estaminaMax = Math.max(20, 100 - penalidade);
+  const travada = energiaTravadaPorSobrevivencia({ fome: inv.fome, sono: inv.sono });
+  const estaminaMax = travada ? 0 : 100;
 
   return {
     vidaTotal: calcularVidaTotal(vida),
@@ -1317,7 +1318,7 @@ export function consumirItemAtivo(
     inv: {
       ...inv,
       mochila,
-      fome: Math.max(0, inv.fome - (def.fomeAlivio ?? 0)),
+      fome: def.fomeAlivio ? aplicarComidaSobrevivencia({ fome: inv.fome, sono: inv.sono }, def.fomeAlivio).fome : inv.fome,
     },
     consumiu: true,
     def,

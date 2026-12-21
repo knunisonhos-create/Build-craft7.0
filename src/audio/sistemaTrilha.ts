@@ -25,12 +25,12 @@ const URLS_TRILHAS: Record<IdTrilhaAmbiente, string> = {
 
 /** Ganho base por faixa para equilibrar percepção sonora entre as gravações. */
 const GANHO_BASE_TRILHA: Record<IdTrilhaAmbiente, number> = {
-  floresta_dia: 0.78,
-  floresta_verao: 0.80,
-  noite_selva: 0.72,
-  deserto_vento: 0.62,
-  vento_suave: 0.76,
-  chuva_leve: 0.82,
+  floresta_dia: 0.92,
+  floresta_verao: 0.94,
+  noite_selva: 0.88,
+  deserto_vento: 0.78,
+  vento_suave: 0.90,
+  chuva_leve: 0.95,
 };
 
 const BIOMAS_FLORESTA_VIVA = new Set([

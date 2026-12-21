@@ -91,6 +91,8 @@ export class GerenciadorNodosColeta {
     lotes: LotePropInstancias[],
     grupoProps: THREE.Object3D,
     horaTotalAtual: number,
+    offsetX = 0,
+    offsetZ = 0,
   ): void {
     this.removerChunk(chaveChunk);
 
@@ -117,11 +119,13 @@ export class GerenciadorNodosColeta {
       const dados = lote.dados;
       for (let i = 0; i < lote.quantidade; i++) {
         const o = i * 9;
-        const x = dados[o];
+        const gx = dados[o];
         const y = dados[o + 1];
-        const z = dados[o + 2];
+        const gz = dados[o + 2];
+        const x = gx + offsetX;
+        const z = gz + offsetZ;
         const esc = dados[o + 3];
-        const id = criarIdNodo(lote.tipo, x, z);
+        const id = criarIdNodo(lote.tipo, gx, gz);
         const dim = dimensoesHitboxNodo(lote.tipo, esc);
 
         const matrizesOriginais = meshes.map((m) => {
@@ -202,7 +206,7 @@ export class GerenciadorNodosColeta {
       const pz = origem.z + direcao.z * proj - cz;
 
       const distHoriz = Math.hypot(px, pz);
-      if (distHoriz <= nodo.raio + 0.22 && Math.abs(py) <= nodo.altura * 0.65 + 0.35) {
+      if (distHoriz <= nodo.raio + 0.38 && Math.abs(py) <= nodo.altura * 0.72 + 0.45) {
         melhorDist = proj;
         melhor = nodo;
       }

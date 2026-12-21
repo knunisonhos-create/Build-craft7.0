@@ -459,7 +459,7 @@ export function construirMalhasEProps(
         uvLado: [number, number, number, number],
         variacaoTopo: number,
       ) => {
-        const eps = 0.008;
+        const eps = 0.001;
         const dA = ay - baseYA;
         const dB = by - baseYB;
         if (dA <= eps && dB <= eps) return;
@@ -1046,7 +1046,7 @@ export function construirMalhaChunk(
     uvLado: [number, number, number, number],
     variacaoTopo: number,
   ) => {
-    const eps = 0.008;
+    const eps = 0.001;
     const dA = ay - baseYA;
     const dB = by - baseYB;
     if (dA <= eps && dB <= eps) return;
@@ -1746,10 +1746,38 @@ export function construirMalhaChunk(
         const lb = lerp(TILE_LATERAL_LIN[tl + 2], BIOMA_LATERAL_LIN[bl + 2], 0.45) * variacao;
         const uvLado = uvLados[tIdx];
 
-        emitirParedeBorda(x0, ySW, z1, x1, ySE, z1, 0, 0, 1, getCantoH(hx, hz + 1, 0), getCantoH(hx, hz + 1, 3), lr, lg, lb, 0.98, uvLado, variacao);
-        emitirParedeBorda(x1, ySE, z1, x1, yNE, z0, 1, 0, 0, getCantoH(hx + 1, hz, 1), getCantoH(hx + 1, hz, 0), lr, lg, lb, 0.84, uvLado, variacao);
-        emitirParedeBorda(x1, yNE, z0, x0, yNW, z0, 0, 0, -1, getCantoH(hx, hz - 1, 2), getCantoH(hx, hz - 1, 1), lr, lg, lb, 0.78, uvLado, variacao);
-        emitirParedeBorda(x0, yNW, z0, x0, ySW, z1, -1, 0, 0, getCantoH(hx - 1, hz, 3), getCantoH(hx - 1, hz, 2), lr, lg, lb, 0.88, uvLado, variacao);
+        // Nas bordas externas do chunk (lx=0|15, lz=0|15), aplica saia de segurança conservadora (-1.25 bloco)
+        // para vedar qualquer diferença de arredondamento de canto entre halo18 de chunks vizinhos ou transição LOD 1↔2.
+        const saiaBorda = 1.25;
+        const baseSulA = lz === TAMANHO_CHUNK - 1
+          ? Math.min(getCantoH(hx, hz + 1, 0), ySW - saiaBorda)
+          : getCantoH(hx, hz + 1, 0);
+        const baseSulB = lz === TAMANHO_CHUNK - 1
+          ? Math.min(getCantoH(hx, hz + 1, 3), ySE - saiaBorda)
+          : getCantoH(hx, hz + 1, 3);
+        const baseLesteA = lx === TAMANHO_CHUNK - 1
+          ? Math.min(getCantoH(hx + 1, hz, 1), ySE - saiaBorda)
+          : getCantoH(hx + 1, hz, 1);
+        const baseLesteB = lx === TAMANHO_CHUNK - 1
+          ? Math.min(getCantoH(hx + 1, hz, 0), yNE - saiaBorda)
+          : getCantoH(hx + 1, hz, 0);
+        const baseNorteA = lz === 0
+          ? Math.min(getCantoH(hx, hz - 1, 2), yNE - saiaBorda)
+          : getCantoH(hx, hz - 1, 2);
+        const baseNorteB = lz === 0
+          ? Math.min(getCantoH(hx, hz - 1, 1), yNW - saiaBorda)
+          : getCantoH(hx, hz - 1, 1);
+        const baseOesteA = lx === 0
+          ? Math.min(getCantoH(hx - 1, hz, 3), yNW - saiaBorda)
+          : getCantoH(hx - 1, hz, 3);
+        const baseOesteB = lx === 0
+          ? Math.min(getCantoH(hx - 1, hz, 2), ySW - saiaBorda)
+          : getCantoH(hx - 1, hz, 2);
+
+        emitirParedeBorda(x0, ySW, z1, x1, ySE, z1, 0, 0, 1, baseSulA, baseSulB, lr, lg, lb, 0.98, uvLado, variacao);
+        emitirParedeBorda(x1, ySE, z1, x1, yNE, z0, 1, 0, 0, baseLesteA, baseLesteB, lr, lg, lb, 0.84, uvLado, variacao);
+        emitirParedeBorda(x1, yNE, z0, x0, yNW, z0, 0, 0, -1, baseNorteA, baseNorteB, lr, lg, lb, 0.78, uvLado, variacao);
+        emitirParedeBorda(x0, yNW, z0, x0, ySW, z1, -1, 0, 0, baseOesteA, baseOesteB, lr, lg, lb, 0.88, uvLado, variacao);
 
         // Superfície de água com cantos compartilhados (planos no mesmo nível, rampas até 2 lajes, cachoeiras acima de 2 lajes)
         if (temAguaH[hi]) {
@@ -1835,8 +1863,12 @@ export function construirMalhaChunk(
     }
 
     const lotesProps = gerarProps
-      ? gerarPropsChunk(dados, seedNum, parametros.espacamentoFloresta, (lx, lz, cIdx) =>
-          getCantoH(lx + 1, lz + 1, cIdx),
+      ? gerarPropsChunk(
+          dados,
+          seedNum,
+          parametros.espacamentoFloresta,
+          (lx, lz, cIdx) => getCantoH(lx + 1, lz + 1, cIdx),
+          parametros.zonasAplanadas,
         )
       : [];
 

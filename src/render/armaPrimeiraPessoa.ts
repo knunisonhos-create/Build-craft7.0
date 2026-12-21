@@ -819,43 +819,43 @@ export class ArmaPrimeiraPessoa {
       ]);
       this.grabHand.position.set(x, y, z);
 
-      // Leve inclinação para o jogador ver bem os dedos abrindo e fechando
+      // Palma voltada para cima/frente em postura natural de apanhar (dedos nunca virados para baixo)
       const rotX = keyInterp(pGrab, [
-        [0.0, -0.35],
-        [0.28, 0.16],
-        [0.56, 0.06],
-        [1.0, -0.35],
+        [0.0, 0.18],
+        [0.28, 0.08],
+        [0.56, 0.26],
+        [1.0, 0.16],
       ]);
       const rotY = keyInterp(pGrab, [
-        [0.0, 0.25],
-        [0.28, 0.12],
-        [0.56, -0.08],
-        [1.0, 0.22],
+        [0.0, 0.18],
+        [0.28, 0.08],
+        [0.56, -0.12],
+        [1.0, 0.15],
       ]);
       const rotZ = keyInterp(pGrab, [
-        [0.0, 0.25],
-        [0.28, 0.32],
-        [0.56, 0.58],
-        [1.0, 0.25],
+        [0.0, -0.28],
+        [0.28, -0.22],
+        [0.56, -0.42],
+        [1.0, -0.25],
       ]);
       this.grabHand.rotation.set(rotX, rotY, rotZ);
 
-      // Abertura e fechamento dos dedos: negativo = fecha para baixo/palma, positivo = abre
+      // Dedos apontam para frente/cima ao abrir e fecham para cima em direção à palma ao segurar
       const curl = keyInterp(pGrab, [
-        [0.0, 0.14],
-        [0.24, 0.2],
-        [0.44, -1.32],
-        [0.64, -1.36],
-        [0.88, -0.65],
-        [1.0, -0.2],
+        [0.0, -0.06],
+        [0.24, -0.14],
+        [0.44, 1.18],
+        [0.64, 1.24],
+        [0.88, 0.55],
+        [1.0, 0.12],
       ]);
       const curlDist = keyInterp(pGrab, [
-        [0.0, 0.06],
-        [0.24, 0.1],
-        [0.44, -1.18],
-        [0.64, -1.2],
-        [0.88, -0.55],
-        [1.0, -0.15],
+        [0.0, -0.04],
+        [0.24, -0.08],
+        [0.44, 1.05],
+        [0.64, 1.12],
+        [0.88, 0.48],
+        [1.0, 0.10],
       ]);
       const abertura = keyInterp(pGrab, [
         [0.0, 0.85],
@@ -872,11 +872,11 @@ export class ArmaPrimeiraPessoa {
 
       // Polegar fecha atravessando a palma
       const thumbCurl = keyInterp(pGrab, [
-        [0.0, 0.12],
-        [0.24, 0.2],
-        [0.44, -0.82],
-        [0.64, -0.85],
-        [1.0, -0.18],
+        [0.0, -0.08],
+        [0.24, -0.14],
+        [0.44, 0.72],
+        [0.64, 0.78],
+        [1.0, 0.12],
       ]);
       const thumbYaw = keyInterp(pGrab, [
         [0.0, 0.22],

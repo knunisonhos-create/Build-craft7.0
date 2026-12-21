@@ -3,7 +3,7 @@
  * - 4 corações vermelhos em pixel 10×10 (cada coração = 10 pontos/colunas de vida).
  * - Dano < 10: remove pixels da direita para a esquerda no coração ativo (mais à direita vivo).
  * - Se um coração chegar a 0: explode permanentemente e não regenera mais.
- * - Dano > 10 em um único golpe: explode imediatamente o coração vivo mais à esquerda.
+ * - Dano > 10 em um único golpe: explode imediatamente o coração vivo mais à direita.
  * - Regeneração automática: corações vivos danificados (1..9) recuperam +1 pixel por segundo.
  * - Perder os 4 corações mata o jogador.
  */
@@ -71,8 +71,8 @@ export function aplicarDanoVida(estado: EstadoVida, dano: number, fonte = ''): E
   const novasExplosoes: EventoExplosaoCoracao[] = [];
 
   if (valor > VIDA_POR_CORACAO) {
-    // Golpe > 10 explode imediatamente o coração vivo mais à esquerda
-    for (let i = 0; i < TOTAL_CORACOES; i++) {
+    // Golpe > 10 explode imediatamente o coração vivo mais à direita
+    for (let i = TOTAL_CORACOES - 1; i >= 0; i--) {
       if (!explodido[i]) {
         coracoes[i] = 0;
         explodido[i] = true;
