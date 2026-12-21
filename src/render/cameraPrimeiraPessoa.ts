@@ -21,6 +21,7 @@ import {
   type AmostraBordaRelevo,
 } from '../gen/relevoSuperficie';
 import { clamp } from '../gen/ruido';
+import { PAUSA_RECUPERACAO_ATAQUE_SEG, atualizarRegenEnergia } from './combateLogica';
 import { ALTURA_AGUA_MAR, ALTURA_LAJE, type ResultadoGeracaoWorker } from '../tipos';
 
 export const FOV_PRIMEIRA_PESSOA = 70;
@@ -116,6 +117,7 @@ export interface CallbacksPrimeiraPessoa {
   onEnergiaChange?: (energia: number) => void;
   onBotaoDireito?: () => void;
   onCliqueEsquerdoEspecial?: (clientX: number, clientY: number, usarCentro: boolean) => boolean;
+  onBotaoEsquerdoSolto?: () => void;
   onAtingirLimiteMundo?: () => void;
 }
 
@@ -160,6 +162,7 @@ export class ControladorPrimeiraPessoa {
   private pesoAgua = 0;
   private ultimaEnergiaEmitida = 100;
   private energiaTravadaSobrevivencia = false;
+  private pausaRegenEnergiaSeg = 0;
 
   private escalando = false;
   private escaladaT = 0;
@@ -326,7 +329,7 @@ export class ControladorPrimeiraPessoa {
     return this.energia;
   }
 
-  consumirEnergia(custo: number): boolean {
+  consumirEnergia(custo: number, pausaRegenSeg = PAUSA_RECUPERACAO_ATAQUE_SEG): boolean {
     if (this.energiaTravadaSobrevivencia) {
       if (this.energia > 0) {
         this.energia = 0;
@@ -337,6 +340,9 @@ export class ControladorPrimeiraPessoa {
     if (custo <= 0) return true;
     if (this.energia < custo) return false;
     this.energia = Math.max(0, this.energia - custo);
+    if (pausaRegenSeg > 0) {
+      this.pausaRegenEnergiaSeg = Math.max(this.pausaRegenEnergiaSeg, pausaRegenSeg);
+    }
     this.emitirEnergia(true);
     return true;
   }
@@ -705,7 +711,7 @@ export class ControladorPrimeiraPessoa {
   }
 
   definirEnergiaMax(max: number): void {
-    this.energiaMax = clamp(max, 20, 100);
+    this.energiaMax = clamp(max, 0, 100);
     if (this.energia > this.energiaMax) {
       this.energia = this.energiaMax;
       this.emitirEnergia();
@@ -1005,9 +1011,18 @@ export class ControladorPrimeiraPessoa {
 
     if (this.energiaTravadaSobrevivencia) {
       this.energia = 0;
+      this.pausaRegenEnergiaSeg = Math.max(0, this.pausaRegenEnergiaSeg - dtLim);
     } else if (!gastandoEnergia) {
-      const regen = tentandoMover ? REGEN_ENERGIA_ANDANDO : REGEN_ENERGIA_PARADO;
-      this.energia = Math.min(this.energiaMax, this.energia + regen * dtLim);
+      const prox = atualizarRegenEnergia(
+        this.energia,
+        this.energiaMax,
+        this.pausaRegenEnergiaSeg,
+        dtLim,
+        tentandoMover,
+        false,
+      );
+      this.energia = prox.energia;
+      this.pausaRegenEnergiaSeg = prox.pausaRestanteSeg;
     }
     this.emitirEnergia();
 

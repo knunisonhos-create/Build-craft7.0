@@ -276,39 +276,122 @@ export interface ParametrosAtaqueArma {
  * Retorna o custo de energia (stamina) e o tempo de recarga (cooldown em segundos)
  * de acordo com o peso/tipo da arma ou ferramenta equipada.
  */
+export const PAUSA_RECUPERACAO_ATAQUE_SEG = 1.35;
+export const REGEN_ENERGIA_PARADO_SEG = 13;
+export const REGEN_ENERGIA_ANDANDO_SEG = 8;
+
 export function obterParametrosAtaqueArma(itemId?: TipoItemId | null): ParametrosAtaqueArma {
-  if (!itemId) return { custoEnergia: 5, cooldownSeg: 0.42 };
-  if (itemId === 'adaga' || itemId.startsWith('foice_')) {
-    return { custoEnergia: 7, cooldownSeg: 0.44 };
+  if (!itemId) return { custoEnergia: 12, cooldownSeg: 0.42 };
+  if (itemId === 'adaga' || itemId === 'adaga_ferro' || itemId.startsWith('foice_')) {
+    return { custoEnergia: 14, cooldownSeg: 0.44 };
   }
-  if (itemId.startsWith('espada_')) {
-    return { custoEnergia: 10, cooldownSeg: 0.55 };
-  }
-  if (itemId === 'pa_madeira') {
-    return { custoEnergia: 9, cooldownSeg: 0.58 };
+  if (itemId.startsWith('espada')) {
+    return { custoEnergia: 17, cooldownSeg: 0.52 };
   }
   if (itemId.startsWith('lanca_')) {
-    return { custoEnergia: 13, cooldownSeg: 0.68 };
+    return { custoEnergia: 19, cooldownSeg: 0.64 };
   }
   if (itemId.startsWith('arco_')) {
-    return { custoEnergia: 11, cooldownSeg: 0.72 };
+    return { custoEnergia: 16, cooldownSeg: 0.55 };
   }
-  if (itemId.startsWith('machado_')) {
-    return { custoEnergia: 14, cooldownSeg: 0.74 };
+  if (itemId.startsWith('machado_') || itemId.startsWith('picareta_') || itemId.startsWith('martelo_')) {
+    return { custoEnergia: 20, cooldownSeg: 0.64 };
   }
-  if (itemId.startsWith('picareta_')) {
-    return { custoEnergia: 14, cooldownSeg: 0.76 };
+  if (itemId === 'pa_madeira') {
+    return { custoEnergia: 15, cooldownSeg: 0.52 };
   }
-  if (itemId.startsWith('martelo_')) {
-    return { custoEnergia: 18, cooldownSeg: 0.88 };
-  }
-  return { custoEnergia: 8, cooldownSeg: 0.50 };
+  return { custoEnergia: 16, cooldownSeg: 0.52 };
 }
 
 /**
- * Retorna quantos indivíduos devem surgir juntos em bando para cada espécie.
- * Goblins surgem em bandos de 3 a 5; lobos em alcateias de 2 a 3.
+ * Atualiza a barra de energia com pausa de exaustão pós-ataque.
+ * Durante a pausa (>0), a energia não regenera; após a pausa, regenera gradualmente.
  */
+export function atualizarRegenEnergia(
+  energia: number,
+  energiaMax: number,
+  pausaRestanteSeg: number,
+  dt: number,
+  movendo: boolean,
+  travadaSobrevivencia: boolean,
+): { energia: number; pausaRestanteSeg: number } {
+  const dtLim = Math.max(0, dt);
+  if (travadaSobrevivencia) {
+    return { energia: 0, pausaRestanteSeg: Math.max(0, pausaRestanteSeg - dtLim) };
+  }
+  if (pausaRestanteSeg > 0) {
+    return {
+      energia: Math.max(0, Math.min(energiaMax, energia)),
+      pausaRestanteSeg: Math.max(0, pausaRestanteSeg - dtLim),
+    };
+  }
+  const taxa = movendo ? REGEN_ENERGIA_ANDANDO_SEG : REGEN_ENERGIA_PARADO_SEG;
+  return {
+    energia: Math.min(energiaMax, Math.max(0, energia) + taxa * dtLim),
+    pausaRestanteSeg: 0,
+  };
+}
+
+export interface EstadoTensaoArco {
+  puxando: boolean;
+  tensao: number; // 0..1
+  armaId: TipoItemId | null;
+}
+
+export const TEMPO_PUXADA_COMPLETA_ARCO_SEG = 0.85;
+
+export function criarEstadoTensaoArco(): EstadoTensaoArco {
+  return { puxando: false, tensao: 0, armaId: null };
+}
+
+export function iniciarPuxadaArco(
+  estado: EstadoTensaoArco,
+  armaId: TipoItemId | null,
+  temFlecha: boolean,
+  temEnergia: boolean,
+): EstadoTensaoArco {
+  if ((armaId !== 'arco_simples' && armaId !== 'arco_ferro') || !temFlecha || !temEnergia) {
+    return { puxando: false, tensao: 0, armaId: null };
+  }
+  if (estado.puxando && estado.armaId === armaId) return estado;
+  return { puxando: true, tensao: 0.08, armaId };
+}
+
+export function atualizarPuxadaArco(estado: EstadoTensaoArco, dt: number): EstadoTensaoArco {
+  if (!estado.puxando) return estado;
+  const prox = Math.min(1, estado.tensao + Math.max(0, dt) / TEMPO_PUXADA_COMPLETA_ARCO_SEG);
+  return { ...estado, tensao: prox };
+}
+
+export function cancelarPuxadaArco(): EstadoTensaoArco {
+  return { puxando: false, tensao: 0, armaId: null };
+}
+
+export function soltarPuxadaArco(
+  estado: EstadoTensaoArco,
+  danoBase: number,
+): {
+  disparou: boolean;
+  velocidade: number;
+  dano: number;
+  tensaoFinal: number;
+  proximo: EstadoTensaoArco;
+} {
+  if (!estado.puxando) {
+    return { disparou: false, velocidade: 0, dano: 0, tensaoFinal: 0, proximo: estado };
+  }
+  const t = Math.max(0.1, Math.min(1, estado.tensao));
+  const velocidade = 16 + t * 20;
+  const dano = Math.max(2, Math.round(danoBase * (0.4 + 0.6 * t)));
+  return {
+    disparou: true,
+    velocidade,
+    dano,
+    tensaoFinal: t,
+    proximo: { puxando: false, tensao: 0, armaId: null },
+  };
+}
+
 export function obterTamanhoBandoCriatura(
   tipo: TipoCriatura,
   rng: () => number = Math.random,

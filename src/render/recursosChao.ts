@@ -74,8 +74,14 @@ interface DropChaoItem {
 const PROPS_ROCHA = new Set<TipoProp>([
   'pedra',
   'pedra_grande',
+  'rocha_grande',
   'mesa_rocha',
   'veio_minerio',
+  'veio_carvao',
+  'veio_cobre',
+  'veio_ferro',
+  'veio_prata',
+  'veio_ouro',
   'cristal',
 ]);
 

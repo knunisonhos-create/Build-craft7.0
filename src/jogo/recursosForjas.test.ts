@@ -1,9 +1,12 @@
+import { criarEstadoVidaInicial } from './vidaLogica';
+import { escolherRochaBioma, estaEmPontoMineracaoRaro } from '../gen/mundo/propsChunk';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   CATALOGO_ITENS,
   adicionarItemNaMochila,
   criarEstadoInventarioInicial,
+  calcularAtributosJogador,
   equiparItemDaMochila,
   type TipoItemId,
 } from './inventarioLogica';
@@ -11,6 +14,7 @@ import {
   DANO_ARBUSTO_ESPINHOS,
   RECEITAS_FORJA_COBRE,
   RECEITAS_FORJA_FERRO,
+  RECEITAS_MESA_ARTESANATO,
   avaliarColetaNodo,
   calcularDropsColetaNodo,
   fabricarNaForja,
@@ -164,4 +168,70 @@ test('árvore nobre: 10 golpes com cobre e 7 com ferro, com bom rendimento de ma
 
 test('machado de pedra aguenta várias árvores completas (10 golpes cada)', () => {
   assert.ok((CATALOGO_ITENS.machado_pedra.durabilidadeMax ?? 0) >= 80);
+});
+
+test('rocha grande e veios: 10 golpes com pedra (10 pedras), 7 com cobre (13 pedras) e 5 com ferro (18 pedras)', () => {
+  assert.equal(golpesParaDerrubar('rocha_grande', 'picareta_pedra'), 10);
+  assert.equal(golpesParaDerrubar('rocha_grande', 'martelo_pedra'), 10);
+  assert.equal(golpesParaDerrubar('rocha_grande', 'picareta_cobre'), 7);
+  assert.equal(golpesParaDerrubar('rocha_grande', 'picareta_ferro'), 5);
+
+  const pedra = (m: TipoItemId) =>
+    calcularDropsColetaNodo('rocha_grande', m).find((d) => d.itemId === 'pedra')!.quantidade;
+  assert.equal(pedra('picareta_pedra'), 10);
+  assert.equal(pedra('martelo_pedra'), 10);
+  assert.equal(pedra('picareta_cobre'), 13);
+  assert.equal(pedra('picareta_ferro'), 18);
+
+  assert.ok((CATALOGO_ITENS.picareta_pedra.durabilidadeMax ?? 0) >= 100);
+  assert.ok((CATALOGO_ITENS.martelo_pedra.durabilidadeMax ?? 0) >= 100);
+});
+
+test('veios de prata e ouro exigem Tier 2+ e dropam pedra + minério de prata/ouro', () => {
+  assert.equal(avaliarColetaNodo('veio_prata', 'picareta_pedra').permitido, false);
+  assert.equal(avaliarColetaNodo('veio_ouro', 'martelo_pedra').permitido, false);
+  assert.equal(golpesParaDerrubar('veio_prata', 'picareta_cobre'), 10);
+  assert.equal(golpesParaDerrubar('veio_ouro', 'picareta_ferro'), 7);
+
+  const dropsPrata = calcularDropsColetaNodo('veio_prata', 'picareta_cobre');
+  assert.ok((dropsPrata.find((d) => d.itemId === 'pedra')?.quantidade ?? 0) >= 10);
+  assert.ok((dropsPrata.find((d) => d.itemId === 'minerio_prata')?.quantidade ?? 0) >= 3);
+
+  const dropsOuro = calcularDropsColetaNodo('veio_ouro', 'picareta_ferro');
+  assert.ok((dropsOuro.find((d) => d.itemId === 'pedra')?.quantidade ?? 0) >= 10);
+  assert.ok((dropsOuro.find((d) => d.itemId === 'minerio_ouro')?.quantidade ?? 0) >= 5);
+});
+
+test('distribuição de rochas por bioma gera ouro/prata em montanhas e pontos raros de mineração determinísticos', () => {
+  const ouroMontanha = escolherRochaBioma(7, 10, true, 0.05);
+  assert.equal(ouroMontanha.tipo, 'veio_ouro');
+  const prataMontanha = escolherRochaBioma(7, 10, true, 0.20);
+  assert.equal(prataMontanha.tipo, 'veio_prata');
+
+  let clustersEncontrados = 0;
+  for (let z = 0; z < 200; z += 4) {
+    for (let x = 0; x < 200; x += 4) {
+      if (estaEmPontoMineracaoRaro(x, z, 7, 12345)) clustersEncontrados++;
+    }
+  }
+  assert.ok(clustersEncontrados > 0 && clustersEncontrados < 400, 'clusters devem existir e ser raros');
+});
+
+test('mesa de artesanato fabrica bolsas maiores que expandem espaços e carga do inventário', () => {
+  const recBolsa = RECEITAS_MESA_ARTESANATO.find((r) => r.resultadoId === 'bolsa_couro');
+  assert.ok(recBolsa, 'deve existir receita da bolsa de couro na mesa de artesanato');
+
+  let inv = criarEstadoInventarioInicial();
+  inv = adicionarItemNaMochila(inv, 'couro', 6).inv;
+  inv = adicionarItemNaMochila(inv, 'fibra_grama', 8).inv;
+  const fab = fabricarNaForja(inv, recBolsa!);
+  assert.equal(fab.ok, true);
+
+  const slotBolsa = fab.inv.mochila.findIndex((s) => s?.itemId === 'bolsa_couro');
+  assert.ok(slotBolsa >= 0);
+  const invEquipado = equiparItemDaMochila(fab.inv, slotBolsa);
+  const attrs = calcularAtributosJogador(invEquipado, criarEstadoVidaInicial());
+  assert.equal(attrs.slotsMax, 22, '10 base + 12 da bolsa de couro');
+  assert.equal(invEquipado.mochila.length, 22);
+  assert.equal(attrs.cargaMax, 70, '40 base + 30 da bolsa de couro');
 });

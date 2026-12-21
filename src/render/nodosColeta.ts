@@ -51,6 +51,8 @@ function dimensoesHitboxNodo(tipo: TipoProp, escala: number): { raio: number; al
     tipo === 'veio_carvao' ||
     tipo === 'veio_cobre' ||
     tipo === 'veio_ferro' ||
+    tipo === 'veio_prata' ||
+    tipo === 'veio_ouro' ||
     tipo === 'veio_minerio'
   ) {
     return { raio: 0.78 * escala, altura: 1.05 * escala };

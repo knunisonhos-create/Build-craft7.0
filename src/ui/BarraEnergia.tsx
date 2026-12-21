@@ -1,3 +1,8 @@
+import {
+  calcularEnergiaMaximaSobrevivencia,
+  calcularPenalidadeLaranjaSobrevivencia,
+} from '../jogo/sobrevivenciaLogica';
+
 interface BarraEnergiaProps {
   energia: number;
   maxEnergia?: number;
@@ -7,18 +12,30 @@ interface BarraEnergiaProps {
 
 export function BarraEnergia({
   energia,
-  maxEnergia = 100,
+  maxEnergia,
   fome = 100,
   sono = 100,
 }: BarraEnergiaProps) {
-  const travada = fome <= 0.001 || sono <= 0.001 || maxEnergia <= 0;
-  const limite = Math.max(0, Math.min(100, maxEnergia));
-  const valor = travada ? 0 : Math.max(0, Math.min(limite, energia));
   const fomeClamped = Math.max(0, Math.min(100, fome));
   const sonoClamped = Math.max(0, Math.min(100, sono));
+  const penalidadeFrac = calcularPenalidadeLaranjaSobrevivencia({
+    fome: fomeClamped,
+    sono: sonoClamped,
+  });
+  const penalidadeLaranjaPct = penalidadeFrac * 100;
+  const limiteCalculado = calcularEnergiaMaximaSobrevivencia({
+    fome: fomeClamped,
+    sono: sonoClamped,
+  });
+  const limite = Math.max(
+    0,
+    Math.min(100, maxEnergia !== undefined ? Math.min(maxEnergia, limiteCalculado) : limiteCalculado),
+  );
+  const travada = limite <= 0.001;
+  const valor = travada ? 0 : Math.max(0, Math.min(limite, energia));
 
   const corEnergia = travada
-    ? 'bg-red-600'
+    ? 'bg-orange-600'
     : valor >= limite * 0.5
       ? 'bg-emerald-400'
       : valor >= limite * 0.25
@@ -45,12 +62,8 @@ export function BarraEnergia({
       aria-label="Status de sobrevivência e energia"
     >
       {travada && (
-        <div className="rounded-full border border-red-400/50 bg-red-950/90 px-3 py-0.5 text-[11px] font-bold text-red-100 shadow-lg animate-pulse">
-          {fomeClamped <= 0.001 && sonoClamped <= 0.001
-            ? 'Sem energia: coma e durma!'
-            : fomeClamped <= 0.001
-              ? 'Sem energia: coma algo!'
-              : 'Sem energia: durma para descansar!'}
+        <div className="rounded-full border border-orange-400/50 bg-orange-950/90 px-3 py-0.5 text-[11px] font-bold text-orange-100 shadow-lg animate-pulse">
+          Sem energia: coma ou durma para recuperar!
         </div>
       )}
 
@@ -86,17 +99,19 @@ export function BarraEnergia({
         </div>
       </div>
 
-      <div className="relative h-2 w-52 overflow-hidden rounded-full border border-white/25 bg-slate-950/85 shadow-lg">
-        {limite < 100 && (
-          <div
-            className="absolute inset-y-0 right-0 bg-red-950/75"
-            style={{ width: (100 - limite) + '%' }}
-          />
-        )}
+      {/* Barra principal de energia: verde à esquerda e barrinha laranja de cansaço crescendo da direita para a esquerda */}
+      <div className="relative h-2.5 w-56 overflow-hidden rounded-full border border-white/25 bg-slate-950/85 shadow-lg">
         <div
-          className={'h-full rounded-full transition-[width,background-color] duration-75 ' + corEnergia}
+          className={'h-full transition-[width,background-color] duration-75 ' + corEnergia}
           style={{ width: valor + '%' }}
         />
+        {penalidadeLaranjaPct > 0.2 && (
+          <div
+            className="absolute inset-y-0 right-0 border-l border-amber-200/80 bg-gradient-to-l from-orange-600 via-orange-500 to-amber-500/95 transition-[width] duration-150"
+            style={{ width: penalidadeLaranjaPct + '%' }}
+            title="Cansaço por fome/sono limitando sua energia máxima"
+          />
+        )}
       </div>
     </div>
   );

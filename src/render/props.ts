@@ -573,6 +573,30 @@ function criarBibliotecaModelos(): Record<TipoProp, ModeloProp> {
         prepararPeca(ico0, '#8f5236', [0.28, 0.32, -0.15], [0.1, 1.5, 0.2], [0.15, 0.13, 0.14], 0.88),
       ]),
     },
+    veio_prata: {
+      ehPequeno: false,
+      rigido: unir([
+        prepararPeca(dode, '#4c5460', [0, 0.44, 0], [0.14, 0.6, -0.1], [0.68, 0.54, 0.64], 0.80),
+        prepararPeca(dode, '#3c434e', [0.32, 0.24, -0.20], [-0.15, 1.9, 0.12], [0.38, 0.30, 0.36], 0.72),
+        // Cristais e veios metálicos brilhantes de prata pura
+        prepararPeca(ico0, '#eef5ff', [0.16, 0.52, 0.26], [0.2, 0.7, 0.15], [0.21, 0.18, 0.20], 1.00),
+        prepararPeca(ico0, '#d2dff0', [-0.24, 0.42, 0.12], [0.3, 1.6, 0.25], [0.19, 0.16, 0.18], 0.98),
+        prepararPeca(ico0, '#ffffff', [-0.04, 0.64, -0.06], [0.4, 0.3, 0.1], [0.18, 0.16, 0.17], 1.00),
+        prepararPeca(ico0, '#b6c7de', [0.26, 0.34, -0.14], [0.1, 1.2, 0.2], [0.16, 0.14, 0.15], 0.96),
+      ]),
+    },
+    veio_ouro: {
+      ehPequeno: false,
+      rigido: unir([
+        prepararPeca(dode, '#544e48', [0, 0.46, 0], [0.16, 0.5, -0.12], [0.70, 0.56, 0.66], 0.82),
+        prepararPeca(dode, '#433e39', [-0.34, 0.24, 0.20], [-0.18, 1.4, 0.1], [0.38, 0.30, 0.36], 0.74),
+        // Pepitas e veios dourados reluzentes de ouro
+        prepararPeca(ico0, '#ffd84d', [0.18, 0.54, 0.26], [0.3, 0.8, 0.2], [0.21, 0.18, 0.20], 1.00),
+        prepararPeca(ico0, '#e6a817', [-0.24, 0.44, 0.10], [0.2, 1.7, 0.3], [0.19, 0.16, 0.18], 0.98),
+        prepararPeca(ico0, '#fff099', [-0.05, 0.66, -0.06], [0.5, 0.2, 0.1], [0.18, 0.16, 0.17], 1.00),
+        prepararPeca(ico0, '#d49012', [0.28, 0.34, -0.15], [0.1, 1.4, 0.2], [0.16, 0.14, 0.15], 0.96),
+      ]),
+    },
     arbusto_espinhos: {
       ehPequeno: true,
       rigido: unir([

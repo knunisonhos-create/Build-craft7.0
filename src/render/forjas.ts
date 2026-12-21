@@ -61,6 +61,23 @@ export class GerenciadorForjas {
     opacity: 0.38,
     depthWrite: false,
   });
+  private readonly matMadeira = new THREE.MeshStandardMaterial({
+    color: 0x9b6436,
+    roughness: 0.88,
+    metalness: 0.04,
+    flatShading: true,
+  });
+  private readonly matMadeiraEscura = new THREE.MeshStandardMaterial({
+    color: 0x613b1c,
+    roughness: 0.92,
+    metalness: 0.02,
+    flatShading: true,
+  });
+  private readonly matCouroMesa = new THREE.MeshStandardMaterial({
+    color: 0x7a4925,
+    roughness: 0.85,
+    flatShading: true,
+  });
   private readonly matHitbox = new THREE.MeshBasicMaterial({ visible: false });
 
   adicionarForja(
@@ -86,6 +103,81 @@ export class GerenciadorForjas {
       alvos.push(obj);
       return obj;
     };
+
+    if (tipo === 'mesa_artesanato') {
+      // Tampo robusto da bancada de artesanato
+      const gTampo = new THREE.BoxGeometry(1.56, 0.14, 0.92);
+      geos.push(gTampo);
+      const mTampo = new THREE.Mesh(gTampo, this.matMadeira);
+      mTampo.position.y = 0.88;
+      mTampo.castShadow = true;
+      mTampo.receiveShadow = true;
+      grupo.add(marcar(mTampo));
+
+      // Prateleira inferior
+      const gPrat = new THREE.BoxGeometry(1.36, 0.08, 0.72);
+      geos.push(gPrat);
+      const mPrat = new THREE.Mesh(gPrat, this.matMadeiraEscura);
+      mPrat.position.y = 0.28;
+      mPrat.castShadow = true;
+      mPrat.receiveShadow = true;
+      grupo.add(marcar(mPrat));
+
+      // 4 pernas
+      const gPerna = new THREE.BoxGeometry(0.14, 0.86, 0.14);
+      geos.push(gPerna);
+      for (const [px, pz] of [[-0.64, -0.34], [0.64, -0.34], [-0.64, 0.34], [0.64, 0.34]]) {
+        const mP = new THREE.Mesh(gPerna, this.matMadeiraEscura);
+        mP.position.set(px, 0.43, pz);
+        mP.castShadow = true;
+        mP.receiveShadow = true;
+        grupo.add(marcar(mP));
+      }
+
+      // Tapete de couro / ferramentas sobre o tampo
+      const gCouro = new THREE.BoxGeometry(0.56, 0.03, 0.46);
+      geos.push(gCouro);
+      const mCouro = new THREE.Mesh(gCouro, this.matCouroMesa);
+      mCouro.position.set(-0.28, 0.965, 0.02);
+      grupo.add(marcar(mCouro));
+
+      const gFerr = new THREE.BoxGeometry(0.32, 0.06, 0.10);
+      geos.push(gFerr);
+      const mFerr = new THREE.Mesh(gFerr, this.matFerro);
+      mFerr.position.set(0.36, 0.98, -0.10);
+      mFerr.rotation.y = 0.42;
+      grupo.add(marcar(mFerr));
+
+      const gHit = new THREE.BoxGeometry(1.72, 1.25, 1.12);
+      geos.push(gHit);
+      const mHit = new THREE.Mesh(gHit, this.matHitbox);
+      mHit.position.y = 0.62;
+      grupo.add(marcar(mHit));
+
+      // Chama invisível só para satisfazer a interface comum
+      const gChamaVazia = new THREE.BoxGeometry(0.01, 0.01, 0.01);
+      geos.push(gChamaVazia);
+      const chamaVazia = new THREE.Mesh(gChamaVazia, this.matHitbox);
+      chamaVazia.visible = false;
+      grupo.add(chamaVazia);
+
+      this.grupo.add(grupo);
+      const inst: InstanciaForja3D = {
+        id,
+        tipo,
+        x,
+        y,
+        z,
+        yaw,
+        grupo,
+        alvos,
+        chama: chamaVazia,
+        fumacas: [],
+        geometrias: geos,
+      };
+      this.forjas.set(id, inst);
+      return inst;
+    }
 
     const ehFerro = tipo === 'forja_ferro';
     const matCorpo = ehFerro ? this.matAltoForno : this.matPedraCobre;

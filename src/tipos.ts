@@ -115,6 +115,8 @@ export type TipoProp =
   | 'veio_carvao'
   | 'veio_cobre'
   | 'veio_ferro'
+  | 'veio_prata'
+  | 'veio_ouro'
   | 'arbusto_espinhos';
 
 export type CamadaAgua =

@@ -236,6 +236,7 @@ export class StreamingMundo {
         offsetZ: number,
         nivelMar: number,
         tamanhoPlanicies: number,
+        lotesProps?: LotePropInstancias[],
       ) => THREE.InstancedMesh | null;
       criarRecursosChunk?: (
         chave: string,

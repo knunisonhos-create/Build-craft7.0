@@ -64,9 +64,27 @@ export function aplicarSonoSobrevivencia(
   };
 }
 
-/** Retorna true quando fome ou sono chegou a 0, travando a energia em 0. */
+/**
+ * Soma combinada do que falta de fome + sono (0..200).
+ * Aos 150% combinados faltando, a barrinha laranja ocupa 100% da barra de energia (energia máxima = 0).
+ */
+export const LIMITE_COMBINADO_FOME_SONO = 150;
+
+export function calcularPenalidadeLaranjaSobrevivencia(estado: EstadoSobrevivencia): number {
+  const faltaFome = 100 - limitar0a100(estado.fome);
+  const faltaSono = 100 - limitar0a100(estado.sono);
+  const combinado = faltaFome + faltaSono;
+  return Math.min(1, Math.max(0, combinado / LIMITE_COMBINADO_FOME_SONO));
+}
+
+export function calcularEnergiaMaximaSobrevivencia(estado: EstadoSobrevivencia): number {
+  const pen = calcularPenalidadeLaranjaSobrevivencia(estado);
+  return Math.max(0, 100 * (1 - pen));
+}
+
+/** Retorna true quando a penalidade laranja atingiu 100% (energia máxima = 0). */
 export function energiaTravadaPorSobrevivencia(estado: EstadoSobrevivencia): boolean {
-  return estado.fome <= 0.001 || estado.sono <= 0.001;
+  return calcularEnergiaMaximaSobrevivencia(estado) <= 0.001;
 }
 
 // === Mapa Interativo: Névoa de Guerra e Marcadores de Interesse ===

@@ -1,3 +1,4 @@
+import type { LotePropInstancias, TipoProp } from '../tipos';
 /**
  * Cobertura vegetal otimizada com sprites pixel-art animados estilo Minecraft.
  *
@@ -204,6 +205,19 @@ interface TufoGramaColetavel {
   raio: number;
   coletado: boolean;
 }
+
+const PROPS_BLOQUEIAM_GRAMA = new Set<TipoProp>([
+  'pedra',
+  'pedra_grande',
+  'rocha_grande',
+  'mesa_rocha',
+  'veio_minerio',
+  'veio_carvao',
+  'veio_cobre',
+  'veio_ferro',
+  'veio_prata',
+  'veio_ouro',
+]);
 
 export class CoberturaGrama {
   readonly grupo = new THREE.Group();
@@ -489,6 +503,7 @@ export class CoberturaGrama {
     offsetZ = 0,
     nivelMar = 0.2,
     tamanhoPlanicies = 0.35,
+    lotesProps?: LotePropInstancias[],
   ): THREE.InstancedMesh | null {
     this.removerChunk(chave);
 
@@ -519,6 +534,21 @@ export class CoberturaGrama {
       cor: string;
       key: string;
     }> = [];
+    const ocupadoRocha = new Uint8Array(TAMANHO_CHUNK * TAMANHO_CHUNK);
+    if (lotesProps) {
+      for (let l = 0; l < lotesProps.length; l++) {
+        const lote = lotesProps[l];
+        if (!PROPS_BLOQUEIAM_GRAMA.has(lote.tipo)) continue;
+        for (let k = 0; k < lote.dados.length; k += 9) {
+          const lxP = Math.floor(lote.dados[k] - origX);
+          const lzP = Math.floor(lote.dados[k + 2] - origZ);
+          if (lxP >= 0 && lzP >= 0 && lxP < TAMANHO_CHUNK && lzP < TAMANHO_CHUNK) {
+            ocupadoRocha[lzP * TAMANHO_CHUNK + lxP] = 1;
+          }
+        }
+      }
+    }
+
     let minY = 999;
     let maxY = -999;
 
@@ -528,6 +558,7 @@ export class CoberturaGrama {
         const gx = origX + lx;
         const i = lz * TAMANHO_CHUNK + lx;
         if (tipoAgua[i] !== AGUA_NENHUMA) continue;
+        if (ocupadoRocha[i] === 1) continue;
         const def = LISTA_TILES[tile[i]];
         if (def.ehAgua) continue;
 

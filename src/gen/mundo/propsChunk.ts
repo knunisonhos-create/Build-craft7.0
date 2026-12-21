@@ -59,6 +59,68 @@ const LINHA_ARVORES_BLOCOS: ReadonlyArray<number> = [
   10, // 8: costa_dunas
 ];
 
+
+/** Verifica se o tile (gx, gz) está dentro de um ponto raro de mineração (cluster de 4–7 pedras/veios). */
+export function estaEmPontoMineracaoRaro(
+  gx: number,
+  gz: number,
+  bIdx: number,
+  seedNum: number,
+): boolean {
+  // Regiões de 28×28 tiles; apenas ~13% das regiões têm um ponto raro de mineração
+  const regSize = 28;
+  const rx = Math.floor(gx / regSize);
+  const rz = Math.floor(gz / regSize);
+  const rExiste = hash2D(rx * 31 + 7, rz * 47 + 13, seedNum ^ 0x6b41e9);
+  const chanceReg =
+    bIdx === 7 || bIdx === 6 ? 0.20 : bIdx === 3 || bIdx === 2 ? 0.14 : 0.10;
+  if (rExiste >= chanceReg) return false;
+  const cx = rx * regSize + 6 + Math.floor(hash2D(rx * 17, rz * 23, seedNum ^ 0x2c81a3) * (regSize - 12));
+  const cz = rz * regSize + 6 + Math.floor(hash2D(rx * 29, rz * 11, seedNum ^ 0x91e4b7) * (regSize - 12));
+  const dx = gx - cx;
+  const dz = gz - cz;
+  return dx * dx + dz * dz <= 4.2 * 4.2;
+}
+
+/** Escolhe o tipo de rocha/veio de minério conforme bioma, altitude e se está em um ponto raro. */
+export function escolherRochaBioma(
+  bIdx: number,
+  hBlocos: number,
+  emCluster: boolean,
+  rTipo: number,
+): { tipo: TipoProp; cor: string } {
+  const ehMontanha = bIdx === 7 || bIdx === 6 || hBlocos >= 9;
+  const ehArido = bIdx === 3 || bIdx === 2; // deserto / savana / cânion
+
+  if (ehMontanha) {
+    // Montanhas/picos: mais ferro, além de prata e ouro raros (ainda mais comuns em clusters)
+    if (rTipo < (emCluster ? 0.14 : 0.07)) return { tipo: 'veio_ouro', cor: '#f5c542' };
+    if (rTipo < (emCluster ? 0.30 : 0.16)) return { tipo: 'veio_prata', cor: '#d7e2f0' };
+    if (rTipo < (emCluster ? 0.60 : 0.42)) return { tipo: 'veio_ferro', cor: '#8b95a6' };
+    if (rTipo < 0.76) return { tipo: 'veio_cobre', cor: '#cf7038' };
+    if (rTipo < 0.88) return { tipo: 'veio_carvao', cor: '#434852' };
+    return { tipo: 'rocha_grande', cor: bIdx === 7 ? '#7b6d8c' : '#7f8690' };
+  }
+
+  if (ehArido) {
+    // Savana/deserto/cânions: rico em cobre, algum ferro e ouro ocasional
+    if (rTipo < (emCluster ? 0.09 : 0.04)) return { tipo: 'veio_ouro', cor: '#f5c542' };
+    if (rTipo < (emCluster ? 0.16 : 0.08)) return { tipo: 'veio_prata', cor: '#d7e2f0' };
+    if (rTipo < (emCluster ? 0.46 : 0.28)) return { tipo: 'veio_cobre', cor: '#cf7038' };
+    if (rTipo < (emCluster ? 0.64 : 0.40)) return { tipo: 'veio_ferro', cor: '#8b95a6' };
+    if (rTipo < 0.76) return { tipo: 'veio_carvao', cor: '#434852' };
+    return { tipo: 'rocha_grande', cor: bIdx === 3 ? '#b59469' : '#8c8375' };
+  }
+
+  // Florestas, planícies, taiga e pântano: predominam rochas grandes, carvão e cobre; prata/ouro raros
+  if (rTipo < (emCluster ? 0.06 : 0.02)) return { tipo: 'veio_ouro', cor: '#f5c542' };
+  if (rTipo < (emCluster ? 0.16 : 0.06)) return { tipo: 'veio_prata', cor: '#d7e2f0' };
+  if (rTipo < (emCluster ? 0.34 : 0.14)) return { tipo: 'veio_ferro', cor: '#8b95a6' };
+  if (rTipo < (emCluster ? 0.60 : 0.34)) return { tipo: 'veio_cobre', cor: '#cf7038' };
+  if (rTipo < (emCluster ? 0.80 : 0.56)) return { tipo: 'veio_carvao', cor: '#434852' };
+  return { tipo: 'rocha_grande', cor: '#7f8690' };
+}
+
 export function gerarPropsChunk(
   dados: DadosChunkPuro,
   seedNum: number,
@@ -238,35 +300,21 @@ export function gerarPropsChunk(
           const bInfoM = LISTA_BIOMAS[bIdx];
           const ventoM = bInfoM ? bInfoM.ventoIntensidade : 0.6;
 
-          // Pontos de mineração (espaçamento de célula 10×10, mais densos em montanhas/terreno alto)
-          const ehMontanhaOuAlto = bIdx === 7 || bIdx === 6 || hBlocos >= 9;
-          if (ehAncoraCelula(gx, gz, ehMontanhaOuAlto ? 8 : 11, seedNum, 0x3a91c5, 0x8f12d7)) {
-            const rMin = hash2D(gx * 19 + 3, gz * 23 + 7, seedNum ^ 0x55e19a);
-            const chanceMin = ehMontanhaOuAlto ? 0.58 : 0.34;
-            if (rMin < chanceMin) {
-              const rTipo = hash2D(gx * 7 + 13, gz * 11 + 29, seedNum ^ 0x9934c2);
-              let tipoMin: TipoProp = 'rocha_grande';
-              let corMin = '#7c828b';
-              if (ehMontanhaOuAlto && rTipo < 0.30) {
-                tipoMin = 'veio_ferro';
-                corMin = '#8b95a6';
-              } else if (rTipo < 0.55) {
-                tipoMin = 'veio_cobre';
-                corMin = '#cf7038';
-              } else if (rTipo < 0.78) {
-                tipoMin = 'veio_carvao';
-                corMin = '#434852';
-              } else {
-                tipoMin = 'rocha_grande';
-                corMin = bIdx === 3 ? '#b59469' : bIdx === 7 ? '#7b6d8c' : '#7f8690';
-              }
-              const rotM = hash2D(gx + 31, gz + 17, seedNum ^ 0x4129) * Math.PI * 2;
-              const escM = 0.92 + hash2D(gx + 9, gz + 27, seedNum ^ 0x7712) * 0.36;
-              const [mr, mg, mb] = hexParaRgb(corMin);
-              const pyM = avaliarAlturaNaSuperficie(auxGeo, 0.5, 0.5) - (0.08 + spanM * 0.42);
-              addProp(tipoMin, gx + 0.5, pyM, gz + 0.5, escM, rotM, mr / 255, mg / 255, mb / 255, 0);
-              continue;
-            }
+          // Distribuição de pedras grandes e veios por bioma: ~1 a cada 20–30 tiles (~4%)
+          // + pontos raros de mineração com várias pedras/veios agrupados conforme o bioma
+          const emClusterMin = estaEmPontoMineracaoRaro(gx, gz, bIdx, seedNum);
+          const rMin = hash2D(gx * 19 + 3, gz * 23 + 7, seedNum ^ 0x55e19a);
+          const chanceBase = bIdx === 7 || bIdx === 6 ? 0.048 : 0.038; // ~1 em 21..26 tiles
+          const chanceMin = emClusterMin ? 0.34 : chanceBase;
+          if (rMin < chanceMin) {
+            const rTipo = hash2D(gx * 7 + 13, gz * 11 + 29, seedNum ^ 0x9934c2);
+            const escRocha = escolherRochaBioma(bIdx, hBlocos, emClusterMin, rTipo);
+            const rotM = hash2D(gx + 31, gz + 17, seedNum ^ 0x4129) * Math.PI * 2;
+            const escM = 0.94 + hash2D(gx + 9, gz + 27, seedNum ^ 0x7712) * 0.34;
+            const [mr, mg, mb] = hexParaRgb(escRocha.cor);
+            const pyM = avaliarAlturaNaSuperficie(auxGeo, 0.5, 0.5) - (0.08 + spanM * 0.42);
+            addProp(escRocha.tipo, gx + 0.5, pyM, gz + 0.5, escM, rotM, mr / 255, mg / 255, mb / 255, 0);
+            continue;
           }
 
           // Arbustos com espinhos (florestas, planícies, savana e pântano — exigem foice para colher sem dano)

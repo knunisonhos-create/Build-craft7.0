@@ -69,7 +69,16 @@ import { HORA_INICIAL_JOGO, avancarHoraCiclo } from './ceuLogica';
 import { SistemaChuva } from './chuva';
 import { CoberturaGrama, alturaCoberturaGramaTile } from './coberturaGrama';
 import { ColisaoProps3D } from './colisaoProps';
-import { obterDropsCriatura, obterParametrosAtaqueArma } from './combateLogica';
+import {
+  atualizarPuxadaArco,
+  cancelarPuxadaArco,
+  criarEstadoTensaoArco,
+  iniciarPuxadaArco,
+  obterDropsCriatura,
+  obterParametrosAtaqueArma,
+  soltarPuxadaArco,
+  type EstadoTensaoArco,
+} from './combateLogica';
 import {
   GerenciadorCriaturas,
   type InfoAmostraMundoCriatura,
@@ -143,6 +152,9 @@ export interface CallbacksEngine {
   onConfirmarConstrucao?: (tipo: TipoBlocoConstrucao, qtdBlocos: number) => boolean;
   onVerificarDisponivelConstrucao?: (tipo: TipoBlocoConstrucao, qtdBlocos: number) => boolean;
   onAtaqueArma?: () => void;
+  onVerificarFlecha?: () => boolean;
+  onConsumirFlecha?: () => boolean;
+  onTensaoArcoChange?: (tensao: number) => void;
   onBotaoDireito?: () => void;
   onEstadoConstrucao?: (info: {
     ativo: boolean;
@@ -503,6 +515,8 @@ export class EngineIlha {
   private ultimoSyncHoraMs = 0;
   private ultimoSyncAudioMs = 0;
   private proxAtaquePermitidoMs = 0;
+  private estadoArco: EstadoTensaoArco = criarEstadoTensaoArco();
+  private ultimaTensaoArcoEmitida = 0;
   private ultimoVisChunkX = Number.NaN;
   private ultimoVisChunkZ = Number.NaN;
   private ultimoVisChunkEmFP = false;
@@ -588,8 +602,8 @@ export class EngineIlha {
       this.matAgua,
       (lotes, sombras) => this.props.criarGrupoPropsChunk(lotes, sombras),
       {
-        criarGramaChunk: (chave, dados, seedNum, ox, oz, nivelMar, tamanhoPlanicies) =>
-          this.coberturaGrama.criarMeshChunkStreaming(chave, dados, seedNum, ox, oz, nivelMar, tamanhoPlanicies),
+        criarGramaChunk: (chave, dados, seedNum, ox, oz, nivelMar, tamanhoPlanicies, lotesProps) =>
+          this.coberturaGrama.criarMeshChunkStreaming(chave, dados, seedNum, ox, oz, nivelMar, tamanhoPlanicies, lotesProps),
         criarRecursosChunk: (chave, dados, lotesProps, ox, oz, seedNum, nivelMar, tamanhoPlanicies) =>
           this.recursosChao.criarGrupoRecursosChunk(chave, dados, lotesProps, ox, oz, seedNum, nivelMar, tamanhoPlanicies),
         aoCarregarPropsChunk: (chave, lotes, ox, oz, grupoProps) => {
@@ -680,9 +694,13 @@ export class EngineIlha {
         onConsultarEscadaParede: (x, footY, z, dirFrenteX, dirFrenteZ) =>
           this.construcao.consultarEscadaParaSubida(x, footY, z, dirFrenteX, dirFrenteZ),
         onEnergiaChange: (energia) => this.callbacksFP?.onEnergiaChange?.(energia),
-        onBotaoDireito: () => this.callbacks.onBotaoDireito?.(),
+        onBotaoDireito: () => {
+          this.cancelarArcoAtivo();
+          this.callbacks.onBotaoDireito?.();
+        },
         onCliqueEsquerdoEspecial: (clientX, clientY, usarCentro) =>
           this.tratarCliqueEsquerdoEspecial(clientX, clientY, usarCentro),
+        onBotaoEsquerdoSolto: () => this.tratarSolturaArco(),
         onAtingirLimiteMundo: () => this.callbacks.onAtingirLimiteMundo?.(),
       },
     );
@@ -1174,8 +1192,60 @@ export class EngineIlha {
     this.cameraFP.sairPointerLock();
   }
 
+  private cancelarArcoAtivo(): void {
+    if (!this.estadoArco.puxando && this.ultimaTensaoArcoEmitida <= 0) return;
+    this.estadoArco = cancelarPuxadaArco();
+    this.armaFP.definirTensaoArco(0);
+    if (this.ultimaTensaoArcoEmitida !== 0) {
+      this.ultimaTensaoArcoEmitida = 0;
+      this.callbacks.onTensaoArcoChange?.(0);
+    }
+  }
+
+  private tratarSolturaArco(): void {
+    if (!this.estadoArco.puxando) return;
+    const arma = this.armaEquipadaAtual;
+    if (arma !== 'arco_simples' && arma !== 'arco_ferro') {
+      this.cancelarArcoAtivo();
+      return;
+    }
+    const defArma = CATALOGO_ITENS[arma];
+    const danoBase = 1 + (defArma?.danoBonus ?? 0);
+    const paramsArma = obterParametrosAtaqueArma(arma);
+    const res = soltarPuxadaArco(this.estadoArco, danoBase);
+    this.estadoArco = res.proximo;
+    this.armaFP.definirTensaoArco(0);
+    if (this.ultimaTensaoArcoEmitida !== 0) {
+      this.ultimaTensaoArcoEmitida = 0;
+      this.callbacks.onTensaoArcoChange?.(0);
+    }
+    if (!res.disparou) return;
+
+    if (this.callbacks.onConsumirFlecha && !this.callbacks.onConsumirFlecha()) {
+      this.callbacks.onAvisoColeta?.('Sem flechas! Fabrique mais na Mesa de Artesanato.');
+      return;
+    }
+    if (!this.cameraFP.consumirEnergia(paramsArma.custoEnergia)) {
+      this.callbacks.onAvisoColeta?.('Sem energia! Coma ou descanse para atirar.');
+      return;
+    }
+    this.proxAtaquePermitidoMs = performance.now() + paramsArma.cooldownSeg * 1000;
+    this.armaFP.dispararSolturaArco();
+    this.callbacks.onAtaqueArma?.();
+    this.cameraFP.camera.getWorldPosition(this.tmpOrigCombate);
+    this.cameraFP.camera.getWorldDirection(this.tmpDirCombate);
+    this.projeteis.dispararFlecha(
+      this.tmpOrigCombate,
+      this.tmpDirCombate,
+      res.velocidade,
+      res.dano,
+      arma === 'arco_ferro',
+    );
+  }
+
   definirBloqueadoInput(bloqueado: boolean): void {
     this.inputBloqueadoUI = bloqueado;
+    if (bloqueado) this.cancelarArcoAtivo();
     this.cameraFP.definirBloqueadoInput(bloqueado);
   }
 
@@ -1184,6 +1254,9 @@ export class EngineIlha {
   }
 
   definirArmaEquipada(itemId: TipoItemId | null): void {
+    if (this.armaEquipadaAtual !== itemId) {
+      this.cancelarArcoAtivo();
+    }
     this.armaEquipadaAtual = itemId;
     this.armaFP.definirArma(itemId);
   }
@@ -1543,34 +1616,44 @@ export class EngineIlha {
       return true;
     }
 
-    const alvoRec = this.recursosChao.buscarRecursoAlvo(raioOrig, raioDir, 4.2);
-    if (alvoRec) {
-      const aceito = this.callbacks.onColetarRecursoChao
-        ? this.callbacks.onColetarRecursoChao(alvoRec.subtipo)
-        : true;
-      if (aceito) {
-        this.armaFP.dispararColetaMao();
-        this.recursosChao.coletarRecurso(alvoRec.id);
-        this.ultimoCheckMiraMs = 0;
-      }
-      return true;
-    }
-
-    const alvoGrama = this.coberturaGrama.buscarGramaAlvo(raioOrig, raioDir, 3.8);
-    if (alvoGrama) {
-      const aceito = this.callbacks.onColetarGrama
-        ? this.callbacks.onColetarGrama()
-        : true;
-      if (aceito) {
-        this.armaFP.dispararColetaMao();
-        this.coberturaGrama.coletarGrama(alvoGrama.id);
-        this.ultimoCheckMiraMs = 0;
-      }
-      return true;
-    }
-
-    // 2c. Coleta ativa em árvores, rochas grandes, veios de carvão/cobre/ferro e arbustos (incluindo espinhos)
+    // Se o jogador está segurando machado, picareta ou martelo e mirando em uma árvore/rocha/veio,
+    // prioriza acertar o nodo em vez de arrancar mato ou pegar pedregulho no chão!
+    const defTool = this.armaEquipadaAtual ? CATALOGO_ITENS[this.armaEquipadaAtual] : null;
+    const segurandoFerramentaPesada =
+      defTool?.tipoFerramenta === 'machado' ||
+      defTool?.tipoFerramenta === 'picareta' ||
+      defTool?.tipoFerramenta === 'martelo';
     const alvoNodo = this.nodosColeta.buscarNodoAlvo(raioOrig, raioDir, 4.3);
+
+    if (!segurandoFerramentaPesada || !alvoNodo) {
+      const alvoRec = this.recursosChao.buscarRecursoAlvo(raioOrig, raioDir, 4.2);
+      if (alvoRec) {
+        const aceito = this.callbacks.onColetarRecursoChao
+          ? this.callbacks.onColetarRecursoChao(alvoRec.subtipo)
+          : true;
+        if (aceito) {
+          this.armaFP.dispararColetaMao();
+          this.recursosChao.coletarRecurso(alvoRec.id);
+          this.ultimoCheckMiraMs = 0;
+        }
+        return true;
+      }
+
+      const alvoGrama = this.coberturaGrama.buscarGramaAlvo(raioOrig, raioDir, 3.8);
+      if (alvoGrama) {
+        const aceito = this.callbacks.onColetarGrama
+          ? this.callbacks.onColetarGrama()
+          : true;
+        if (aceito) {
+          this.armaFP.dispararColetaMao();
+          this.coberturaGrama.coletarGrama(alvoGrama.id);
+          this.ultimoCheckMiraMs = 0;
+        }
+        return true;
+      }
+    }
+
+    // 2c. Coleta ativa em árvores, rochas grandes, veios de minério e arbustos (incluindo espinhos)
     if (alvoNodo) {
       const agoraMs = performance.now();
       const paramsArma = obterParametrosAtaqueArma(this.armaEquipadaAtual);
@@ -1603,8 +1686,12 @@ export class EngineIlha {
         const corPart =
           alvoNodo.tipo === 'veio_cobre'
             ? 0xe67e36
-            : alvoNodo.tipo === 'veio_ferro'
-              ? 0xc2cfde
+            : alvoNodo.tipo === 'veio_ouro'
+              ? 0xffd54f
+              : alvoNodo.tipo === 'veio_prata'
+                ? 0xeef5ff
+                : alvoNodo.tipo === 'veio_ferro'
+                  ? 0xc2cfde
               : alvoNodo.tipo === 'veio_carvao'
                 ? 0x262930
                 : alvoNodo.tipo === 'arbusto_espinhos' || alvoNodo.tipo === 'arbusto' || alvoNodo.tipo === 'arbusto_frutas'
@@ -1661,6 +1748,26 @@ export class EngineIlha {
       const dano = 1 + (defArma?.danoBonus ?? 0);
       const ehArco = arma === 'arco_simples' || arma === 'arco_ferro';
 
+      if (ehArco) {
+        const temFlecha = this.callbacks.onVerificarFlecha ? this.callbacks.onVerificarFlecha() : true;
+        if (!temFlecha) {
+          this.callbacks.onAvisoColeta?.('Sem flechas! Fabrique flechas na Mesa de Artesanato.');
+          return true;
+        }
+        const temEnergia = this.cameraFP.obterEnergia() >= paramsArma.custoEnergia;
+        if (!temEnergia) {
+          this.callbacks.onAvisoColeta?.('Sem energia! Coma ou descanse para puxar o arco.');
+          return true;
+        }
+        this.estadoArco = iniciarPuxadaArco(this.estadoArco, arma, temFlecha, temEnergia);
+        this.armaFP.definirTensaoArco(this.estadoArco.tensao);
+        if (Math.abs(this.estadoArco.tensao - this.ultimaTensaoArcoEmitida) > 0.01) {
+          this.ultimaTensaoArcoEmitida = this.estadoArco.tensao;
+          this.callbacks.onTensaoArcoChange?.(this.estadoArco.tensao);
+        }
+        return true;
+      }
+
       if (!this.cameraFP.consumirEnergia(paramsArma.custoEnergia)) {
         this.callbacks.onAvisoColeta?.('Sem energia! Coma ou descanse para atacar.');
         return true;
@@ -1671,15 +1778,7 @@ export class EngineIlha {
         this.cameraFP.camera.getWorldPosition(this.tmpOrigCombate);
         this.cameraFP.camera.getWorldDirection(this.tmpDirCombate);
 
-        if (ehArco) {
-          this.callbacks.onAtaqueArma?.();
-          this.projeteis.dispararFlecha(
-            this.tmpOrigCombate,
-            this.tmpDirCombate,
-            28.0,
-            dano,
-            arma === 'arco_ferro',
-          );
+        if (false) {
         } else {
           const temAlcance = Boolean(defArma?.aplicacoes?.some((a) => a.tipo === 'alcance'));
           const alcance = temAlcance ? 3.2 : 2.3;
@@ -2644,6 +2743,18 @@ export class EngineIlha {
       this.ultimaPosFPArmaX = px;
       this.ultimaPosFPArmaZ = pz;
       const andando = movDx * movDx + movDz * movDz > 0.00012;
+      if (this.estadoArco.puxando) {
+        if (!this.cameraFP.pointerLockAtivo || this.inputBloqueadoUI) {
+          this.cancelarArcoAtivo();
+        } else {
+          this.estadoArco = atualizarPuxadaArco(this.estadoArco, dt);
+          this.armaFP.definirTensaoArco(this.estadoArco.tensao);
+          if (Math.abs(this.estadoArco.tensao - this.ultimaTensaoArcoEmitida) >= 0.02) {
+            this.ultimaTensaoArcoEmitida = this.estadoArco.tensao;
+            this.callbacks.onTensaoArcoChange?.(this.estadoArco.tensao);
+          }
+        }
+      }
       this.armaFP.atualizar(dt, andando, mostrarArmaFP);
     }
 

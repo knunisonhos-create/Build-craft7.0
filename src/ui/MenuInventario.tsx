@@ -26,7 +26,7 @@ interface MenuInventarioProps {
   onDescartarSlot: (slotIdx: number) => void;
   onCriarItem: (receita: ReceitaFabricacao) => { ok: boolean; erro?: string };
   onColocarFornoSlot: (slotIdx: number) => void;
-  onColocarForjaSlot?: (slotIdx: number, tipo: 'forja_cobre' | 'forja_ferro') => void;
+  onColocarForjaSlot?: (slotIdx: number, tipo: 'forja_cobre' | 'forja_ferro' | 'mesa_artesanato') => void;
 }
 
 interface SlotEquipProps {
@@ -527,10 +527,10 @@ export function MenuInventario({
                         Colocar forno no chão
                       </button>
                     )}
-                    {(defAtiva.id === 'forja_cobre' || defAtiva.id === 'forja_ferro') && onColocarForjaSlot && (
+                    {(defAtiva.id === 'forja_cobre' || defAtiva.id === 'forja_ferro' || defAtiva.id === 'mesa_artesanato') && onColocarForjaSlot && (
                       <button
                         type="button"
-                        onClick={() => onColocarForjaSlot(idxDetalhe, defAtiva.id as 'forja_cobre' | 'forja_ferro')}
+                        onClick={() => onColocarForjaSlot(idxDetalhe, defAtiva.id as 'forja_cobre' | 'forja_ferro' | 'mesa_artesanato')}
                         className="rounded-md border border-orange-300/50 bg-orange-500/20 px-3 py-1.5 text-xs font-semibold text-orange-200 transition hover:bg-orange-500/30"
                       >
                         Colocar {defAtiva.nome} no chão

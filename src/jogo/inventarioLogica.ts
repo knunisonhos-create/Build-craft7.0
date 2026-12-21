@@ -1,4 +1,4 @@
-import { aplicarComidaSobrevivencia, energiaTravadaPorSobrevivencia } from './sobrevivenciaLogica';
+import { aplicarComidaSobrevivencia, calcularEnergiaMaximaSobrevivencia } from './sobrevivenciaLogica';
 /**
  * Sistema de inventário, equipamentos, atributos do jogador, baú e itens de construção.
  *
@@ -132,7 +132,17 @@ export type TipoItemId =
   | 'espada_cobre'
   | 'lanca_cobre'
   | 'forja_cobre'
-  | 'forja_ferro';
+  | 'forja_ferro'
+  | 'minerio_prata'
+  | 'barra_prata'
+  | 'minerio_ouro'
+  | 'barra_ouro'
+  | 'mesa_artesanato'
+  | 'bolsa_fibra'
+  | 'bolsa_couro'
+  | 'mochila_aventureiro'
+  | 'mochila_expedicao'
+  | 'flecha';
 
 export type TipoBlocoConstrucao =
   | 'tijolo_argila'
@@ -162,6 +172,8 @@ export interface DefinicaoItem {
   slotEquip?: SlotEquipamentoId;
   danoBonus?: number;
   protecaoBonus?: number;
+  slotsBonus?: number;
+  cargaBonus?: number;
   fomeAlivio?: number;
   energiaRestaura?: number;
   vidaRestaura?: number;
@@ -497,7 +509,7 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     maxStack: 1,
     cor: '#7f8389',
     material: 'Ferro leve',
-    durabilidadeMax: 40,
+    durabilidadeMax: 100,
     aplicacoes: [
       { tipo: 'ataque', nivel: 3 },
       { tipo: 'coleta_minerio', nivel: 4 },
@@ -716,6 +728,8 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     durabilidadeMax: 100,
     descricao: 'Mochila de 10 slots.',
     slotEquip: 'mochila',
+    slotsBonus: 4,
+    cargaBonus: 10,
   },
   forno_tijolos: {
     id: 'forno_tijolos',
@@ -906,7 +920,7 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     cor: '#8c9096',
     descricao: 'Tier 1 (×1). Quebra rochas grandes, carvão e veios de cobre.',
     material: 'Pedra e madeira',
-    durabilidadeMax: 85,
+    durabilidadeMax: 100,
     slotEquip: 'arma',
     danoBonus: 3,
     aplicacoes: [
@@ -1121,6 +1135,142 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     descricao: 'Alto-forno de alta temperatura para fundir ferro com carvão e forjar itens de ferro (requer martelo).',
     material: 'Tijolo, pedra e cobre',
   },
+  minerio_prata: {
+    id: 'minerio_prata',
+    nome: 'Minério de prata',
+    categoria: 'recurso',
+    categoriaEconomia: 'minerio',
+    valorBase: 16,
+    peso: 0.75,
+    maxStack: 99,
+    cor: '#d7e2f0',
+    descricao: 'Rocha com veios metálicos de prata pura. Funde em barra de prata nas forjas.',
+    material: 'Prata bruta',
+  },
+  barra_prata: {
+    id: 'barra_prata',
+    nome: 'Barra de prata',
+    categoria: 'recurso',
+    categoriaEconomia: 'minerio',
+    valorBase: 38,
+    peso: 0.65,
+    maxStack: 99,
+    cor: '#eef4fc',
+    descricao: 'Lingote de prata refinada para comércio, adornos e equipamentos especiais.',
+    material: 'Prata',
+  },
+  minerio_ouro: {
+    id: 'minerio_ouro',
+    nome: 'Minério de ouro',
+    categoria: 'recurso',
+    categoriaEconomia: 'minerio',
+    valorBase: 26,
+    peso: 0.9,
+    maxStack: 99,
+    cor: '#f5c542',
+    descricao: 'Pepitas e veios de ouro encravados em quartzo. Muito valioso após fundição.',
+    material: 'Ouro bruto',
+  },
+  barra_ouro: {
+    id: 'barra_ouro',
+    nome: 'Barra de ouro',
+    categoria: 'recurso',
+    categoriaEconomia: 'minerio',
+    valorBase: 68,
+    peso: 0.85,
+    maxStack: 99,
+    cor: '#ffd84d',
+    descricao: 'Lingote de ouro puro forjado em alta temperatura.',
+    material: 'Ouro',
+  },
+  mesa_artesanato: {
+    id: 'mesa_artesanato',
+    nome: 'Mesa de artesanato',
+    categoria: 'construcao',
+    categoriaEconomia: 'construcao',
+    valorBase: 32,
+    peso: 5.5,
+    maxStack: 5,
+    cor: '#9c6638',
+    descricao: 'Bancada de trabalho para fabricar bolsas maiores, arcos, flechas, equipamentos de couro e estações.',
+    material: 'Madeira, fibra e pedra',
+  },
+  bolsa_fibra: {
+    id: 'bolsa_fibra',
+    nome: 'Bolsa de fibra',
+    categoria: 'equipamento',
+    categoriaEconomia: 'equipamento',
+    valorBase: 28,
+    peso: 0.5,
+    maxStack: 1,
+    cor: '#9aa85c',
+    material: 'Fibra trançada',
+    durabilidadeMax: 120,
+    descricao: 'Bolsa leve trançada (+6 espaços na mochila e +15 kg de carga).',
+    slotEquip: 'mochila',
+    slotsBonus: 6,
+    cargaBonus: 15,
+  },
+  bolsa_couro: {
+    id: 'bolsa_couro',
+    nome: 'Bolsa de couro',
+    categoria: 'equipamento',
+    categoriaEconomia: 'equipamento',
+    valorBase: 64,
+    peso: 0.9,
+    maxStack: 1,
+    cor: '#8c5128',
+    material: 'Couro curtido',
+    durabilidadeMax: 180,
+    descricao: 'Bolsa reforçada de couro (+12 espaços na mochila e +30 kg de carga).',
+    slotEquip: 'mochila',
+    slotsBonus: 12,
+    cargaBonus: 30,
+  },
+  mochila_aventureiro: {
+    id: 'mochila_aventureiro',
+    nome: 'Mochila de aventureiro',
+    categoria: 'equipamento',
+    categoriaEconomia: 'equipamento',
+    valorBase: 115,
+    peso: 1.2,
+    maxStack: 1,
+    cor: '#614228',
+    material: 'Couro e cobre',
+    durabilidadeMax: 240,
+    descricao: 'Mochila ampla com fivelas de cobre (+18 espaços na mochila e +45 kg de carga).',
+    slotEquip: 'mochila',
+    slotsBonus: 18,
+    cargaBonus: 45,
+  },
+  mochila_expedicao: {
+    id: 'mochila_expedicao',
+    nome: 'Mochila de expedição',
+    categoria: 'equipamento',
+    categoriaEconomia: 'equipamento',
+    valorBase: 195,
+    peso: 1.5,
+    maxStack: 1,
+    cor: '#3f5163',
+    material: 'Couro, ferro e prata',
+    durabilidadeMax: 320,
+    descricao: 'Mochila de grande porte reforçada (+24 espaços na mochila e +65 kg de carga).',
+    slotEquip: 'mochila',
+    slotsBonus: 24,
+    cargaBonus: 65,
+  },
+  flecha: {
+    id: 'flecha',
+    nome: 'Flecha',
+    categoria: 'recurso',
+    categoriaEconomia: 'ferramenta',
+    valorBase: 3,
+    peso: 0.06,
+    maxStack: 99,
+    cor: '#c9a66b',
+    descricao: 'Munição para arco simples e arco de ferro.',
+    material: 'Madeira e pedra',
+  },
 };
 
 export function criarSlotEquipamento(itemId: TipoItemId): SlotInventario {
@@ -1174,6 +1324,7 @@ export function criarEstadoInventarioInicial(): EstadoInventario {
   // Jogador inicia apenas com 3 pães ocupando 1 único slot
   mochila[0] = { itemId: 'pao', quantidade: 3 };
 
+  mochila[0] = { itemId: 'flecha', quantidade: 16 };
   return {
     mochila,
     equipados: {
@@ -1256,6 +1407,42 @@ export function obterArmaAtiva(inv: EstadoInventario): {
   return { itemId, durabilidade };
 }
 
+export function calcularCapacidadeMochila(inv: Pick<EstadoInventario, 'equipados'>): {
+  slotsMax: number;
+  cargaMax: number;
+} {
+  const bagId = inv.equipados.mochila;
+  const defBag = bagId ? CATALOGO_ITENS[bagId] : null;
+  return {
+    slotsMax: SLOTS_MOCHILA_PADRAO + (defBag?.slotsBonus ?? 0),
+    cargaMax: CARGA_MAX_PADRAO + (defBag?.cargaBonus ?? 0),
+  };
+}
+
+export function redimensionarMochilaParaEquipados(inv: EstadoInventario): EstadoInventario {
+  const { slotsMax } = calcularCapacidadeMochila(inv);
+  if (inv.mochila.length === slotsMax) return inv;
+  if (inv.mochila.length < slotsMax) {
+    const expandida = inv.mochila.slice();
+    while (expandida.length < slotsMax) expandida.push(null);
+    return { ...inv, mochila: expandida };
+  }
+  // Ao encolher, compacta itens dos slots extras para espaços vazios nos primeiros slotsMax
+  const compactada = inv.mochila.slice(0, slotsMax);
+  for (let i = slotsMax; i < inv.mochila.length; i++) {
+    const s = inv.mochila[i];
+    if (!s) continue;
+    const vazio = compactada.findIndex((x) => x === null);
+    if (vazio >= 0) {
+      compactada[vazio] = s;
+    } else {
+      // Ainda há itens ocupando os slots extras: mantém tamanho atual para nunca perder itens!
+      return inv;
+    }
+  }
+  return { ...inv, mochila: compactada };
+}
+
 export function calcularAtributosJogador(
   inv: EstadoInventario,
   vida: EstadoVida,
@@ -1275,8 +1462,8 @@ export function calcularAtributosJogador(
     if (inv.mochila[i] !== null) slotsUsados++;
   }
 
-  const travada = energiaTravadaPorSobrevivencia({ fome: inv.fome, sono: inv.sono });
-  const estaminaMax = travada ? 0 : 100;
+  const cap = calcularCapacidadeMochila(inv);
+  const estaminaMax = Math.round(calcularEnergiaMaximaSobrevivencia({ fome: inv.fome, sono: inv.sono }));
 
   return {
     vidaTotal: calcularVidaTotal(vida),
@@ -1288,9 +1475,9 @@ export function calcularAtributosJogador(
     sono: Math.round(inv.sono),
     protecao,
     cargaAtual: calcularPesoTotal(inv),
-    cargaMax: CARGA_MAX_PADRAO,
+    cargaMax: cap.cargaMax,
     slotsUsados,
-    slotsMax: SLOTS_MOCHILA_PADRAO,
+    slotsMax: cap.slotsMax,
   };
 }
 
@@ -1395,7 +1582,7 @@ export function equiparItemDaMochila(inv: EstadoInventario, slotIdx: number): Es
       : null;
   }
 
-  return {
+  return redimensionarMochilaParaEquipados({
     ...inv,
     mochila,
     equipados,
@@ -1403,7 +1590,7 @@ export function equiparItemDaMochila(inv: EstadoInventario, slotIdx: number): Es
     armasAB,
     armasABDur,
     armaAtivaIdx,
-  };
+  });
 }
 
 export function desequiparSlot(inv: EstadoInventario, slotEquip: SlotEquipamentoId): EstadoInventario {
@@ -1439,14 +1626,14 @@ export function desequiparSlot(inv: EstadoInventario, slotEquip: SlotEquipamento
     durabilidadesEquip[slotEquip] = null;
   }
 
-  return {
+  return redimensionarMochilaParaEquipados({
     ...inv,
     mochila,
     equipados,
     durabilidadesEquip,
     armasAB,
     armasABDur,
-  };
+  });
 }
 
 export function descartarSlotMochila(inv: EstadoInventario, slotIdx: number): EstadoInventario {
@@ -1785,6 +1972,17 @@ export const RECEITAS_MANUAIS: ReceitaFabricacao[] = [
       { itemId: 'fibra_grama', quantidade: 3 },
     ],
     nota: 'Tier 1 (×1). Colhe arbustos com espinhos sem sofrer dano.',
+  },
+  {
+    id: 'mesa_artesanato',
+    resultadoId: 'mesa_artesanato',
+    resultadoQtd: 1,
+    ingredientes: [
+      { itemId: 'madeira', quantidade: 6 },
+      { itemId: 'fibra_grama', quantidade: 4 },
+      { itemId: 'pedra', quantidade: 2 },
+    ],
+    nota: 'Bancada de artesanato para fabricar bolsas maiores, flechas, arcos e equipamentos de couro.',
   },
   {
     id: 'forja_cobre',

@@ -75,6 +75,7 @@ import { MenuInventario } from './ui/MenuInventario';
 import {
   aplicarSonoSobrevivencia,
   avancarSobrevivencia,
+  calcularEnergiaMaximaSobrevivencia,
   energiaTravadaPorSobrevivencia,
   revelarAreaExplorada,
   type MarcadorMapa,
@@ -203,6 +204,7 @@ export default function App() {
   const [cicloAutomatico, setCicloAutomatico] = useState(true);
   const [audioMudo, setAudioMudo] = useState(() => obterConfigAudio().mudo);
   const [energiaFP, setEnergiaFP] = useState(100);
+  const [tensaoArco, setTensaoArco] = useState(0);
   const [vida, setVida] = useState<EstadoVida>(() => criarEstadoVidaInicial());
   const [inventario, setInventario] = useState<EstadoInventario>(() => criarEstadoInventarioInicial());
   const [bau, setBau] = useState<Array<SlotInventario | null>>(() => criarBauTesteInicial());
@@ -310,10 +312,14 @@ export default function App() {
   useEffect(() => { atributosRef.current = atributos; }, [atributos]);
   useEffect(() => {
     inventarioRef.current = inventario;
+    const maxEfetiva = calcularEnergiaMaximaSobrevivencia({ fome: inventario.fome, sono: inventario.sono });
     const travada = energiaTravadaPorSobrevivencia({ fome: inventario.fome, sono: inventario.sono });
+    engineRef.current?.definirEnergiaMax(maxEfetiva);
     engineRef.current?.definirEnergiaTravadaSobrevivencia(travada);
     if (travada) {
       setEnergiaFP(0);
+    } else {
+      setEnergiaFP((atual) => Math.min(atual, maxEfetiva));
     }
   }, [inventario]);
   useEffect(() => { bauRef.current = bau; }, [bau]);
@@ -749,6 +755,15 @@ export default function App() {
         onAtaqueArma: () => {
           setInventario((prev) => desgastarArmaAtiva(prev, 1));
         },
+        onVerificarFlecha: () => contarItemNaMochila(inventarioRef.current, 'flecha') > 0,
+        onConsumirFlecha: () => {
+          const rem = removerItemDaMochila(inventarioRef.current, 'flecha', 1);
+          if (!rem.ok) return false;
+          inventarioRef.current = rem.inv;
+          setInventario(rem.inv);
+          return true;
+        },
+        onTensaoArcoChange: (t) => setTensaoArco(t),
         onBotaoDireito: () => {
           if (dormindoRef.current || vidaMortaRef.current) return;
           if (forjaAbertoIdRef.current !== null) {
@@ -1852,7 +1867,21 @@ export default function App() {
             className="pointer-events-none fixed left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2"
             aria-hidden="true"
           >
-            <div className="h-1.5 w-1.5 rounded-full bg-white/85 shadow-[0_0_4px_rgba(0,0,0,0.85)]" />
+            <div
+              className="rounded-full bg-white/90 shadow-[0_0_4px_rgba(0,0,0,0.85)] transition-all duration-75"
+              style={{
+                width: tensaoArco > 0 ? `${Math.max(4, 10 - tensaoArco * 5)}px` : '6px',
+                height: tensaoArco > 0 ? `${Math.max(4, 10 - tensaoArco * 5)}px` : '6px',
+              }}
+            />
+            {tensaoArco > 0.01 && (
+              <div className="mt-3 h-1.5 w-14 overflow-hidden rounded-full border border-white/30 bg-slate-950/80 shadow">
+                <div
+                  className="h-full bg-amber-400 transition-[width] duration-75"
+                  style={{ width: `${Math.round(tensaoArco * 100)}%` }}
+                />
+              </div>
+            )}
           </div>
 
           <BarraVida estado={vida} />

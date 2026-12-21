@@ -191,6 +191,8 @@ export class ArmaPrimeiraPessoa {
   private modeloAtual: ModeloArma = 'nenhum';
   private tempo = 0;
   private hitStart = -9;
+  private tensaoArcoManual = 0;
+  private arcoSolturaStart = -9;
   private grabStart = -9;
   private readonly grabDur = 0.64;
   private low = 0;
@@ -761,6 +763,19 @@ export class ArmaPrimeiraPessoa {
     this.arcos.arco_simples.fly.visible = false;
     this.arcos.arco_ferro.fly.visible = false;
     this.hitStart = -9;
+    this.tensaoArcoManual = 0;
+    this.arcoSolturaStart = -9;
+  }
+
+  /** Define a tensão atual da puxada manual do arco (0..1) enquanto o jogador segura o botão. */
+  definirTensaoArco(tensao: number): void {
+    this.tensaoArcoManual = sat(tensao);
+  }
+
+  /** Anima a soltura rápida da corda e flecha quando o jogador larga o botão. */
+  dispararSolturaArco(): void {
+    this.tensaoArcoManual = 0;
+    this.arcoSolturaStart = this.tempo;
   }
 
   dispararAtaque(): boolean {
@@ -928,11 +943,16 @@ export class ArmaPrimeiraPessoa {
 
     if (ehArco) {
       const arco = this.arcos[m];
-      const p = (t - this.hitStart) / 1.1;
-      const on = p >= 0 && p < 1;
-      const a = on ? ez(sat(p / 0.25)) * (1 - ez(sat((p - 0.8) / 0.2))) : 0;
-      const shot = on && p >= 0.65 && p < 0.92;
-      const pull = on && p < 0.65 ? 0.26 * ez(sat((p - 0.15) / 0.35)) : 0;
+      const pSoltura = (t - this.arcoSolturaStart) / 0.28;
+      const emSoltura = pSoltura >= 0 && pSoltura < 1;
+      const puxandoManual = this.tensaoArcoManual > 0.001;
+      const a = puxandoManual
+        ? Math.min(1, 0.35 + this.tensaoArcoManual * 0.65)
+        : emSoltura
+          ? 1 - ez(pSoltura)
+          : 0;
+      const shot = emSoltura && pSoltura < 0.72;
+      const pull = puxandoManual ? 0.26 * ez(this.tensaoArcoManual) : 0;
 
       arco.arrow.visible = !shot;
       arco.arrow.position.z = 0.11 + pull;

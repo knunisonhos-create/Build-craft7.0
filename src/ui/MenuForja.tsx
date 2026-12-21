@@ -31,11 +31,14 @@ interface MenuForjaProps {
 }
 
 export function MenuForja({ forja, inventario, onForjar, onFechar }: MenuForjaProps) {
-  const [aba, setAba] = useState<'fundicao' | 'forja'>('fundicao');
+  const ehMesa = forja.tipo === 'mesa_artesanato';
+  const [aba, setAba] = useState<'fundicao' | 'forja'>(ehMesa ? 'forja' : 'fundicao');
   const [mensagem, setMensagem] = useState<{ texto: string; erro: boolean } | null>(null);
 
   const ehFerro = forja.tipo === 'forja_ferro';
-  const receitas = obterReceitasForja(forja.tipo).filter((r) => r.categoriaForja === aba);
+  const receitas = ehMesa
+    ? obterReceitasForja(forja.tipo)
+    : obterReceitasForja(forja.tipo).filter((r) => r.categoriaForja === aba);
   const martelo = obterMarteloDoJogador(inventario);
   const defMartelo = martelo ? CATALOGO_ITENS[martelo] : null;
 
@@ -55,12 +58,18 @@ export function MenuForja({ forja, inventario, onForjar, onFechar }: MenuForjaPr
             </div>
             <div>
               <h2 className="font-display text-lg font-semibold tracking-wide text-[#f4c668]">
-                {ehFerro ? 'Forja de Ferro (Alta Temperatura)' : 'Forja de Cobre (Média Temperatura)'}
+                {ehMesa
+                  ? 'Mesa de Artesanato'
+                  : ehFerro
+                    ? 'Forja de Ferro (Alta Temperatura)'
+                    : 'Forja de Cobre (Média Temperatura)'}
               </h2>
               <p className="text-xs text-slate-400">
-                {ehFerro
-                  ? 'Funde minério de ferro com carvão mineral e forja equipamentos de ferro (Tier 3).'
-                  : 'Funde minério de cobre com madeira ou carvão e forja ferramentas de cobre (Tier 2).'}
+                {ehMesa
+                  ? 'Fabrique bolsas e mochilas maiores (expandem espaços e carga), flechas, arcos e equipamentos de couro.'
+                  : ehFerro
+                    ? 'Funde minério de ferro, prata e ouro com carvão e forja equipamentos de ferro (Tier 3).'
+                    : 'Funde minério de cobre e prata e forja ferramentas de cobre (Tier 2).'}
               </p>
             </div>
           </div>
@@ -74,6 +83,8 @@ export function MenuForja({ forja, inventario, onForjar, onFechar }: MenuForjaPr
           </button>
         </div>
 
+        {!ehMesa && (
+          <>
         {/* Status do martelo obrigatório para forjar itens */}
         <div
           className={`mb-4 flex items-center justify-between rounded-xl border px-3.5 py-2.5 text-xs ${
@@ -136,6 +147,9 @@ export function MenuForja({ forja, inventario, onForjar, onFechar }: MenuForjaPr
             Forjar Equipamentos (requer martelo)
           </button>
         </div>
+
+          </>
+        )}
 
         {mensagem && (
           <div

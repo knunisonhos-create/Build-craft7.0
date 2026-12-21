@@ -17,7 +17,7 @@ import {
   type TipoItemId,
 } from './inventarioLogica';
 
-export type TipoForja = 'forja_cobre' | 'forja_ferro';
+export type TipoForja = 'forja_cobre' | 'forja_ferro' | 'mesa_artesanato';
 
 export interface ReceitaForja {
   id: string;
@@ -37,7 +37,7 @@ export interface DropColeta {
 
 export interface InfoNodoColeta {
   nome: string;
-  categoria: 'arvore' | 'arvore_nobre' | 'rocha' | 'carvao' | 'cobre' | 'ferro' | 'moita' | 'moita_espinhos';
+  categoria: 'arvore' | 'arvore_nobre' | 'rocha' | 'carvao' | 'cobre' | 'ferro' | 'prata' | 'ouro' | 'moita' | 'moita_espinhos';
   ferramentaEsperada: TipoFerramentaColeta | 'qualquer' | 'foice';
   tierMinimo: 0 | 1 | 2;
   vidaMaxima: number;
@@ -157,6 +157,25 @@ export function obterRendimentoMadeiraArvore(tier: number): number {
   return 10;
 }
 
+/**
+ * Dano por golpe de picareta ou martelo em rochas e veios.
+ * Rocha comum / carvão / cobre (vida 70): pedra 7 → 10 golpes; cobre 10 → 7 golpes; ferro 14 → 5 golpes.
+ * Veios raros (ferro / prata / ouro, vida 70, Tier 2+): cobre 7 → 10 golpes; ferro 10 → 7 golpes.
+ */
+export function calcularDanoMineracaoRocha(tier: number, raro: boolean): number {
+  if (raro) return tier >= 3 ? 10 : 7;
+  if (tier >= 3) return 14;
+  if (tier >= 2) return 10;
+  return 7;
+}
+
+/** Pedras obtidas ao quebrar uma rocha grande ou veio conforme o tier da ferramenta. */
+export function obterRendimentoPedraRocha(tier: number): number {
+  if (tier >= 3) return 18;
+  if (tier >= 2) return 13;
+  return 10;
+}
+
 export function obterInfoNodoColeta(tipo: TipoProp): InfoNodoColeta | null {
   if (tipo === 'arvore_nobre') {
     return {
@@ -180,13 +199,35 @@ export function obterInfoNodoColeta(tipo: TipoProp): InfoNodoColeta | null {
       dica: 'Use um machado para derrubar',
     };
   }
+  if (tipo === 'veio_ouro') {
+    return {
+      nome: 'Veio de ouro',
+      categoria: 'ouro',
+      ferramentaEsperada: 'picareta',
+      tierMinimo: 2,
+      vidaMaxima: 70,
+      reaparece: false,
+      dica: 'Requer picareta ou martelo de cobre/ferro (Tier 2+)',
+    };
+  }
+  if (tipo === 'veio_prata') {
+    return {
+      nome: 'Veio de prata',
+      categoria: 'prata',
+      ferramentaEsperada: 'picareta',
+      tierMinimo: 2,
+      vidaMaxima: 70,
+      reaparece: false,
+      dica: 'Requer picareta ou martelo de cobre/ferro (Tier 2+)',
+    };
+  }
   if (tipo === 'veio_ferro') {
     return {
       nome: 'Veio de ferro',
       categoria: 'ferro',
       ferramentaEsperada: 'picareta',
       tierMinimo: 2,
-      vidaMaxima: 4,
+      vidaMaxima: 70,
       reaparece: false,
       dica: 'Requer picareta ou martelo de cobre/ferro (Tier 2+)',
     };
@@ -197,7 +238,7 @@ export function obterInfoNodoColeta(tipo: TipoProp): InfoNodoColeta | null {
       categoria: 'cobre',
       ferramentaEsperada: 'picareta',
       tierMinimo: 1,
-      vidaMaxima: 3,
+      vidaMaxima: 70,
       reaparece: false,
       dica: 'Use picareta ou martelo para extrair cobre',
     };
@@ -208,7 +249,7 @@ export function obterInfoNodoColeta(tipo: TipoProp): InfoNodoColeta | null {
       categoria: 'carvao',
       ferramentaEsperada: 'picareta',
       tierMinimo: 1,
-      vidaMaxima: 3,
+      vidaMaxima: 70,
       reaparece: false,
       dica: 'Use picareta ou martelo para extrair carvão',
     };
@@ -219,7 +260,7 @@ export function obterInfoNodoColeta(tipo: TipoProp): InfoNodoColeta | null {
       categoria: 'rocha',
       ferramentaEsperada: 'picareta',
       tierMinimo: 1,
-      vidaMaxima: tipo === 'rocha_grande' ? 3 : 2,
+      vidaMaxima: 70,
       reaparece: false,
       dica: 'Use picareta ou martelo para quebrar pedra e sílex',
     };
@@ -335,11 +376,12 @@ export function avaliarColetaNodo(
       danoAoNodo: 0,
     };
   }
+  const ehRaro = info.categoria === 'ferro' || info.categoria === 'prata' || info.categoria === 'ouro';
   if (f.tier < info.tierMinimo) {
     return {
       permitido: false,
       danoJogador: 0,
-      aviso: 'Veio de ferro exige picareta ou martelo de cobre ou ferro (Tier 2+)!',
+      aviso: `${info.nome} exige picareta ou martelo de cobre ou ferro (Tier 2+)!`,
       multiplicador: 1,
       danoAoNodo: 0,
     };
@@ -349,7 +391,7 @@ export function avaliarColetaNodo(
     permitido: true,
     danoJogador: 0,
     multiplicador: f.multiplicador,
-    danoAoNodo: f.tier >= 3 ? 2 : 1,
+    danoAoNodo: calcularDanoMineracaoRocha(f.tier, ehRaro),
   };
 }
 
@@ -384,29 +426,50 @@ export function calcularDropsColetaNodo(
       ];
     }
     case 'rocha': {
+      const tierMin = f.tipo === 'picareta' || f.tipo === 'martelo' ? f.tier : 1;
       const drops: DropColeta[] = [
-        { itemId: 'pedra', quantidade: 3 * mult },
+        { itemId: 'pedra', quantidade: obterRendimentoPedraRocha(tierMin) },
       ];
       if (sementeAleatoria < 0.55) {
         drops.push({ itemId: 'silex', quantidade: mult });
       }
       return drops;
     }
-    case 'carvao':
+    case 'carvao': {
+      const tierMin = f.tipo === 'picareta' || f.tipo === 'martelo' ? f.tier : 1;
       return [
-        { itemId: 'carvao', quantidade: 2 * mult },
-        { itemId: 'pedra', quantidade: 2 * mult },
+        { itemId: 'pedra', quantidade: obterRendimentoPedraRocha(tierMin) },
+        { itemId: 'carvao', quantidade: tierMin >= 3 ? 10 : tierMin >= 2 ? 7 : 4 },
       ];
-    case 'cobre':
+    }
+    case 'cobre': {
+      const tierMin = f.tipo === 'picareta' || f.tipo === 'martelo' ? f.tier : 1;
       return [
-        { itemId: 'minerio_cobre', quantidade: 2 * mult },
-        { itemId: 'pedra', quantidade: mult },
+        { itemId: 'pedra', quantidade: obterRendimentoPedraRocha(tierMin) },
+        { itemId: 'minerio_cobre', quantidade: tierMin >= 3 ? 9 : tierMin >= 2 ? 6 : 3 },
       ];
-    case 'ferro':
+    }
+    case 'ferro': {
+      const tierMin = f.tipo === 'picareta' || f.tipo === 'martelo' ? Math.max(2, f.tier) : 2;
       return [
-        { itemId: 'minerio_ferro', quantidade: 2 * mult },
-        { itemId: 'pedra', quantidade: mult },
+        { itemId: 'pedra', quantidade: obterRendimentoPedraRocha(tierMin) },
+        { itemId: 'minerio_ferro', quantidade: tierMin >= 3 ? 7 : 4 },
       ];
+    }
+    case 'prata': {
+      const tierMin = f.tipo === 'picareta' || f.tipo === 'martelo' ? Math.max(2, f.tier) : 2;
+      return [
+        { itemId: 'pedra', quantidade: obterRendimentoPedraRocha(tierMin) },
+        { itemId: 'minerio_prata', quantidade: tierMin >= 3 ? 6 : 3 },
+      ];
+    }
+    case 'ouro': {
+      const tierMin = f.tipo === 'picareta' || f.tipo === 'martelo' ? Math.max(2, f.tier) : 2;
+      return [
+        { itemId: 'pedra', quantidade: obterRendimentoPedraRocha(tierMin) },
+        { itemId: 'minerio_ouro', quantidade: tierMin >= 3 ? 5 : 2 },
+      ];
+    }
     case 'moita_espinhos':
       return [
         { itemId: 'fibra_grama', quantidade: 2 * mult },
@@ -677,7 +740,157 @@ export const RECEITAS_FORJA_FERRO: ReceitaForja[] = [
   },
 ];
 
+export const RECEITAS_MESA_ARTESANATO: ReceitaForja[] = [
+  {
+    id: 'artesanato_bolsa_fibra',
+    forja: 'mesa_artesanato',
+    categoriaForja: 'forja',
+    resultadoId: 'bolsa_fibra',
+    resultadoQtd: 1,
+    ingredientes: [
+      { itemId: 'fibra_grama', quantidade: 12 },
+      { itemId: 'madeira', quantidade: 3 },
+    ],
+    requerMartelo: false,
+    nota: 'Expande sua mochila em +6 espaços e +15 kg de carga.',
+  },
+  {
+    id: 'artesanato_bolsa_couro',
+    forja: 'mesa_artesanato',
+    categoriaForja: 'forja',
+    resultadoId: 'bolsa_couro',
+    resultadoQtd: 1,
+    ingredientes: [
+      { itemId: 'couro', quantidade: 6 },
+      { itemId: 'fibra_grama', quantidade: 8 },
+    ],
+    requerMartelo: false,
+    nota: 'Expande sua mochila em +12 espaços e +30 kg de carga.',
+  },
+  {
+    id: 'artesanato_mochila_aventureiro',
+    forja: 'mesa_artesanato',
+    categoriaForja: 'forja',
+    resultadoId: 'mochila_aventureiro',
+    resultadoQtd: 1,
+    ingredientes: [
+      { itemId: 'couro', quantidade: 10 },
+      { itemId: 'fibra_grama', quantidade: 10 },
+      { itemId: 'barra_cobre', quantidade: 3 },
+    ],
+    requerMartelo: false,
+    nota: 'Expande sua mochila em +18 espaços e +45 kg de carga.',
+  },
+  {
+    id: 'artesanato_mochila_expedicao',
+    forja: 'mesa_artesanato',
+    categoriaForja: 'forja',
+    resultadoId: 'mochila_expedicao',
+    resultadoQtd: 1,
+    ingredientes: [
+      { itemId: 'couro', quantidade: 14 },
+      { itemId: 'barra_ferro', quantidade: 4 },
+      { itemId: 'barra_prata', quantidade: 2 },
+    ],
+    requerMartelo: false,
+    nota: 'Mochila máxima: +24 espaços e +65 kg de carga.',
+  },
+  {
+    id: 'artesanato_flechas',
+    forja: 'mesa_artesanato',
+    categoriaForja: 'fundicao',
+    resultadoId: 'flecha',
+    resultadoQtd: 10,
+    ingredientes: [
+      { itemId: 'madeira', quantidade: 3 },
+      { itemId: 'pedra', quantidade: 2 },
+      { itemId: 'fibra_grama', quantidade: 2 },
+    ],
+    requerMartelo: false,
+    nota: 'Fabrica um pacote com 10 flechas.',
+  },
+  {
+    id: 'artesanato_arco_simples',
+    forja: 'mesa_artesanato',
+    categoriaForja: 'forja',
+    resultadoId: 'arco_simples',
+    resultadoQtd: 1,
+    ingredientes: [
+      { itemId: 'madeira', quantidade: 6 },
+      { itemId: 'fibra_grama', quantidade: 6 },
+    ],
+    requerMartelo: false,
+    nota: 'Arco de madeira leve (segure para puxar, solte para disparar).',
+  },
+  {
+    id: 'artesanato_elmo_couro',
+    forja: 'mesa_artesanato',
+    categoriaForja: 'forja',
+    resultadoId: 'elmo_couro',
+    resultadoQtd: 1,
+    ingredientes: [
+      { itemId: 'couro', quantidade: 4 },
+      { itemId: 'fibra_grama', quantidade: 3 },
+    ],
+    requerMartelo: false,
+    nota: 'Proteção leve para a cabeça (+3 proteção).',
+  },
+  {
+    id: 'artesanato_armadura_couro',
+    forja: 'mesa_artesanato',
+    categoriaForja: 'forja',
+    resultadoId: 'armadura_couro',
+    resultadoQtd: 1,
+    ingredientes: [
+      { itemId: 'couro', quantidade: 8 },
+      { itemId: 'fibra_grama', quantidade: 6 },
+    ],
+    requerMartelo: false,
+    nota: 'Armadura de couro curtido (+6 proteção).',
+  },
+  {
+    id: 'artesanato_botas_couro',
+    forja: 'mesa_artesanato',
+    categoriaForja: 'forja',
+    resultadoId: 'botas_couro',
+    resultadoQtd: 1,
+    ingredientes: [
+      { itemId: 'couro', quantidade: 4 },
+      { itemId: 'fibra_grama', quantidade: 2 },
+    ],
+    requerMartelo: false,
+    nota: 'Botas resistentes de couro (+2 proteção).',
+  },
+  {
+    id: 'artesanato_escudo_madeira',
+    forja: 'mesa_artesanato',
+    categoriaForja: 'forja',
+    resultadoId: 'escudo_madeira',
+    resultadoQtd: 1,
+    ingredientes: [
+      { itemId: 'madeira', quantidade: 8 },
+      { itemId: 'couro', quantidade: 2 },
+    ],
+    requerMartelo: false,
+    nota: 'Escudo de madeira reforçado (+4 proteção).',
+  },
+  {
+    id: 'artesanato_amuleto_ouro',
+    forja: 'mesa_artesanato',
+    categoriaForja: 'forja',
+    resultadoId: 'amuleto',
+    resultadoQtd: 1,
+    ingredientes: [
+      { itemId: 'barra_ouro', quantidade: 1 },
+      { itemId: 'fibra_grama', quantidade: 2 },
+    ],
+    requerMartelo: false,
+    nota: 'Amuleto de viagem forjado com ouro (+1 proteção).',
+  },
+];
+
 export function obterReceitasForja(tipo: TipoForja): ReceitaForja[] {
+  if (tipo === 'mesa_artesanato') return RECEITAS_MESA_ARTESANATO;
   return tipo === 'forja_cobre' ? RECEITAS_FORJA_COBRE : RECEITAS_FORJA_FERRO;
 }
 
