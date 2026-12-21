@@ -1,0 +1,1609 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Menu, RefreshCw, RotateCcw, Volume2, VolumeX } from 'lucide-react';
+import {
+  alternarMudoAudio,
+  inscreverConfigAudio,
+  obterConfigAudio,
+} from './audio/configAudio';
+import { iniciarSfxGlobalUi, tocarSfxUi } from './audio/sistemaSfxUi';
+import { sistemaTrilha } from './audio/sistemaTrilha';
+import { gerarIlhaCompleta } from './gen/geracao';
+import GeradorMundoWorker from './gen/worker.ts?worker';
+import { gerarMundoJogo } from './jogo/gerarMundoJogo';
+import { calcularZonasChuva } from './jogo/logicaJogo';
+import {
+  RECEITA_TIJOLO_ARGILA,
+  adicionarItemNaMochila,
+  alternarArmaAB as alternarArmaABLogica,
+  calcularAtributosJogador,
+  consumirItemAtivo,
+  contarItemNaMochila,
+  criarBauTesteInicial,
+  criarEstadoInventarioInicial,
+  descartarSlotMochila,
+  desequiparSlot,
+  desgastarArmaAtiva,
+  equiparItemDaMochila,
+  fabricarReceitaManual,
+  maxFabricavelReceita,
+  obterArmaAtiva,
+  removerItemDaMochila,
+  transferirDaMochilaParaBau,
+  transferirDoBauParaMochila,
+  transferirTodosDoBauParaMochila,
+  type EstadoInventario,
+  type ReceitaFabricacao,
+  type SlotEquipamentoId,
+  type SlotInventario,
+  type TipoBlocoConstrucao,
+  type TipoItemId,
+} from './jogo/inventarioLogica';
+import {
+  aplicarDanoVida,
+  criarEstadoVidaInicial,
+  regenerarVidaSegundo,
+  restaurarUmCoracao,
+  TOTAL_CORACOES,
+  VIDA_POR_CORACAO,
+  type EstadoVida,
+} from './jogo/vidaLogica';
+import { EngineIlha, type AlvoMiraFP } from './render/engine';
+import { HORA_INICIAL_JOGO } from './render/ceuLogica';
+import {
+  ErroInicializacaoWebGL,
+  type DiagnosticoFalhaWebGL,
+} from './render/webglStatus';
+import {
+  ModoVisualizacao,
+  PARAMETROS_PADRAO,
+  type MensagemDoWorker,
+  type ParametrosGeracao,
+  type QualidadeGrafica,
+  type ResultadoGeracaoWorker,
+} from './tipos';
+import { BarraAcoes } from './ui/BarraAcoes';
+import { BarraEnergia } from './ui/BarraEnergia';
+import { BarraProgresso } from './ui/BarraProgresso';
+import { BarraVida } from './ui/BarraVida';
+import { MenuBau } from './ui/MenuBau';
+import { MenuForno, type EstadoFornoDados } from './ui/MenuForno';
+import { MenuInventario } from './ui/MenuInventario';
+import { Minimapa, type HandleMinimapa, type MarcadoresMinimapa } from './ui/Minimapa';
+import {
+  BIOMAS_SELECIONAVEIS,
+  TelaInicial,
+  type OpcaoBiomaInicial,
+  type TelaMenu,
+} from './ui/TelaInicial';
+
+const CHAVE_SAVE_LIMPO = 'build_craft_save_v1';
+const CHAVE_SAVE_LEGADO = 'arquipelago_sobrevivencia_save_v1';
+
+const PREFIXOS_SEED = [
+  'vale',
+  'cordilheira',
+  'horizonte',
+  'lagoa',
+  'canion',
+  'serra',
+  'neblina',
+  'brisa',
+  'recife',
+  'floresta',
+];
+
+interface SaveLimpo {
+  parametros: ParametrosGeracao;
+  biomaId: string;
+  biomaNome: string;
+  posX: number;
+  posZ: number;
+  horaDia: number;
+  energia: number;
+  atualizadoEm: number;
+}
+
+function sortearSeed(prefixo?: string): string {
+  const base = prefixo || PREFIXOS_SEED[Math.floor(Math.random() * PREFIXOS_SEED.length)];
+  const n = Math.floor(100 + Math.random() * 899);
+  return `${base}-${n}`;
+}
+
+function carregarSaveLimpo(): SaveLimpo | null {
+  try {
+    const raw = window.localStorage.getItem(CHAVE_SAVE_LIMPO);
+    if (!raw) return null;
+    const data = JSON.parse(raw) as Partial<SaveLimpo>;
+    if (
+      !data ||
+      !data.parametros ||
+      typeof data.parametros.seed !== 'string' ||
+      typeof data.posX !== 'number' ||
+      typeof data.posZ !== 'number'
+    ) {
+      return null;
+    }
+    return {
+      parametros: { ...PARAMETROS_PADRAO, ...data.parametros },
+      biomaId: typeof data.biomaId === 'string' ? data.biomaId : 'floresta_temperada',
+      biomaNome: typeof data.biomaNome === 'string' ? data.biomaNome : 'Mundo Salvo',
+      posX: data.posX,
+      posZ: data.posZ,
+      horaDia: typeof data.horaDia === 'number' ? data.horaDia : HORA_INICIAL_JOGO,
+      energia: typeof data.energia === 'number' ? data.energia : 100,
+      atualizadoEm: typeof data.atualizadoEm === 'number' ? data.atualizadoEm : Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function gravarSaveLimpo(save: SaveLimpo): void {
+  try {
+    window.localStorage.removeItem(CHAVE_SAVE_LEGADO);
+    window.localStorage.setItem(CHAVE_SAVE_LIMPO, JSON.stringify(save));
+  } catch {
+    // ignora limite de storage
+  }
+}
+
+export default function App() {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const engineRef = useRef<EngineIlha | null>(null);
+  const workerRef = useRef<Worker | null>(null);
+  const minimapRef = useRef<HandleMinimapa | null>(null);
+  const reqIdRef = useRef(0);
+  const carregarAposGeracaoRef = useRef<{
+    tipo: 'novo' | 'save';
+    bioma?: OpcaoBiomaInicial;
+    save?: SaveLimpo;
+  } | null>(null);
+
+  const [tela, setTela] = useState<TelaMenu | 'jogando'>('titulo');
+  const [mapa, setMapa] = useState<ResultadoGeracaoWorker | null>(null);
+  const [gerando, setGerando] = useState(false);
+  const [progresso, setProgresso] = useState(0);
+  const [etapa, setEtapa] = useState('Preparando terreno...');
+  const [erro, setErro] = useState<string | null>(null);
+  const [diagnosticoWebGL, setDiagnosticoWebGL] = useState<DiagnosticoFalhaWebGL | null>(null);
+  const [tentativaEngine, setTentativaEngine] = useState(0);
+  const [contextoPerdido, setContextoPerdido] = useState(false);
+
+  const [qualidade, setQualidade] = useState<QualidadeGrafica>('alta');
+  const [raioRenderChunks, setRaioRenderChunks] = useState(PARAMETROS_PADRAO.raioRenderChunks ?? 10);
+  const [hora, setHora] = useState(HORA_INICIAL_JOGO);
+  const [cicloAutomatico, setCicloAutomatico] = useState(true);
+  const [audioMudo, setAudioMudo] = useState(() => obterConfigAudio().mudo);
+  const [energiaFP, setEnergiaFP] = useState(100);
+  const [vida, setVida] = useState<EstadoVida>(() => criarEstadoVidaInicial());
+  const [inventario, setInventario] = useState<EstadoInventario>(() => criarEstadoInventarioInicial());
+  const [bau, setBau] = useState<Array<SlotInventario | null>>(() => criarBauTesteInicial());
+  const [bauAberto, setBauAberto] = useState(false);
+  const [inventarioAberto, setInventarioAberto] = useState(false);
+  const [fornos, setFornos] = useState<Record<string, EstadoFornoDados>>({});
+  const [fornoAbertoId, setFornoAbertoId] = useState<string | null>(null);
+  const [alvoMira, setAlvoMira] = useState<AlvoMiraFP>({ tipo: 'nenhum' });
+  const [avisoHud, setAvisoHud] = useState<string | null>(null);
+  const [modalDormirAberto, setModalDormirAberto] = useState(false);
+  const [dormindo, setDormindo] = useState(false);
+  const [fadeSono, setFadeSono] = useState(0);
+  const [modoConstrucao, setModoConstrucao] = useState(false);
+  const [infoConstrucao, setInfoConstrucao] = useState<{
+    ativo: boolean;
+    modo: 'parede' | 'plano' | 'escada';
+    ancorado: boolean;
+    altura: number;
+    comprimento: number;
+    custo: number;
+  }>({
+    ativo: false,
+    modo: 'parede',
+    ancorado: false,
+    altura: 1,
+    comprimento: 0,
+    custo: 0,
+  });
+  const [flashDano, setFlashDano] = useState(false);
+  const timerFlashRef = useRef<number | null>(null);
+  const timerAvisoRef = useRef<number | null>(null);
+  const rafSonoRef = useRef<number | null>(null);
+  const contadorFornoRef = useRef(1);
+  const [saveExistente, setSaveExistente] = useState<SaveLimpo | null>(null);
+  const [biomaAtual, setBiomaAtual] = useState<{ id: string; nome: string }>({
+    id: BIOMAS_SELECIONAVEIS[0].id,
+    nome: BIOMAS_SELECIONAVEIS[0].nome,
+  });
+
+  const atributos = useMemo(
+    () => calcularAtributosJogador(inventario, vida),
+    [inventario, vida],
+  );
+
+  const mostrarAvisoHud = useCallback((msg: string) => {
+    setAvisoHud(msg);
+    if (timerAvisoRef.current !== null) {
+      window.clearTimeout(timerAvisoRef.current);
+    }
+    timerAvisoRef.current = window.setTimeout(() => {
+      setAvisoHud(null);
+      timerAvisoRef.current = null;
+    }, 2400);
+  }, []);
+
+  const ultimoParamsRef = useRef<ParametrosGeracao>({ ...PARAMETROS_PADRAO });
+  const fallbackGeracaoRef = useRef<((params: ParametrosGeracao, idRequisicao: number) => void) | null>(null);
+  const horaRef = useRef(hora);
+  const energiaRef = useRef(energiaFP);
+  const biomaAtualRef = useRef(biomaAtual);
+  const mapaRef = useRef<ResultadoGeracaoWorker | null>(null);
+  const atributosRef = useRef(atributos);
+  const inventarioRef = useRef(inventario);
+  const bauRef = useRef(bau);
+  const bauAbertoRef = useRef(bauAberto);
+  const inventarioAbertoRef = useRef(inventarioAberto);
+  const fornosRef = useRef(fornos);
+  const fornoAbertoIdRef = useRef(fornoAbertoId);
+  const modalDormirRef = useRef(modalDormirAberto);
+  const dormindoRef = useRef(dormindo);
+  const vidaMortaRef = useRef(vida.morto);
+  const modoConstrucaoRef = useRef(modoConstrucao);
+  const infoConstrucaoRef = useRef(infoConstrucao);
+  const telaRef = useRef(tela);
+  const ambienteAudioRef = useRef<{ biomaId: string; ehAgua: boolean; intensidadeChuva: number }>({
+    biomaId: BIOMAS_SELECIONAVEIS[0].id,
+    ehAgua: false,
+    intensidadeChuva: 0,
+  });
+  const periodoChuvaRef = useRef(-1);
+
+  useEffect(() => { horaRef.current = hora; }, [hora]);
+  useEffect(() => { energiaRef.current = energiaFP; }, [energiaFP]);
+  useEffect(() => { biomaAtualRef.current = biomaAtual; }, [biomaAtual]);
+  useEffect(() => { mapaRef.current = mapa; }, [mapa]);
+  useEffect(() => { atributosRef.current = atributos; }, [atributos]);
+  useEffect(() => { inventarioRef.current = inventario; }, [inventario]);
+  useEffect(() => { bauRef.current = bau; }, [bau]);
+  useEffect(() => { bauAbertoRef.current = bauAberto; }, [bauAberto]);
+  useEffect(() => { inventarioAbertoRef.current = inventarioAberto; }, [inventarioAberto]);
+  useEffect(() => { fornosRef.current = fornos; }, [fornos]);
+  useEffect(() => { fornoAbertoIdRef.current = fornoAbertoId; }, [fornoAbertoId]);
+  useEffect(() => { modalDormirRef.current = modalDormirAberto; }, [modalDormirAberto]);
+  useEffect(() => { dormindoRef.current = dormindo; }, [dormindo]);
+  useEffect(() => { vidaMortaRef.current = vida.morto; }, [vida.morto]);
+  useEffect(() => { modoConstrucaoRef.current = modoConstrucao; }, [modoConstrucao]);
+  useEffect(() => { infoConstrucaoRef.current = infoConstrucao; }, [infoConstrucao]);
+  useEffect(() => {
+    telaRef.current = tela;
+    sistemaTrilha.atualizarContexto({
+      emJogo: tela === 'jogando',
+      biomaId: ambienteAudioRef.current.biomaId,
+      hora: horaRef.current,
+      intensidadeChuva: ambienteAudioRef.current.intensidadeChuva,
+      ehAgua: ambienteAudioRef.current.ehAgua,
+    });
+  }, [tela]);
+
+  // Inicializa trilha sonora por bioma, SFX globais de botão e sincronia do estado mudo
+  useEffect(() => {
+    sistemaTrilha.iniciar();
+    const pararSfx = iniciarSfxGlobalUi();
+    const unsubAudio = inscreverConfigAudio((cfg) => setAudioMudo(cfg.mudo));
+    return () => {
+      unsubAudio();
+      pararSfx();
+      sistemaTrilha.dispose();
+    };
+  }, []);
+
+  // Sincroniza zonas de chuva quando o período de 12h avança no mapa ativo
+  useEffect(() => {
+    if (tela !== 'jogando' || !mapa || !engineRef.current) return;
+    const periodo = Math.floor(Math.max(0, hora) / 12);
+    if (periodo === periodoChuvaRef.current) return;
+    periodoChuvaRef.current = periodo;
+    engineRef.current.definirZonasChuva(calcularZonasChuva(mapa, hora));
+  }, [tela, mapa, hora]);
+
+  // Limpa qualquer save antigo com itens/craft e lê apenas o save limpo
+  useEffect(() => {
+    try {
+      window.localStorage.removeItem(CHAVE_SAVE_LEGADO);
+    } catch {
+      // ignora
+    }
+    setSaveExistente(carregarSaveLimpo());
+  }, []);
+
+  const solicitarGeracao = useCallback((params: ParametrosGeracao) => {
+    ultimoParamsRef.current = params;
+    reqIdRef.current += 1;
+    const idRequisicao = reqIdRef.current;
+    setGerando(true);
+    setProgresso(0.05);
+    setEtapa('Gerando bioma e relevo...');
+    setErro(null);
+    const worker = workerRef.current;
+    if (worker) {
+      try {
+        worker.postMessage({ tipo: 'gerar', idRequisicao, parametros: params });
+        return;
+      } catch {
+        workerRef.current = null;
+      }
+    }
+    fallbackGeracaoRef.current?.(params, idRequisicao);
+  }, []);
+
+  // Inicializa engine Three.js + Web Worker uma única vez
+  useEffect(() => {
+    const mount = mountRef.current;
+    if (!mount) return;
+
+    let worker: Worker | null = null;
+    try {
+      worker = new GeradorMundoWorker();
+    } catch {
+      worker = null;
+    }
+    workerRef.current = worker;
+
+    setErro(null);
+    setDiagnosticoWebGL(null);
+
+    let engine: EngineIlha;
+    try {
+      engine = new EngineIlha(mount, {
+        onHoverTile: () => {},
+        onCliqueTile: () => {},
+        onTelemetria: () => {},
+        onCantosMinimap: (cantos) => {
+          minimapRef.current?.atualizarCantos(cantos);
+        },
+        onViewportMinimap: (vp) => {
+          minimapRef.current?.atualizarViewportMundo(vp);
+        },
+        onContextoPerdido: (perdido) => setContextoPerdido(perdido),
+        onHoraAuto: (h) => {
+          horaRef.current = h;
+          setHora(h);
+          sistemaTrilha.atualizarContexto({
+            emJogo: telaRef.current === 'jogando',
+            biomaId: ambienteAudioRef.current.biomaId,
+            hora: h,
+            intensidadeChuva: ambienteAudioRef.current.intensidadeChuva,
+            ehAgua: ambienteAudioRef.current.ehAgua,
+          });
+        },
+        onDanoJogador: (dano, fonte) => {
+          const protecao = atributosRef.current.protecao;
+          const danoMitigado = Math.max(1, dano - Math.floor(protecao * 0.5));
+          setVida((atual) => {
+            if (atual.morto) return atual;
+            return aplicarDanoVida(atual, danoMitigado, fonte);
+          });
+          setFlashDano(true);
+          if (timerFlashRef.current !== null) {
+            window.clearTimeout(timerFlashRef.current);
+          }
+          timerFlashRef.current = window.setTimeout(() => {
+            setFlashDano(false);
+            timerFlashRef.current = null;
+          }, 300);
+        },
+        onInteragirSacoDormir: () => {
+          if (
+            dormindoRef.current ||
+            inventarioAbertoRef.current ||
+            bauAbertoRef.current ||
+            fornoAbertoIdRef.current !== null ||
+            vidaMortaRef.current
+          ) {
+            return;
+          }
+          setModalDormirAberto(true);
+        },
+        onInteragirBau: () => {
+          if (
+            dormindoRef.current ||
+            inventarioAbertoRef.current ||
+            modalDormirRef.current ||
+            fornoAbertoIdRef.current !== null ||
+            vidaMortaRef.current
+          ) {
+            return;
+          }
+          setBauAberto(true);
+        },
+        onInteragirForno: (fornoId) => {
+          if (
+            dormindoRef.current ||
+            inventarioAbertoRef.current ||
+            bauAbertoRef.current ||
+            modalDormirRef.current ||
+            vidaMortaRef.current
+          ) {
+            return;
+          }
+          if (!fornosRef.current[fornoId]) return;
+          setFornoAbertoId(fornoId);
+        },
+        onColetarTerra: () => {
+          if (
+            dormindoRef.current ||
+            inventarioAbertoRef.current ||
+            bauAbertoRef.current ||
+            fornoAbertoIdRef.current !== null ||
+            modalDormirRef.current ||
+            vidaMortaRef.current
+          ) {
+            return;
+          }
+          const add = adicionarItemNaMochila(inventarioRef.current, 'terra_seca', 1);
+          if (add.adicionados <= 0) {
+            tocarSfxUi('denied');
+            mostrarAvisoHud('Mochila cheia');
+            return;
+          }
+          tocarSfxUi('gather');
+          inventarioRef.current = add.inv;
+          setInventario(add.inv);
+          mostrarAvisoHud('+0,5 kg Terra seca');
+        },
+        onColetarGrama: () => {
+          if (
+            dormindoRef.current ||
+            inventarioAbertoRef.current ||
+            bauAbertoRef.current ||
+            fornoAbertoIdRef.current !== null ||
+            modalDormirRef.current ||
+            vidaMortaRef.current
+          ) {
+            return false;
+          }
+          let inv = inventarioRef.current;
+          const coletados: string[] = [];
+
+          const addFibra = adicionarItemNaMochila(inv, 'fibra_grama', 1);
+          if (addFibra.adicionados > 0) {
+            inv = addFibra.inv;
+            coletados.push('+0,2 kg Fibra de grama');
+          }
+          if (Math.random() < 0.35) {
+            const addSem = adicionarItemNaMochila(inv, 'semente', 1);
+            if (addSem.adicionados > 0) {
+              inv = addSem.inv;
+              coletados.push('+Sementes');
+            }
+          }
+          if (Math.random() < 0.22) {
+            const addMuda = adicionarItemNaMochila(inv, 'muda_arvore', 1);
+            if (addMuda.adicionados > 0) {
+              inv = addMuda.inv;
+              coletados.push('+Muda de árvore');
+            }
+          }
+
+          if (coletados.length === 0) {
+            tocarSfxUi('denied');
+            mostrarAvisoHud('Mochila cheia');
+            return false;
+          }
+          tocarSfxUi('gather');
+          inventarioRef.current = inv;
+          setInventario(inv);
+          mostrarAvisoHud(coletados.join(' · '));
+          return true;
+        },
+        onColetarRecursoChao: (subtipo) => {
+          if (
+            dormindoRef.current ||
+            inventarioAbertoRef.current ||
+            bauAbertoRef.current ||
+            fornoAbertoIdRef.current !== null ||
+            modalDormirRef.current ||
+            vidaMortaRef.current
+          ) {
+            return false;
+          }
+          const add = adicionarItemNaMochila(inventarioRef.current, subtipo, 1);
+          if (add.adicionados <= 0) {
+            tocarSfxUi('denied');
+            mostrarAvisoHud('Mochila cheia');
+            return false;
+          }
+          tocarSfxUi('gather');
+          inventarioRef.current = add.inv;
+          setInventario(add.inv);
+          mostrarAvisoHud(
+            subtipo === 'pedra' ? '+0,2 kg Pedra' : '+0,2 kg Madeira',
+          );
+          return true;
+        },
+        onAlvoMiraChange: (alvo) => {
+          setAlvoMira(alvo);
+        },
+        onVerificarDisponivelConstrucao: (tipo, qtdBlocos) => {
+          if (tipo !== 'tijolo_argila') return true;
+          return contarItemNaMochila(inventarioRef.current, 'tijolo_argila') >= qtdBlocos;
+        },
+        onConfirmarConstrucao: (tipo, qtdBlocos) => {
+          if (tipo !== 'tijolo_argila') return true;
+          const disponivel = contarItemNaMochila(inventarioRef.current, 'tijolo_argila');
+          const res = removerItemDaMochila(inventarioRef.current, 'tijolo_argila', qtdBlocos);
+          if (!res.ok) {
+            tocarSfxUi('denied');
+            mostrarAvisoHud(
+              `Tijolos insuficientes: precisa de ${qtdBlocos}, você tem ${disponivel}`,
+            );
+            return false;
+          }
+          tocarSfxUi('craft');
+          inventarioRef.current = res.inv;
+          setInventario(res.inv);
+          mostrarAvisoHud(`-${qtdBlocos} tijolo${qtdBlocos > 1 ? 's' : ''} de argila usado${qtdBlocos > 1 ? 's' : ''}`);
+          return true;
+        },
+        onAtaqueArma: () => {
+          setInventario((prev) => desgastarArmaAtiva(prev, 1));
+        },
+        onBotaoDireito: () => {
+          if (dormindoRef.current || vidaMortaRef.current) return;
+          if (fornoAbertoIdRef.current !== null) {
+            setFornoAbertoId(null);
+            return;
+          }
+          if (bauAbertoRef.current) {
+            setBauAberto(false);
+            return;
+          }
+          if (modalDormirRef.current) {
+            setModalDormirAberto(false);
+            return;
+          }
+          if (modoConstrucaoRef.current && infoConstrucaoRef.current.ancorado) {
+            engineRef.current?.cancelarSelecaoConstrucao();
+            return;
+          }
+          setInventarioAberto((aberto) => !aberto);
+        },
+        onEstadoConstrucao: (info) => {
+          setInfoConstrucao(info);
+          setModoConstrucao(info.ativo);
+        },
+        onAmbienteAudio: (info) => {
+          ambienteAudioRef.current = info;
+          sistemaTrilha.atualizarContexto({
+            emJogo: telaRef.current === 'jogando',
+            biomaId: info.biomaId,
+            hora: horaRef.current,
+            intensidadeChuva: info.intensidadeChuva,
+            ehAgua: info.ehAgua,
+          });
+        },
+      });
+    } catch (err) {
+      worker?.terminate();
+      workerRef.current = null;
+      if (err instanceof ErroInicializacaoWebGL) {
+        setDiagnosticoWebGL(err.diagnostico);
+        setErro(err.diagnostico.titulo);
+      } else {
+        console.error('[EngineIlha init]', err);
+        setErro(
+          err instanceof Error
+            ? `Falha ao iniciar o motor 3D: ${err.message}`
+            : 'Falha inesperada ao iniciar o motor 3D.',
+        );
+      }
+      return;
+    }
+    engineRef.current = engine;
+    engine.definirModo(ModoVisualizacao.TilesFinais);
+    engine.definirMargemEsquerda(0);
+
+    engine.definirCallbacksPrimeiraPessoa({
+      onTentarCruzarTile: () => true,
+      onObterInfoTerreno: () => ({
+        naAgua: false,
+        naPonte: false,
+        naJangada: false,
+        lentoFloresta: false,
+        lentoSubida: false,
+      }),
+      onPointerLockChange: () => {},
+      onEnergiaChange: (energia) => setEnergiaFP(energia),
+    });
+
+    const aplicarResultado = (res: ResultadoGeracaoWorker) => {
+      setMapa(res);
+      mapaRef.current = res;
+      engine.carregarMapa(res, true);
+      engine.definirModo(ModoVisualizacao.TilesFinais);
+      periodoChuvaRef.current = -1;
+      engine.definirZonasChuva([]);
+      engine.sincronizarFauna([], {}, 0);
+      engine.sincronizarPropsEsgotados({});
+      engine.sincronizarTribos([], []);
+      setGerando(false);
+      setProgresso(1);
+      setErro(null);
+
+      const pendente = carregarAposGeracaoRef.current;
+      carregarAposGeracaoRef.current = null;
+      if (!pendente) return;
+
+      if (pendente.tipo === 'save' && pendente.save) {
+        const s = pendente.save;
+        setBiomaAtual({ id: s.biomaId, nome: s.biomaNome });
+        setHora(s.horaDia);
+        horaRef.current = s.horaDia;
+        engine.definirHora(s.horaDia);
+        setEnergiaFP(s.energia);
+        setVida(criarEstadoVidaInicial());
+        setFornos({});
+        fornosRef.current = {};
+        setFornoAbertoId(null);
+        setAlvoMira({ tipo: 'nenhum' });
+        setInventarioAberto(false);
+        setModalDormirAberto(false);
+        setDormindo(false);
+        setFadeSono(0);
+        setModoConstrucao(false);
+        engine.definirModoConstrucao(false);
+        engine.definirEstadoSonoAnim(0);
+        setTela('jogando');
+        engine.definirModoJogo(true);
+        engine.sincronizarPosicaoPrimeiraPessoa(s.posX, s.posZ);
+        engine.cameraCtrl.irParaTile(s.posX, s.posZ, true, 1.3);
+      } else if (pendente.tipo === 'novo') {
+        const bioma = pendente.bioma;
+        const mundo = gerarMundoJogo(res, bioma?.indice);
+        const infoBioma = bioma
+          ? { id: bioma.id, nome: bioma.nome }
+          : { id: 'floresta_temperada', nome: 'Novo Mundo' };
+        setBiomaAtual(infoBioma);
+        setHora(HORA_INICIAL_JOGO);
+        horaRef.current = HORA_INICIAL_JOGO;
+        engine.definirHora(HORA_INICIAL_JOGO);
+        setEnergiaFP(100);
+        setVida(criarEstadoVidaInicial());
+        setInventario(criarEstadoInventarioInicial());
+        setBau(criarBauTesteInicial());
+        setFornos({});
+        fornosRef.current = {};
+        setFornoAbertoId(null);
+        setAlvoMira({ tipo: 'nenhum' });
+        setBauAberto(false);
+        setInventarioAberto(false);
+        setModalDormirAberto(false);
+        setDormindo(false);
+        setFadeSono(0);
+        setModoConstrucao(false);
+        engine.definirModoConstrucao(false);
+        engine.definirEstadoSonoAnim(0);
+        setTela('jogando');
+        engine.definirModoJogo(true);
+        engine.sincronizarPosicaoPrimeiraPessoa(mundo.spawn.x, mundo.spawn.y);
+        engine.cameraCtrl.irParaTile(mundo.spawn.x, mundo.spawn.y, true, 1.3);
+
+        const novoSave: SaveLimpo = {
+          parametros: res.parametros,
+          biomaId: infoBioma.id,
+          biomaNome: infoBioma.nome,
+          posX: mundo.spawn.x,
+          posZ: mundo.spawn.y,
+          horaDia: HORA_INICIAL_JOGO,
+          energia: 100,
+          atualizadoEm: Date.now(),
+        };
+        gravarSaveLimpo(novoSave);
+        setSaveExistente(novoSave);
+      }
+    };
+
+    const executarFallback = (params: ParametrosGeracao, idRequisicao: number) => {
+      window.setTimeout(() => {
+        if (idRequisicao !== reqIdRef.current || !engineRef.current) return;
+        try {
+          const res = gerarIlhaCompleta(params, (fracao, etapaAtual) => {
+            if (idRequisicao === reqIdRef.current) {
+              setProgresso(fracao);
+              setEtapa(etapaAtual);
+            }
+          });
+          if (idRequisicao === reqIdRef.current) {
+            aplicarResultado(res);
+          }
+        } catch (err) {
+          if (idRequisicao === reqIdRef.current) {
+            setGerando(false);
+            setErro(err instanceof Error ? err.message : 'Falha ao gerar o mundo.');
+          }
+        }
+      }, 0);
+    };
+    fallbackGeracaoRef.current = executarFallback;
+
+    if (worker) {
+      worker.onmessage = (ev: MessageEvent<MensagemDoWorker>) => {
+        const msg = ev.data;
+        if (msg.idRequisicao !== reqIdRef.current) return;
+        if (msg.tipo === 'progresso') {
+          setProgresso(msg.fracao);
+          setEtapa(msg.etapa);
+        } else if (msg.tipo === 'erro') {
+          setGerando(false);
+          setErro(msg.mensagem);
+        } else if (msg.tipo === 'concluido') {
+          aplicarResultado(msg.resultado);
+        }
+      };
+
+      worker.onerror = (e) => {
+        e.preventDefault();
+        if (!workerRef.current || workerRef.current !== worker) return;
+        try {
+          worker.terminate();
+        } catch {
+          // ignora erro ao encerrar worker
+        }
+        workerRef.current = null;
+        executarFallback(ultimoParamsRef.current, reqIdRef.current);
+      };
+    }
+
+    return () => {
+      if (timerFlashRef.current !== null) {
+        window.clearTimeout(timerFlashRef.current);
+        timerFlashRef.current = null;
+      }
+      if (timerAvisoRef.current !== null) {
+        window.clearTimeout(timerAvisoRef.current);
+        timerAvisoRef.current = null;
+      }
+      if (rafSonoRef.current !== null) {
+        window.cancelAnimationFrame(rafSonoRef.current);
+        rafSonoRef.current = null;
+      }
+      fallbackGeracaoRef.current = null;
+      workerRef.current?.terminate();
+      workerRef.current = null;
+      engine.dispose();
+      engineRef.current = null;
+    };
+  }, [tentativaEngine, mostrarAvisoHud]);
+
+  // Regenera +1 pixel por segundo em corações vivos danificados (1..9)
+  useEffect(() => {
+    if (tela !== 'jogando' || vida.morto) return;
+    const id = window.setInterval(() => {
+      setVida((atual) => regenerarVidaSegundo(atual));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [tela, vida.morto]);
+
+  // Avança a queima dos fornos ativos (3 segundos por tijolo de argila)
+  useEffect(() => {
+    if (tela !== 'jogando') return;
+    let ultimo = performance.now();
+    const id = window.setInterval(() => {
+      const agora = performance.now();
+      const dt = Math.min(500, Math.max(0, agora - ultimo));
+      ultimo = agora;
+
+      const atual = fornosRef.current;
+      const ids = Object.keys(atual);
+      let mudou = false;
+      const proximo: Record<string, EstadoFornoDados> = { ...atual };
+
+      for (let i = 0; i < ids.length; i++) {
+        const fid = ids[i];
+        const f = atual[fid];
+        if (f.filaRestante <= 0) continue;
+
+        mudou = true;
+        let progressoMs = f.progressoMs + dt;
+        let filaRestante = f.filaRestante;
+        let prontos = f.prontos;
+
+        while (progressoMs >= 3000 && filaRestante > 0) {
+          progressoMs -= 3000;
+          filaRestante -= 1;
+          prontos += 1;
+        }
+        if (filaRestante <= 0) {
+          progressoMs = 0;
+          engineRef.current?.definirFornoAtivo(fid, false);
+        }
+        proximo[fid] = { ...f, filaRestante, progressoMs, prontos };
+      }
+
+      if (mudou) {
+        fornosRef.current = proximo;
+        setFornos(proximo);
+      }
+    }, 100);
+    return () => window.clearInterval(id);
+  }, [tela]);
+
+  // Informa o motor quando o jogador morre ou renasce e trava input durante modais/sono
+  useEffect(() => {
+    engineRef.current?.definirJogadorMorto(vida.morto);
+  }, [vida.morto]);
+
+  useEffect(() => {
+    const travado =
+      inventarioAberto ||
+      bauAberto ||
+      fornoAbertoId !== null ||
+      modalDormirAberto ||
+      dormindo ||
+      vida.morto;
+    engineRef.current?.definirBloqueadoInput(travado);
+    if (travado) {
+      engineRef.current?.sairPointerLock();
+    }
+  }, [inventarioAberto, bauAberto, fornoAbertoId, modalDormirAberto, dormindo, vida.morto]);
+
+  useEffect(() => {
+    engineRef.current?.definirBauAberto(bauAberto);
+  }, [bauAberto]);
+
+  const armaAtivaId = useMemo(() => obterArmaAtiva(inventario).itemId, [inventario]);
+  useEffect(() => {
+    engineRef.current?.definirArmaEquipada(armaAtivaId);
+  }, [armaAtivaId]);
+
+  useEffect(() => {
+    engineRef.current?.definirEnergiaMax(atributos.estaminaMax);
+  }, [atributos.estaminaMax]);
+
+  // Sincroniza opções gráficas, céu e streaming no engine
+  useEffect(() => { engineRef.current?.definirQualidade(qualidade); }, [qualidade]);
+  useEffect(() => { engineRef.current?.definirCicloAutomatico(cicloAutomatico); }, [cicloAutomatico]);
+  useEffect(() => {
+    engineRef.current?.definirParametrosStreaming(raioRenderChunks, PARAMETROS_PADRAO.uploadsPorFrame ?? 2);
+  }, [raioRenderChunks]);
+
+  const consumirPorId = useCallback((itemId: TipoItemId | null) => {
+    if (!itemId) return;
+    const res = consumirItemAtivo(inventarioRef.current, itemId);
+    if (!res.consumiu || !res.def) return;
+    setInventario(res.inv);
+    if (res.def.energiaRestaura) {
+      engineRef.current?.adicionarEnergia(res.def.energiaRestaura);
+    }
+    const cura = res.def.vidaRestaura ?? 0;
+    if (cura > 0) {
+      setVida((atual) => {
+        if (atual.morto) return atual;
+        const coracoes: [number, number, number, number] = [...atual.coracoes];
+        let alvo = -1;
+        let menor = VIDA_POR_CORACAO;
+        for (let i = 0; i < TOTAL_CORACOES; i++) {
+          if (!atual.explodido[i] && coracoes[i] > 0 && coracoes[i] < menor) {
+            menor = coracoes[i];
+            alvo = i;
+          }
+        }
+        if (alvo < 0) return atual;
+        coracoes[alvo] = Math.min(VIDA_POR_CORACAO, coracoes[alvo] + cura);
+        return { ...atual, coracoes, explosoes: [] };
+      });
+    }
+  }, []);
+
+  const alternarArmaAB = useCallback(() => {
+    setInventario((prev) => alternarArmaABLogica(prev));
+  }, []);
+
+  const selecionarConsumivel = useCallback((idx: 0 | 1 | 2 | 3) => {
+    setInventario((prev) => ({
+      ...prev,
+      consumivelAtivoIdx: idx,
+    }));
+  }, []);
+
+  const selecionarConstrucao = useCallback((idx: 0 | 1 | 2 | 3, tipo: TipoBlocoConstrucao) => {
+    setInventario((prev) => ({ ...prev, construcaoAtivaIdx: idx }));
+    setModoConstrucao(true);
+    engineRef.current?.definirModoConstrucao(true, tipo);
+  }, []);
+
+  const alternarModoConstrucao = useCallback(() => {
+    const proximo = !modoConstrucaoRef.current;
+    const inv = inventarioRef.current;
+    const tipo = inv.construcaoBarra[inv.construcaoAtivaIdx];
+    setModoConstrucao(proximo);
+    engineRef.current?.definirModoConstrucao(proximo, tipo);
+  }, []);
+
+  const handleCriarItem = useCallback((receita: ReceitaFabricacao): { ok: boolean; erro?: string } => {
+    const res = fabricarReceitaManual(inventarioRef.current, receita);
+    if (!res.ok) {
+      tocarSfxUi('denied');
+      return { ok: false, erro: res.erro };
+    }
+    tocarSfxUi('craft');
+    inventarioRef.current = res.inv;
+    setInventario(res.inv);
+    return { ok: true };
+  }, []);
+
+  const handleColocarFornoSlot = useCallback((slotIdx: number) => {
+    const slot = inventarioRef.current.mochila[slotIdx];
+    if (!slot || slot.itemId !== 'forno_tijolos') return;
+    const engine = engineRef.current;
+    if (!engine) return;
+
+    const fornoId = `forno_${contadorFornoRef.current}`;
+    const colocou = engine.colocarFornoNaFrente(fornoId);
+    if (!colocou) {
+      tocarSfxUi('denied');
+      mostrarAvisoHud('Coloque o forno em terra firme');
+      return;
+    }
+
+    tocarSfxUi('craft');
+    contadorFornoRef.current += 1;
+    const res = removerItemDaMochila(inventarioRef.current, 'forno_tijolos', 1);
+    if (res.ok) {
+      inventarioRef.current = res.inv;
+      setInventario(res.inv);
+    }
+
+    const novoEstado: EstadoFornoDados = {
+      id: fornoId,
+      filaRestante: 0,
+      progressoMs: 0,
+      prontos: 0,
+    };
+    const proximoFornos = { ...fornosRef.current, [fornoId]: novoEstado };
+    fornosRef.current = proximoFornos;
+    setFornos(proximoFornos);
+    setInventarioAberto(false);
+    mostrarAvisoHud('Forno de tijolos simples posicionado');
+  }, [mostrarAvisoHud]);
+
+  const handleIniciarFabricacaoForno = useCallback((fornoId: string, quantidade: number) => {
+    const atualForno = fornosRef.current[fornoId];
+    if (!atualForno || quantidade <= 0) return;
+
+    const max = maxFabricavelReceita(inventarioRef.current, RECEITA_TIJOLO_ARGILA);
+    if (quantidade > max) {
+      mostrarAvisoHud('Recursos insuficientes para fabricar');
+      return;
+    }
+
+    let invTemp = inventarioRef.current;
+    const remTerra = removerItemDaMochila(invTemp, 'terra_seca', 4 * quantidade);
+    if (!remTerra.ok) {
+      mostrarAvisoHud('Falta terra seca');
+      return;
+    }
+    invTemp = remTerra.inv;
+    const remMadeira = removerItemDaMochila(invTemp, 'madeira', 1 * quantidade);
+    if (!remMadeira.ok) {
+      mostrarAvisoHud('Falta madeira');
+      return;
+    }
+    invTemp = remMadeira.inv;
+
+    inventarioRef.current = invTemp;
+    setInventario(invTemp);
+
+    const proximoFornos: Record<string, EstadoFornoDados> = {
+      ...fornosRef.current,
+      [fornoId]: {
+        ...atualForno,
+        filaRestante: atualForno.filaRestante + quantidade,
+      },
+    };
+    fornosRef.current = proximoFornos;
+    setFornos(proximoFornos);
+    engineRef.current?.definirFornoAtivo(fornoId, true);
+  }, [mostrarAvisoHud]);
+
+  const handleColetarProntosForno = useCallback((fornoId: string) => {
+    const atualForno = fornosRef.current[fornoId];
+    if (!atualForno || atualForno.prontos <= 0) return;
+
+    const add = adicionarItemNaMochila(inventarioRef.current, 'tijolo_argila', atualForno.prontos);
+    if (add.adicionados <= 0) {
+      mostrarAvisoHud('Mochila cheia');
+      return;
+    }
+
+    inventarioRef.current = add.inv;
+    setInventario(add.inv);
+
+    const proximoFornos: Record<string, EstadoFornoDados> = {
+      ...fornosRef.current,
+      [fornoId]: {
+        ...atualForno,
+        prontos: atualForno.prontos - add.adicionados,
+      },
+    };
+    fornosRef.current = proximoFornos;
+    setFornos(proximoFornos);
+    mostrarAvisoHud(`+${add.adicionados} tijolo${add.adicionados > 1 ? 's' : ''} de argila`);
+  }, [mostrarAvisoHud]);
+
+  // Atalhos de teclado: Q (inventário), 1 (A/B), 2 (consumíveis), E (usar), C (construção), 3 (trocar bloco), T (altura), Esc
+  useEffect(() => {
+    if (tela !== 'jogando') return;
+
+    const onKeyDown = (ev: KeyboardEvent) => {
+      const alvo = ev.target as HTMLElement | null;
+      if (alvo && (alvo.tagName === 'INPUT' || alvo.tagName === 'TEXTAREA')) return;
+      if (ev.repeat || dormindoRef.current || vidaMortaRef.current) return;
+
+      if (ev.code === 'KeyQ') {
+        ev.preventDefault();
+        setModalDormirAberto(false);
+        setBauAberto(false);
+        setFornoAbertoId(null);
+        setInventarioAberto((aberto) => !aberto);
+        return;
+      }
+
+      if (ev.code === 'Escape') {
+        if (fornoAbertoIdRef.current !== null) {
+          ev.preventDefault();
+          setFornoAbertoId(null);
+        } else if (bauAbertoRef.current) {
+          ev.preventDefault();
+          setBauAberto(false);
+        } else if (inventarioAbertoRef.current) {
+          ev.preventDefault();
+          setInventarioAberto(false);
+        } else if (modalDormirRef.current) {
+          ev.preventDefault();
+          setModalDormirAberto(false);
+        } else if (modoConstrucaoRef.current) {
+          ev.preventDefault();
+          if (infoConstrucaoRef.current.ancorado) {
+            engineRef.current?.cancelarSelecaoConstrucao();
+          } else {
+            setModoConstrucao(false);
+            engineRef.current?.definirModoConstrucao(false);
+          }
+        }
+        return;
+      }
+
+      if (
+        inventarioAbertoRef.current ||
+        bauAbertoRef.current ||
+        fornoAbertoIdRef.current !== null ||
+        modalDormirRef.current
+      ) {
+        return;
+      }
+
+      if (ev.code === 'Digit1') {
+        ev.preventDefault();
+        alternarArmaAB();
+      } else if (ev.code === 'Digit2') {
+        ev.preventDefault();
+        setInventario((prev) => ({
+          ...prev,
+          consumivelAtivoIdx: ((prev.consumivelAtivoIdx + 1) % 4) as 0 | 1 | 2 | 3,
+        }));
+      } else if (ev.code === 'KeyE') {
+        ev.preventDefault();
+        const inv = inventarioRef.current;
+        consumirPorId(inv.consumiveisBarra[inv.consumivelAtivoIdx]);
+      } else if (ev.code === 'KeyC') {
+        ev.preventDefault();
+        alternarModoConstrucao();
+      } else if (ev.code === 'Digit3') {
+        if (!modoConstrucaoRef.current) return;
+        ev.preventDefault();
+        const inv = inventarioRef.current;
+        const proximoIdx = ((inv.construcaoAtivaIdx + 1) % 4) as 0 | 1 | 2 | 3;
+        const tipo = inv.construcaoBarra[proximoIdx];
+        setInventario((prev) => ({ ...prev, construcaoAtivaIdx: proximoIdx }));
+        engineRef.current?.definirTipoConstrucao(tipo);
+      } else if (ev.code === 'KeyT') {
+        if (!modoConstrucaoRef.current) return;
+        ev.preventDefault();
+        engineRef.current?.elevarAlturaConstrucao();
+      } else if (ev.code === 'KeyV') {
+        if (!modoConstrucaoRef.current) return;
+        ev.preventDefault();
+        const novoModo = engineRef.current?.alternarModoConstrucao();
+        if (novoModo) {
+          const nome =
+            novoModo === 'plano'
+              ? 'Plano (até 5 tiles + coluna)'
+              : novoModo === 'escada'
+                ? 'Escada (coluna a cada 4 tiles)'
+                : 'Parede';
+          mostrarAvisoHud(`Modo construção: ${nome}`);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [tela, alternarArmaAB, alternarModoConstrucao, consumirPorId, mostrarAvisoHud]);
+
+  const confirmarDormir = useCallback(() => {
+    if (dormindoRef.current) return;
+    setModalDormirAberto(false);
+    setDormindo(true);
+    setModoConstrucao(false);
+    engineRef.current?.definirModoConstrucao(false);
+
+    if (rafSonoRef.current !== null) {
+      window.cancelAnimationFrame(rafSonoRef.current);
+      rafSonoRef.current = null;
+    }
+
+    const ehNoite = horaRef.current < 6 || horaRef.current >= 18;
+    const novaHora = ehNoite ? 6.0 : 19.0;
+    const tInicio = performance.now();
+    let trocouHorario = false;
+
+    const passo = (agora: number) => {
+      const decorrido = agora - tInicio;
+      if (decorrido < 700) {
+        const t = decorrido / 700;
+        const ease = t * t * (3 - 2 * t);
+        setFadeSono(ease);
+        engineRef.current?.definirEstadoSonoAnim(ease);
+        rafSonoRef.current = window.requestAnimationFrame(passo);
+        return;
+      }
+
+      if (!trocouHorario) {
+        trocouHorario = true;
+        horaRef.current = novaHora;
+        setHora(novaHora);
+        engineRef.current?.definirHora(novaHora);
+        setVida((atual) => restaurarUmCoracao(atual));
+        setInventario((prev) => ({ ...prev, sono: 0 }));
+      }
+
+      if (decorrido < 1500) {
+        const t = (decorrido - 700) / 800;
+        const ease = 1 - t * t * (3 - 2 * t);
+        setFadeSono(ease);
+        engineRef.current?.definirEstadoSonoAnim(ease);
+        rafSonoRef.current = window.requestAnimationFrame(passo);
+        return;
+      }
+
+      setFadeSono(0);
+      engineRef.current?.definirEstadoSonoAnim(0);
+      setDormindo(false);
+      rafSonoRef.current = null;
+    };
+
+    rafSonoRef.current = window.requestAnimationFrame(passo);
+  }, []);
+
+  const handleEscolherBioma = useCallback((bioma: OpcaoBiomaInicial) => {
+    const params: ParametrosGeracao = {
+      ...PARAMETROS_PADRAO,
+      seed: sortearSeed(bioma.id.split('_')[0]),
+      temperaturaGlobal: bioma.temperaturaGlobal,
+      umidadeGlobal: bioma.umidadeGlobal,
+      biomaInicial: bioma.indice,
+      raioRenderChunks,
+    };
+    carregarAposGeracaoRef.current = { tipo: 'novo', bioma };
+    solicitarGeracao(params);
+  }, [raioRenderChunks, solicitarGeracao]);
+
+  const handleCarregarJogo = useCallback(() => {
+    const salvo = carregarSaveLimpo();
+    if (!salvo) return;
+    setSaveExistente(salvo);
+    const params: ParametrosGeracao = {
+      ...PARAMETROS_PADRAO,
+      ...salvo.parametros,
+      raioRenderChunks,
+    };
+    carregarAposGeracaoRef.current = { tipo: 'save', save: salvo };
+    solicitarGeracao(params);
+  }, [raioRenderChunks, solicitarGeracao]);
+
+  const handleVoltarMenu = useCallback(() => {
+    const engine = engineRef.current;
+    const mapaAtual = mapaRef.current;
+    if (engine && mapaAtual) {
+      const [gx, gz] = engine.cameraFP.obterTileAtual();
+      const save: SaveLimpo = {
+        parametros: mapaAtual.parametros,
+        biomaId: biomaAtualRef.current.id,
+        biomaNome: biomaAtualRef.current.nome,
+        posX: gx,
+        posZ: gz,
+        horaDia: horaRef.current,
+        energia: energiaRef.current,
+        atualizadoEm: Date.now(),
+      };
+      gravarSaveLimpo(save);
+      setSaveExistente(save);
+      engine.sairPointerLock();
+      engine.definirModoJogo(false);
+    }
+    setBauAberto(false);
+    setFornoAbertoId(null);
+    setInventarioAberto(false);
+    setModalDormirAberto(false);
+    setModoConstrucao(false);
+    engineRef.current?.definirModoConstrucao(false);
+    setTela('menu');
+  }, []);
+
+  const handleRenascer = useCallback(() => {
+    setVida(criarEstadoVidaInicial());
+    setEnergiaFP(100);
+    setFlashDano(false);
+    setBauAberto(false);
+    setFornoAbertoId(null);
+    setInventarioAberto(false);
+    setModalDormirAberto(false);
+    setDormindo(false);
+    setFadeSono(0);
+    setModoConstrucao(false);
+    engineRef.current?.definirModoConstrucao(false);
+    engineRef.current?.definirEstadoSonoAnim(0);
+    engineRef.current?.renascerJogador();
+  }, []);
+
+  const resolverChunkMinimap = useCallback(
+    (cx: number, cz: number, outRgba: Uint8ClampedArray) => {
+      if (!engineRef.current) return { ok: false, provisorio: true };
+      return engineRef.current.preencherChunkMinimapRgba(cx, cz, outRgba);
+    },
+    [],
+  );
+
+  const marcadoresMinimapa = useMemo<MarcadoresMinimapa>(() => ({
+    modoJogo: true,
+    spawn: null,
+    jogador: null,
+    pois: [],
+    estruturas: [],
+  }), []);
+
+  const resumoSave = useMemo(() => {
+    if (!saveExistente) return undefined;
+    return `${saveExistente.biomaNome} · ${saveExistente.parametros.seed}`;
+  }, [saveExistente]);
+
+  return (
+    <div
+      data-tela={tela}
+      data-hora={hora.toFixed(2)}
+      className="relative h-full w-full overflow-hidden bg-[#0a1118] text-slate-100 select-none"
+    >
+      {/* Canvas Three.js 100% isolado */}
+      <div ref={mountRef} className="absolute inset-0 h-full w-full" />
+
+      {/* Tela inicial, menu central e seleção dos 6 biomas sortidos */}
+      {tela !== 'jogando' && !diagnosticoWebGL && (
+        <TelaInicial
+          tela={tela}
+          onMudarTela={setTela}
+          onEscolherBioma={handleEscolherBioma}
+          temSave={Boolean(saveExistente)}
+          resumoSave={resumoSave}
+          onCarregarJogo={handleCarregarJogo}
+          carregandoMundo={gerando}
+          qualidade={qualidade}
+          onMudarQualidade={setQualidade}
+          raioRenderChunks={raioRenderChunks}
+          onMudarRaioRender={setRaioRenderChunks}
+          hora={hora}
+          onMudarHora={(h) => {
+            setCicloAutomatico(false);
+            horaRef.current = h;
+            engineRef.current?.definirHora(h);
+            setHora(h);
+          }}
+          cicloAutomatico={cicloAutomatico}
+          onAlternarCiclo={() => setCicloAutomatico((v) => !v)}
+        />
+      )}
+
+      {/* Card de recuperação quando WebGL2 não pode ser iniciado */}
+      {diagnosticoWebGL && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0a1118]/95 px-4">
+          <div className="w-full max-w-md rounded-xl border border-red-400/30 bg-[#141f2a] p-6 text-slate-100 shadow-2xl">
+            <h2 className="text-base font-semibold text-red-100">{diagnosticoWebGL.titulo}</h2>
+            <p className="mt-2 text-xs leading-relaxed text-slate-300">
+              {diagnosticoWebGL.mensagem}
+            </p>
+            <ul className="mt-3 list-disc space-y-1.5 pl-4 text-xs leading-relaxed text-slate-300">
+              {diagnosticoWebGL.dicas.map((dica) => (
+                <li key={dica}>{dica}</li>
+              ))}
+            </ul>
+            {diagnosticoWebGL.detalhe && (
+              <p className="mt-3 break-words rounded border border-white/10 bg-black/25 px-2.5 py-2 font-mono text-[10px] leading-snug text-slate-400">
+                {diagnosticoWebGL.detalhe}
+              </p>
+            )}
+            <div className="mt-5 flex flex-wrap gap-2.5">
+              <button
+                type="button"
+                onClick={() => setTentativaEngine((n) => n + 1)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300/35 bg-amber-500/20 px-3.5 py-2 text-xs font-semibold text-amber-100 transition hover:bg-amber-500/30"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Tentar novamente
+              </button>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3.5 py-2 text-xs font-semibold text-slate-100 transition hover:bg-white/20"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Recarregar página
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Banners de erro geral ou perda de contexto WebGL */}
+      {((erro && !diagnosticoWebGL) || contextoPerdido) && (
+        <div className="fixed inset-x-0 top-4 z-50 flex justify-center px-4">
+          <div className="flex items-center gap-3 rounded-lg border border-red-400/35 bg-[#1a0f12] px-4 py-2.5 text-xs text-red-100 shadow-2xl">
+            <span>{contextoPerdido ? 'Contexto WebGL perdido. Tentando restaurar...' : erro}</span>
+            {!contextoPerdido && (
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="shrink-0 rounded border border-red-300/40 bg-red-500/20 px-2.5 py-1 text-[11px] font-semibold text-red-50 transition hover:bg-red-500/35"
+              >
+                Recarregar
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Barra de progresso ao gerar/carregar o mundo */}
+      <BarraProgresso visivel={gerando} fracao={progresso} etapa={etapa} />
+
+      {/* MODO DE JOGO EM PRIMEIRA PESSOA: apenas movimento, correr, pulo e energia */}
+      {tela === 'jogando' && (
+        <>
+          <div className="fixed left-4 top-4 z-30 flex items-center gap-2">
+            <button
+              type="button"
+              data-sfx="menu_open"
+              onClick={handleVoltarMenu}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-[#141c26]/85 px-3 py-1.5 text-xs font-semibold text-slate-100 shadow-lg transition hover:border-[#f4c668]/70 hover:bg-[#1e2938]"
+            >
+              <Menu className="h-3.5 w-3.5 text-[#f4c668]" />
+              Menu
+            </button>
+            <button
+              type="button"
+              data-sfx="latch"
+              onClick={() => alternarMudoAudio()}
+              aria-label={audioMudo ? 'Ativar áudio' : 'Silenciar áudio'}
+              title={audioMudo ? 'Ativar áudio' : 'Silenciar áudio'}
+              className="inline-flex items-center justify-center rounded-lg border border-white/20 bg-[#141c26]/85 p-1.5 text-slate-100 shadow-lg transition hover:border-[#f4c668]/70 hover:bg-[#1e2938]"
+            >
+              {audioMudo ? (
+                <VolumeX className="h-3.5 w-3.5 text-red-300" />
+              ) : (
+                <Volume2 className="h-3.5 w-3.5 text-[#f4c668]" />
+              )}
+            </button>
+          </div>
+
+          <div
+            className="pointer-events-none fixed left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2"
+            aria-hidden="true"
+          >
+            <div className="h-1.5 w-1.5 rounded-full bg-white/85 shadow-[0_0_4px_rgba(0,0,0,0.85)]" />
+          </div>
+
+          <BarraVida estado={vida} />
+          <BarraEnergia energia={energiaFP} maxEnergia={atributos.estaminaMax} />
+          <BarraAcoes
+            inventario={inventario}
+            modoConstrucao={modoConstrucao}
+            infoConstrucao={infoConstrucao}
+            onAlternarArma={alternarArmaAB}
+            onSelecionarConsumivel={selecionarConsumivel}
+            onSelecionarConstrucao={selecionarConstrucao}
+          />
+
+          {!inventarioAberto &&
+            !bauAberto &&
+            fornoAbertoId === null &&
+            !modalDormirAberto &&
+            !dormindo &&
+            !vida.morto &&
+            !modoConstrucao &&
+            alvoMira.tipo !== 'nenhum' && (
+              <div className="pointer-events-none fixed bottom-[148px] left-1/2 z-20 -translate-x-1/2 rounded-lg border border-amber-300/35 bg-[#0e161e]/85 px-3 py-1.5 text-center text-xs font-medium text-amber-100 shadow-lg">
+                {alvoMira.tipo === 'terra' && 'Clique esquerdo: Coletar terra seca'}
+                {alvoMira.tipo === 'grama' && 'Clique esquerdo: Coletar grama'}
+                {alvoMira.tipo === 'recurso_chao' &&
+                  (alvoMira.subtipo === 'pedra'
+                    ? 'Clique esquerdo: Coletar pedra'
+                    : 'Clique esquerdo: Coletar madeira')}
+                {alvoMira.tipo === 'forno' &&
+                  `Clique esquerdo: Abrir forno${
+                    (fornos[alvoMira.fornoId]?.prontos ?? 0) > 0
+                      ? ` (${fornos[alvoMira.fornoId]!.prontos} pronto${fornos[alvoMira.fornoId]!.prontos > 1 ? 's' : ''})`
+                      : ''
+                  }`}
+                {alvoMira.tipo === 'bau' && 'Clique esquerdo: Abrir baú'}
+                {alvoMira.tipo === 'saco_dormir' && 'Clique esquerdo: Dormir'}
+              </div>
+            )}
+
+          {avisoHud && (
+            <div className="pointer-events-none fixed left-1/2 top-16 z-40 -translate-x-1/2 rounded-lg border border-[#f4c668]/45 bg-[#0e161e]/92 px-3.5 py-1.5 text-xs font-semibold text-[#f4c668] shadow-xl">
+              {avisoHud}
+            </div>
+          )}
+
+          {inventarioAberto && !vida.morto && !dormindo && (
+            <MenuInventario
+              inventario={inventario}
+              atributos={atributos}
+              energiaAtual={energiaFP}
+              onFechar={() => setInventarioAberto(false)}
+              onUsarItemSlot={(slotIdx) => {
+                const slot = inventarioRef.current.mochila[slotIdx];
+                if (slot) consumirPorId(slot.itemId);
+              }}
+              onEquiparSlot={(slotIdx) => {
+                tocarSfxUi('equip');
+                setInventario((prev) => equiparItemDaMochila(prev, slotIdx));
+              }}
+              onDesequipar={(slotEquip: SlotEquipamentoId) => {
+                tocarSfxUi('equip');
+                setInventario((prev) => desequiparSlot(prev, slotEquip));
+              }}
+              onDescartarSlot={(slotIdx) => {
+                tocarSfxUi('drop');
+                setInventario((prev) => descartarSlotMochila(prev, slotIdx));
+              }}
+              onCriarItem={handleCriarItem}
+              onColocarFornoSlot={handleColocarFornoSlot}
+            />
+          )}
+
+          {fornoAbertoId !== null && fornos[fornoAbertoId] && !vida.morto && !dormindo && (
+            <MenuForno
+              forno={fornos[fornoAbertoId]}
+              inventario={inventario}
+              onFechar={() => setFornoAbertoId(null)}
+              onIniciarFabricacao={handleIniciarFabricacaoForno}
+              onColetarProntos={handleColetarProntosForno}
+            />
+          )}
+
+          {bauAberto && !vida.morto && !dormindo && (
+            <MenuBau
+              bau={bau}
+              inventario={inventario}
+              onFechar={() => setBauAberto(false)}
+              onPegar={(bauIdx) => {
+                const res = transferirDoBauParaMochila(inventarioRef.current, bauRef.current, bauIdx);
+                if (res.transferiu) {
+                  setInventario(res.inv);
+                  setBau(res.bau);
+                }
+              }}
+              onPegarTodos={() => {
+                const res = transferirTodosDoBauParaMochila(inventarioRef.current, bauRef.current);
+                if (res.qtd > 0) {
+                  setInventario(res.inv);
+                  setBau(res.bau);
+                }
+              }}
+              onGuardar={(mochilaIdx) => {
+                const res = transferirDaMochilaParaBau(inventarioRef.current, bauRef.current, mochilaIdx);
+                if (res.transferiu) {
+                  setInventario(res.inv);
+                  setBau(res.bau);
+                }
+              }}
+            />
+          )}
+
+          {modalDormirAberto && !vida.morto && !dormindo && (
+            <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/45 px-4">
+              <div className="w-full max-w-xs rounded-xl border border-[#f4c668]/45 bg-[#0e161e]/95 p-5 text-center shadow-2xl">
+                <p className="font-display text-base font-semibold text-slate-100">
+                  {hora < 6 || hora >= 18
+                    ? 'Deseja dormir até o amanhecer?'
+                    : 'Deseja dormir até a noite?'}
+                </p>
+                <p className="mt-1.5 text-[11px] text-slate-400">
+                  Recupera 1 coração de vida.
+                </p>
+                <div className="mt-4 flex justify-center gap-3">
+                  <button
+                    type="button"
+                    onClick={confirmarDormir}
+                    className="rounded-lg border border-[#f4c668]/60 bg-[#f4c668]/25 px-5 py-2 text-xs font-semibold text-[#f4c668] transition hover:bg-[#f4c668]/35"
+                  >
+                    Sim
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setModalDormirAberto(false)}
+                    className="rounded-lg border border-white/20 bg-white/10 px-5 py-2 text-xs font-semibold text-slate-200 transition hover:bg-white/20"
+                  >
+                    Não
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {fadeSono > 0.005 && (
+            <div
+              className="pointer-events-none fixed inset-0 z-50 bg-black"
+              style={{ opacity: fadeSono }}
+              aria-hidden="true"
+            />
+          )}
+
+          {flashDano && (
+            <div
+              className="pointer-events-none fixed inset-0 z-10 bg-red-600/20 transition-opacity duration-300"
+              aria-hidden="true"
+            />
+          )}
+
+          {vida.morto && (
+            <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 px-4">
+              <div className="flex w-full max-w-xs flex-col items-center rounded-xl border border-red-400/35 bg-[#1b1214]/95 p-6 text-center shadow-2xl">
+                <h2 className="font-display text-2xl font-bold text-red-100">Você morreu</h2>
+                <p className="mt-2 text-xs text-red-100/75">
+                  Todos os 4 corações foram destruídos.
+                </p>
+                <div className="mt-5 flex w-full flex-col gap-2">
+                  <button
+                    type="button"
+                    onClick={handleRenascer}
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-red-300/45 bg-red-600/80 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-red-500"
+                  >
+                    <RotateCcw className="h-4 w-4" />
+                    Renascer
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleVoltarMenu}
+                    className="inline-flex w-full items-center justify-center rounded-lg border border-white/15 bg-white/10 px-4 py-2 text-xs font-semibold text-slate-200 transition hover:bg-white/20"
+                  >
+                    Voltar ao menu
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <Minimapa
+            ref={minimapRef}
+            rgba={mapa?.minimapRgba ?? null}
+            tamanhoMapa={mapa?.tamanho ?? 128}
+            resolverChunk={resolverChunkMinimap}
+            onIrParaTile={(gx, gz) => engineRef.current?.cameraCtrl.irParaTile(gx, gz, false)}
+            onCentralizar={() => engineRef.current?.cameraCtrl.centralizarNaIlha(false)}
+            onZoom={(fator) => engineRef.current?.cameraCtrl.ajustarZoom(fator)}
+            onGirar={(delta) => engineRef.current?.cameraCtrl.girar(delta)}
+            marcadores={marcadoresMinimapa}
+          />
+        </>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,1325 @@
+/**
+ * Sistema de inventário, equipamentos, atributos do jogador, baú e itens de construção.
+ *
+ * Limites por slot:
+ *   - consumivel: até 20 por slot
+ *   - recurso / construcao: até 99 por slot
+ *   - equipamento: apenas 1 por slot
+ * Peso total = soma de (peso * quantidade) de cada slot + equipamentos equipados.
+ */
+
+import { calcularVidaTotal, type EstadoVida } from './vidaLogica';
+
+export type CategoriaItem = 'consumivel' | 'recurso' | 'equipamento' | 'construcao';
+
+export type SlotEquipamentoId =
+  | 'elmo'
+  | 'adorno'
+  | 'armadura'
+  | 'botas'
+  | 'arma'
+  | 'escudo'
+  | 'mochila';
+
+export type AplicacaoId =
+  | 'ataque'
+  | 'coleta_madeira'
+  | 'coleta_minerio'
+  | 'coleta_fibra'
+  | 'coleta_terra'
+  | 'fogo'
+  | 'forja'
+  | 'alcance';
+
+export const LABEL_APLICACAO: Record<AplicacaoId, string> = {
+  ataque: 'Ataque',
+  coleta_madeira: 'Coleta de madeira',
+  coleta_minerio: 'Coleta de minério',
+  coleta_fibra: 'Coleta de fibra',
+  coleta_terra: 'Coleta de terra',
+  fogo: 'Acender fogo',
+  forja: 'Forja',
+  alcance: 'Alcance',
+};
+
+export interface AplicacaoItem {
+  tipo: AplicacaoId;
+  nivel: number;
+}
+
+export type TipoItemId =
+  | 'pao'
+  | 'semente'
+  | 'fibra_grama'
+  | 'muda_arvore'
+  | 'terra_seca'
+  | 'pedra'
+  | 'madeira'
+  | 'adaga'
+  | 'adaga_ferro'
+  | 'espada'
+  | 'espada_ferro'
+  | 'machado_pedra'
+  | 'pa_madeira'
+  | 'pederneira_pedra'
+  | 'martelo_pedra'
+  | 'martelo_ferro'
+  | 'foice_ferro'
+  | 'lanca_madeira'
+  | 'lanca_militar'
+  | 'arco_simples'
+  | 'arco_ferro'
+  | 'elmo_couro'
+  | 'armadura_couro'
+  | 'botas_couro'
+  | 'escudo_madeira'
+  | 'amuleto'
+  | 'mochila_simples'
+  | 'forno_tijolos'
+  | 'tijolo_argila'
+  | 'tijolo_barro'
+  | 'bloco_pedra'
+  | 'tabua_madeira';
+
+export type TipoBlocoConstrucao =
+  | 'tijolo_argila'
+  | 'tijolo_barro'
+  | 'bloco_pedra'
+  | 'tabua_madeira';
+
+export interface DefinicaoItem {
+  id: TipoItemId;
+  nome: string;
+  categoria: CategoriaItem;
+  peso: number;
+  maxStack: number;
+  cor: string;
+  descricao: string;
+  material?: string;
+  durabilidadeMax?: number;
+  aplicacoes?: AplicacaoItem[];
+  /** Controle interno de coleta (nunca exibir ao jogador). 1 = coletável com as mãos vazias. */
+  nivelColeta?: number;
+  slotEquip?: SlotEquipamentoId;
+  danoBonus?: number;
+  protecaoBonus?: number;
+  fomeAlivio?: number;
+  energiaRestaura?: number;
+  vidaRestaura?: number;
+}
+
+export interface SlotInventario {
+  itemId: TipoItemId;
+  quantidade: number;
+  durabilidade?: number;
+}
+
+export interface EstadoInventario {
+  mochila: Array<SlotInventario | null>;
+  equipados: Record<SlotEquipamentoId, TipoItemId | null>;
+  durabilidadesEquip: Record<SlotEquipamentoId, number | null>;
+  armasAB: [TipoItemId | null, TipoItemId | null];
+  armasABDur: [number | null, number | null];
+  armaAtivaIdx: 0 | 1;
+  consumiveisBarra: [TipoItemId | null, TipoItemId | null, TipoItemId | null, TipoItemId | null];
+  consumivelAtivoIdx: 0 | 1 | 2 | 3;
+  construcaoBarra: [TipoBlocoConstrucao, TipoBlocoConstrucao, TipoBlocoConstrucao, TipoBlocoConstrucao];
+  construcaoAtivaIdx: 0 | 1 | 2 | 3;
+  fome: number;
+  sono: number;
+}
+
+export interface AtributosJogador {
+  vidaTotal: number;
+  vidaMax: number;
+  dano: number;
+  estaminaBase: number;
+  estaminaMax: number;
+  fome: number;
+  sono: number;
+  protecao: number;
+  cargaAtual: number;
+  cargaMax: number;
+  slotsUsados: number;
+  slotsMax: number;
+}
+
+export const SLOTS_MOCHILA_PADRAO = 10;
+export const SLOTS_BAU_TESTE = 16;
+export const CARGA_MAX_PADRAO = 40;
+
+export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
+  pao: {
+    id: 'pao',
+    nome: 'Pão',
+    categoria: 'consumivel',
+    peso: 0.3,
+    maxStack: 20,
+    cor: '#d89b48',
+    descricao: 'Alivia a fome (-35), recupera energia (+20) e 3 px de vida.',
+    fomeAlivio: 35,
+    energiaRestaura: 20,
+    vidaRestaura: 3,
+  },
+  semente: {
+    id: 'semente',
+    nome: 'Sementes',
+    categoria: 'recurso',
+    peso: 0.1,
+    maxStack: 99,
+    cor: '#9fb85f',
+    descricao: 'Pequenas sementes silvestres.',
+    nivelColeta: 1,
+  },
+  fibra_grama: {
+    id: 'fibra_grama',
+    nome: 'Fibra de grama',
+    categoria: 'recurso',
+    peso: 0.2,
+    maxStack: 99,
+    cor: '#6fa44c',
+    descricao: 'Fibras vegetais usadas em amarrações.',
+    nivelColeta: 1,
+  },
+  muda_arvore: {
+    id: 'muda_arvore',
+    nome: 'Muda de árvore',
+    categoria: 'recurso',
+    peso: 0.2,
+    maxStack: 99,
+    cor: '#5a9b43',
+    descricao: 'Pequena muda vegetal obtida ao coletar grama.',
+    nivelColeta: 1,
+  },
+  terra_seca: {
+    id: 'terra_seca',
+    nome: 'Terra seca',
+    categoria: 'recurso',
+    peso: 0.5,
+    maxStack: 99,
+    cor: '#9c714a',
+    descricao: 'Recurso de fabricação. 2 kg (4 un.) podem ser usados para fabricar 1 tijolo de argila.',
+  },
+  pedra: {
+    id: 'pedra',
+    nome: 'Pedra',
+    categoria: 'recurso',
+    peso: 0.2,
+    maxStack: 99,
+    cor: '#8c9096',
+    descricao: 'Pedras e pedregulhos coletados do chão (5 un. = 1 kg). Usada em ferramentas e fornos.',
+    nivelColeta: 1,
+  },
+  madeira: {
+    id: 'madeira',
+    nome: 'Madeira',
+    categoria: 'recurso',
+    peso: 0.2,
+    maxStack: 99,
+    cor: '#8c5f38',
+    descricao: 'Madeira e gravetos coletados do chão (5 un. = 1 kg). Usada em ferramentas, construções e combustível do forno.',
+    nivelColeta: 1,
+  },
+  adaga: {
+    id: 'adaga',
+    nome: 'Adaga',
+    categoria: 'equipamento',
+    peso: 1.0,
+    maxStack: 1,
+    cor: '#b6c2cf',
+    material: 'Ferro',
+    durabilidadeMax: 160,
+    aplicacoes: [{ tipo: 'ataque', nivel: 5 }],
+    descricao: 'Arma leve de corte rápido.',
+    slotEquip: 'arma',
+    danoBonus: 4,
+  },
+  adaga_ferro: {
+    id: 'adaga_ferro',
+    nome: 'Adaga de ferro',
+    categoria: 'equipamento',
+    peso: 1.0,
+    maxStack: 1,
+    cor: '#b8c3d0',
+    material: 'Ferro',
+    durabilidadeMax: 180,
+    aplicacoes: [
+      { tipo: 'ataque', nivel: 7 },
+      { tipo: 'coleta_fibra', nivel: 3 },
+    ],
+    descricao: 'Adaga simples de ferro com guarda e cabo de couro.',
+    slotEquip: 'arma',
+    danoBonus: 6,
+  },
+  espada: {
+    id: 'espada',
+    nome: 'Espada',
+    categoria: 'equipamento',
+    peso: 3.0,
+    maxStack: 1,
+    cor: '#dce4ec',
+    material: 'Ferro',
+    durabilidadeMax: 180,
+    aplicacoes: [{ tipo: 'ataque', nivel: 9 }],
+    descricao: 'Arma medieval (+8 dano).',
+    slotEquip: 'arma',
+    danoBonus: 8,
+  },
+  espada_ferro: {
+    id: 'espada_ferro',
+    nome: 'Espada de ferro',
+    categoria: 'equipamento',
+    peso: 5.0,
+    maxStack: 1,
+    cor: '#d5dde7',
+    material: 'Ferro',
+    durabilidadeMax: 200,
+    aplicacoes: [
+      { tipo: 'ataque', nivel: 15 },
+      { tipo: 'coleta_madeira', nivel: 4 },
+    ],
+    descricao: 'Lâmina longa de dois gumes forjada em ferro.',
+    slotEquip: 'arma',
+    danoBonus: 14,
+  },
+  machado_pedra: {
+    id: 'machado_pedra',
+    nome: 'Machado de pedra',
+    categoria: 'equipamento',
+    peso: 3.0,
+    maxStack: 1,
+    cor: '#8e908c',
+    material: 'Pedra',
+    durabilidadeMax: 40,
+    aplicacoes: [
+      { tipo: 'ataque', nivel: 4 },
+      { tipo: 'coleta_madeira', nivel: 4 },
+    ],
+    descricao: 'Machado lascado amarrado com fibra de grama.',
+    slotEquip: 'arma',
+    danoBonus: 3,
+  },
+  pa_madeira: {
+    id: 'pa_madeira',
+    nome: 'Pá de madeira',
+    categoria: 'equipamento',
+    peso: 1.5,
+    maxStack: 1,
+    cor: '#a87c4a',
+    material: 'Madeira',
+    durabilidadeMax: 45,
+    aplicacoes: [
+      { tipo: 'coleta_terra', nivel: 4 },
+      { tipo: 'ataque', nivel: 2 },
+    ],
+    descricao: 'Pá simples de madeira. Aponte para um chão de terra e clique para coletar terra seca.',
+    slotEquip: 'arma',
+    danoBonus: 2,
+  },
+  pederneira_pedra: {
+    id: 'pederneira_pedra',
+    nome: 'Pederneira de pedra',
+    categoria: 'equipamento',
+    peso: 0.5,
+    maxStack: 1,
+    cor: '#6e737b',
+    material: 'Pedra',
+    durabilidadeMax: 60,
+    aplicacoes: [{ tipo: 'fogo', nivel: 3 }],
+    descricao: 'Produz faíscas para acender fogueiras e o forno de tijolos simples.',
+    slotEquip: 'arma',
+    danoBonus: 1,
+  },
+  martelo_pedra: {
+    id: 'martelo_pedra',
+    nome: 'Martelo simples',
+    categoria: 'equipamento',
+    peso: 3.0,
+    maxStack: 1,
+    cor: '#7f8389',
+    material: 'Ferro leve',
+    durabilidadeMax: 40,
+    aplicacoes: [
+      { tipo: 'ataque', nivel: 3 },
+      { tipo: 'coleta_minerio', nivel: 4 },
+      { tipo: 'forja', nivel: 1 },
+    ],
+    descricao: 'Martelo de ferro simples para mineração e forja inicial.',
+    slotEquip: 'arma',
+    danoBonus: 2,
+  },
+  martelo_ferro: {
+    id: 'martelo_ferro',
+    nome: 'Martelo de ferro',
+    categoria: 'equipamento',
+    peso: 4.0,
+    maxStack: 1,
+    cor: '#a7b0bb',
+    material: 'Ferro',
+    durabilidadeMax: 200,
+    aplicacoes: [
+      { tipo: 'ataque', nivel: 8 },
+      { tipo: 'coleta_minerio', nivel: 10 },
+      { tipo: 'forja', nivel: 10 },
+    ],
+    descricao: 'Martelo de ferro pesado, ideal para mineração e forja.',
+    slotEquip: 'arma',
+    danoBonus: 7,
+  },
+  foice_ferro: {
+    id: 'foice_ferro',
+    nome: 'Foice de ferro',
+    categoria: 'equipamento',
+    peso: 2.5,
+    maxStack: 1,
+    cor: '#9fa8b4',
+    material: 'Ferro',
+    durabilidadeMax: 180,
+    aplicacoes: [
+      { tipo: 'ataque', nivel: 9 },
+      { tipo: 'coleta_fibra', nivel: 10 },
+    ],
+    descricao: 'Lâmina curva de ferro para ceifar fibras e combater.',
+    slotEquip: 'arma',
+    danoBonus: 8,
+  },
+  lanca_madeira: {
+    id: 'lanca_madeira',
+    nome: 'Lança de madeira',
+    categoria: 'equipamento',
+    peso: 2.0,
+    maxStack: 1,
+    cor: '#9c7144',
+    material: 'Madeira',
+    durabilidadeMax: 45,
+    aplicacoes: [
+      { tipo: 'ataque', nivel: 7 },
+      { tipo: 'alcance', nivel: 3 },
+    ],
+    descricao: 'Haste simples com ponta endurecida no fogo.',
+    slotEquip: 'arma',
+    danoBonus: 6,
+  },
+  lanca_militar: {
+    id: 'lanca_militar',
+    nome: 'Lança militar',
+    categoria: 'equipamento',
+    peso: 4.5,
+    maxStack: 1,
+    cor: '#c63b34',
+    material: 'Ferro',
+    durabilidadeMax: 220,
+    aplicacoes: [
+      { tipo: 'ataque', nivel: 16 },
+      { tipo: 'alcance', nivel: 4 },
+    ],
+    descricao: 'Lança de guarda com ponta de aço e anel vermelho.',
+    slotEquip: 'arma',
+    danoBonus: 15,
+  },
+  arco_simples: {
+    id: 'arco_simples',
+    nome: 'Arco simples',
+    categoria: 'equipamento',
+    peso: 1.5,
+    maxStack: 1,
+    cor: '#9e6b38',
+    material: 'Madeira',
+    durabilidadeMax: 50,
+    aplicacoes: [
+      { tipo: 'ataque', nivel: 6 },
+      { tipo: 'alcance', nivel: 6 },
+    ],
+    descricao: 'Arco leve de madeira com flechas simples.',
+    slotEquip: 'arma',
+    danoBonus: 5,
+  },
+  arco_ferro: {
+    id: 'arco_ferro',
+    nome: 'Arco reforçado',
+    categoria: 'equipamento',
+    peso: 2.2,
+    maxStack: 1,
+    cor: '#7d502d',
+    material: 'Madeira e ferro',
+    durabilidadeMax: 140,
+    aplicacoes: [
+      { tipo: 'ataque', nivel: 12 },
+      { tipo: 'alcance', nivel: 10 },
+    ],
+    descricao: 'Arco com empunhadura de couro e flechas de ferro.',
+    slotEquip: 'arma',
+    danoBonus: 11,
+  },
+  elmo_couro: {
+    id: 'elmo_couro',
+    nome: 'Elmo de couro',
+    categoria: 'equipamento',
+    peso: 1.2,
+    maxStack: 1,
+    cor: '#9c683f',
+    material: 'Couro',
+    durabilidadeMax: 80,
+    descricao: 'Protege a cabeça (+3 proteção).',
+    slotEquip: 'elmo',
+    protecaoBonus: 3,
+  },
+  armadura_couro: {
+    id: 'armadura_couro',
+    nome: 'Armadura de couro',
+    categoria: 'equipamento',
+    peso: 4.0,
+    maxStack: 1,
+    cor: '#805130',
+    material: 'Couro',
+    durabilidadeMax: 100,
+    descricao: 'Protege o tronco (+6 proteção).',
+    slotEquip: 'armadura',
+    protecaoBonus: 6,
+  },
+  botas_couro: {
+    id: 'botas_couro',
+    nome: 'Botas de couro',
+    categoria: 'equipamento',
+    peso: 1.5,
+    maxStack: 1,
+    cor: '#6e4324',
+    material: 'Couro',
+    durabilidadeMax: 90,
+    descricao: 'Protege os pés (+2 proteção).',
+    slotEquip: 'botas',
+    protecaoBonus: 2,
+  },
+  escudo_madeira: {
+    id: 'escudo_madeira',
+    nome: 'Escudo de madeira',
+    categoria: 'equipamento',
+    peso: 2.5,
+    maxStack: 1,
+    cor: '#a87c4b',
+    material: 'Madeira',
+    durabilidadeMax: 70,
+    descricao: 'Bloqueia golpes (+5 proteção).',
+    slotEquip: 'escudo',
+    protecaoBonus: 5,
+  },
+  amuleto: {
+    id: 'amuleto',
+    nome: 'Adorno',
+    categoria: 'equipamento',
+    peso: 0.2,
+    maxStack: 1,
+    cor: '#f4c668',
+    material: 'Bronze',
+    durabilidadeMax: 120,
+    descricao: 'Amuleto simples de viagem.',
+    slotEquip: 'adorno',
+    protecaoBonus: 1,
+  },
+  mochila_simples: {
+    id: 'mochila_simples',
+    nome: 'Mochila simples',
+    categoria: 'equipamento',
+    peso: 0.8,
+    maxStack: 1,
+    cor: '#8a6642',
+    material: 'Couro',
+    durabilidadeMax: 100,
+    descricao: 'Mochila de 10 slots.',
+    slotEquip: 'mochila',
+  },
+  forno_tijolos: {
+    id: 'forno_tijolos',
+    nome: 'Forno de tijolos simples',
+    categoria: 'construcao',
+    peso: 10.0,
+    maxStack: 5,
+    cor: '#7d7a74',
+    descricao: 'Usado para fabricar tijolos de argila. Coloque no chão e clique para usar.',
+  },
+  tijolo_argila: {
+    id: 'tijolo_argila',
+    nome: 'Tijolo de argila',
+    categoria: 'construcao',
+    peso: 1.0,
+    maxStack: 99,
+    cor: '#c86f49',
+    descricao: 'Item de construção fabricado no forno. Pode ser posicionado no modo construção.',
+  },
+  tijolo_barro: {
+    id: 'tijolo_barro',
+    nome: 'Parede de tijolo',
+    categoria: 'construcao',
+    peso: 1.0,
+    maxStack: 99,
+    cor: '#b65e41',
+    descricao: 'Bloco de alvenaria para paredes (até 8×10).',
+  },
+  bloco_pedra: {
+    id: 'bloco_pedra',
+    nome: 'Parede de pedra',
+    categoria: 'construcao',
+    peso: 1.5,
+    maxStack: 99,
+    cor: '#8e9399',
+    descricao: 'Bloco de pedra resistente (até 8×10).',
+  },
+  tabua_madeira: {
+    id: 'tabua_madeira',
+    nome: 'Parede de madeira',
+    categoria: 'construcao',
+    peso: 0.8,
+    maxStack: 99,
+    cor: '#a47243',
+    descricao: 'Tábuas de madeira para cercas e paredes (até 8×10).',
+  },
+};
+
+export function criarSlotEquipamento(itemId: TipoItemId): SlotInventario {
+  const def = CATALOGO_ITENS[itemId];
+  return {
+    itemId,
+    quantidade: 1,
+    durabilidade: def.durabilidadeMax,
+  };
+}
+
+/**
+ * Baú inicial de teste colocado no chão próximo ao acampamento,
+ * contendo os 8 equipamentos dos modelos anexados + os 2 martelos solicitados.
+ */
+export function criarBauTesteInicial(): Array<SlotInventario | null> {
+  const itensEquip: TipoItemId[] = [
+    'pa_madeira',
+    'pederneira_pedra',
+    'machado_pedra',
+    'espada_ferro',
+    'martelo_pedra',
+    'martelo_ferro',
+    'adaga_ferro',
+    'foice_ferro',
+    'lanca_madeira',
+    'lanca_militar',
+    'arco_simples',
+    'arco_ferro',
+  ];
+  const slots: Array<SlotInventario | null> = Array.from(
+    { length: SLOTS_BAU_TESTE },
+    () => null,
+  );
+  let idx = 0;
+  for (let i = 0; i < itensEquip.length && idx < slots.length; i++, idx++) {
+    slots[idx] = criarSlotEquipamento(itensEquip[i]);
+  }
+  if (idx < slots.length) slots[idx++] = { itemId: 'pedra', quantidade: 55 };
+  if (idx < slots.length) slots[idx++] = { itemId: 'madeira', quantidade: 40 };
+  if (idx < slots.length) slots[idx++] = { itemId: 'fibra_grama', quantidade: 15 };
+  if (idx < slots.length) slots[idx++] = { itemId: 'terra_seca', quantidade: 12 };
+  return slots;
+}
+
+export function criarEstadoInventarioInicial(): EstadoInventario {
+  const mochila: Array<SlotInventario | null> = Array.from(
+    { length: SLOTS_MOCHILA_PADRAO },
+    () => null,
+  );
+  // Jogador inicia apenas com 3 pães ocupando 1 único slot
+  mochila[0] = { itemId: 'pao', quantidade: 3 };
+
+  return {
+    mochila,
+    equipados: {
+      elmo: null,
+      adorno: null,
+      armadura: null,
+      botas: null,
+      arma: null,
+      escudo: null,
+      mochila: null,
+    },
+    durabilidadesEquip: {
+      elmo: null,
+      adorno: null,
+      armadura: null,
+      botas: null,
+      arma: null,
+      escudo: null,
+      mochila: null,
+    },
+    armasAB: [null, null],
+    armasABDur: [null, null],
+    armaAtivaIdx: 0,
+    consumiveisBarra: ['pao', null, null, null],
+    consumivelAtivoIdx: 0,
+    construcaoBarra: ['tijolo_argila', 'tijolo_barro', 'bloco_pedra', 'tabua_madeira'],
+    construcaoAtivaIdx: 0,
+    fome: 0,
+    sono: 0,
+  };
+}
+
+export function contarItemNaMochila(inv: EstadoInventario, itemId: TipoItemId | null): number {
+  if (!itemId) return 0;
+  let total = 0;
+  for (let i = 0; i < inv.mochila.length; i++) {
+    const s = inv.mochila[i];
+    if (s && s.itemId === itemId) total += s.quantidade;
+  }
+  return total;
+}
+
+export function calcularPesoTotal(inv: EstadoInventario): number {
+  let peso = 0;
+  for (let i = 0; i < inv.mochila.length; i++) {
+    const s = inv.mochila[i];
+    if (!s) continue;
+    peso += CATALOGO_ITENS[s.itemId].peso * s.quantidade;
+  }
+  const chaves = Object.keys(inv.equipados) as SlotEquipamentoId[];
+  for (let i = 0; i < chaves.length; i++) {
+    const slot = chaves[i];
+    const itemId = inv.equipados[slot];
+    if (itemId) peso += CATALOGO_ITENS[itemId].peso;
+  }
+  // Inclui arma reserva em B se diferente do slot equipado atual
+  const outraIdx: 0 | 1 = inv.armaAtivaIdx === 0 ? 1 : 0;
+  const armaReserva = inv.armasAB[outraIdx];
+  if (armaReserva) {
+    peso += CATALOGO_ITENS[armaReserva].peso;
+  }
+  return Math.round(peso * 100) / 100;
+}
+
+export function obterArmaAtiva(inv: EstadoInventario): {
+  itemId: TipoItemId | null;
+  durabilidade: number | null;
+} {
+  const itemId = inv.armasAB[inv.armaAtivaIdx] ?? inv.equipados.arma;
+  const durabilidade =
+    inv.armasAB[inv.armaAtivaIdx] !== null
+      ? inv.armasABDur[inv.armaAtivaIdx]
+      : inv.durabilidadesEquip.arma;
+  return { itemId, durabilidade };
+}
+
+export function calcularAtributosJogador(
+  inv: EstadoInventario,
+  vida: EstadoVida,
+): AtributosJogador {
+  const { itemId: armaAtiva } = obterArmaAtiva(inv);
+  const danoArma = armaAtiva ? (CATALOGO_ITENS[armaAtiva].danoBonus ?? 0) : 0;
+
+  let protecao = 0;
+  const slotsProtecao: SlotEquipamentoId[] = ['elmo', 'adorno', 'armadura', 'botas', 'escudo'];
+  for (let i = 0; i < slotsProtecao.length; i++) {
+    const itemId = inv.equipados[slotsProtecao[i]];
+    if (itemId) protecao += CATALOGO_ITENS[itemId].protecaoBonus ?? 0;
+  }
+
+  let slotsUsados = 0;
+  for (let i = 0; i < inv.mochila.length; i++) {
+    if (inv.mochila[i] !== null) slotsUsados++;
+  }
+
+  const penalidade = Math.floor((inv.fome + inv.sono) * 0.4);
+  const estaminaMax = Math.max(20, 100 - penalidade);
+
+  return {
+    vidaTotal: calcularVidaTotal(vida),
+    vidaMax: 40,
+    dano: 1 + danoArma,
+    estaminaBase: 100,
+    estaminaMax,
+    fome: Math.round(inv.fome),
+    sono: Math.round(inv.sono),
+    protecao,
+    cargaAtual: calcularPesoTotal(inv),
+    cargaMax: CARGA_MAX_PADRAO,
+    slotsUsados,
+    slotsMax: SLOTS_MOCHILA_PADRAO,
+  };
+}
+
+export function consumirItemAtivo(
+  inv: EstadoInventario,
+  itemId: TipoItemId,
+): { inv: EstadoInventario; consumiu: boolean; def: DefinicaoItem | null } {
+  const def = CATALOGO_ITENS[itemId];
+  if (!def || def.categoria !== 'consumivel') {
+    return { inv, consumiu: false, def: null };
+  }
+
+  const idx = inv.mochila.findIndex((s) => s !== null && s.itemId === itemId && s.quantidade > 0);
+  if (idx < 0) return { inv, consumiu: false, def: null };
+
+  const mochila = inv.mochila.slice();
+  const slot = mochila[idx]!;
+  if (slot.quantidade <= 1) {
+    mochila[idx] = null;
+  } else {
+    mochila[idx] = { ...slot, quantidade: slot.quantidade - 1 };
+  }
+
+  return {
+    inv: {
+      ...inv,
+      mochila,
+      fome: Math.max(0, inv.fome - (def.fomeAlivio ?? 0)),
+    },
+    consumiu: true,
+    def,
+  };
+}
+
+export function alternarArmaAB(inv: EstadoInventario): EstadoInventario {
+  const proximoIdx: 0 | 1 = inv.armaAtivaIdx === 0 ? 1 : 0;
+  return {
+    ...inv,
+    armaAtivaIdx: proximoIdx,
+    equipados: {
+      ...inv.equipados,
+      arma: inv.armasAB[proximoIdx],
+    },
+    durabilidadesEquip: {
+      ...inv.durabilidadesEquip,
+      arma: inv.armasABDur[proximoIdx],
+    },
+  };
+}
+
+export function equiparItemDaMochila(inv: EstadoInventario, slotIdx: number): EstadoInventario {
+  const slot = inv.mochila[slotIdx];
+  if (!slot) return inv;
+  const def = CATALOGO_ITENS[slot.itemId];
+  if (def.categoria !== 'equipamento' || !def.slotEquip) return inv;
+
+  const mochila = inv.mochila.slice();
+  const equipados = { ...inv.equipados };
+  const durabilidadesEquip = { ...inv.durabilidadesEquip };
+  const armasAB: [TipoItemId | null, TipoItemId | null] = [...inv.armasAB];
+  const armasABDur: [number | null, number | null] = [...inv.armasABDur];
+  let armaAtivaIdx = inv.armaAtivaIdx;
+
+  const durNova = slot.durabilidade ?? def.durabilidadeMax ?? null;
+
+  if (def.slotEquip === 'arma') {
+    // Se A está livre ou B está livre, preenche primeiro o slot vazio para facilitar alternar com '1'
+    if (armasAB[0] === null) {
+      armasAB[0] = slot.itemId;
+      armasABDur[0] = durNova;
+      armaAtivaIdx = 0;
+      mochila[slotIdx] = null;
+    } else if (armasAB[1] === null) {
+      armasAB[1] = slot.itemId;
+      armasABDur[1] = durNova;
+      armaAtivaIdx = 1;
+      mochila[slotIdx] = null;
+    } else {
+      const anteriorId = armasAB[armaAtivaIdx]!;
+      const anteriorDur = armasABDur[armaAtivaIdx] ?? CATALOGO_ITENS[anteriorId].durabilidadeMax;
+      armasAB[armaAtivaIdx] = slot.itemId;
+      armasABDur[armaAtivaIdx] = durNova;
+      mochila[slotIdx] = {
+        itemId: anteriorId,
+        quantidade: 1,
+        durabilidade: anteriorDur ?? undefined,
+      };
+    }
+    equipados.arma = armasAB[armaAtivaIdx];
+    durabilidadesEquip.arma = armasABDur[armaAtivaIdx];
+  } else {
+    const anterior = equipados[def.slotEquip];
+    const anteriorDur = durabilidadesEquip[def.slotEquip];
+    equipados[def.slotEquip] = slot.itemId;
+    durabilidadesEquip[def.slotEquip] = durNova;
+    mochila[slotIdx] = anterior
+      ? {
+          itemId: anterior,
+          quantidade: 1,
+          durabilidade: anteriorDur ?? CATALOGO_ITENS[anterior].durabilidadeMax,
+        }
+      : null;
+  }
+
+  return {
+    ...inv,
+    mochila,
+    equipados,
+    durabilidadesEquip,
+    armasAB,
+    armasABDur,
+    armaAtivaIdx,
+  };
+}
+
+export function desequiparSlot(inv: EstadoInventario, slotEquip: SlotEquipamentoId): EstadoInventario {
+  const itemId = slotEquip === 'arma' ? inv.armasAB[inv.armaAtivaIdx] ?? inv.equipados.arma : inv.equipados[slotEquip];
+  if (!itemId) return inv;
+  const vazio = inv.mochila.findIndex((s) => s === null);
+  if (vazio < 0) return inv;
+
+  const mochila = inv.mochila.slice();
+  const dur =
+    slotEquip === 'arma'
+      ? inv.armasABDur[inv.armaAtivaIdx] ?? inv.durabilidadesEquip.arma
+      : inv.durabilidadesEquip[slotEquip];
+
+  mochila[vazio] = {
+    itemId,
+    quantidade: 1,
+    durabilidade: dur ?? CATALOGO_ITENS[itemId].durabilidadeMax,
+  };
+
+  const equipados = { ...inv.equipados };
+  const durabilidadesEquip = { ...inv.durabilidadesEquip };
+  const armasAB: [TipoItemId | null, TipoItemId | null] = [...inv.armasAB];
+  const armasABDur: [number | null, number | null] = [...inv.armasABDur];
+
+  if (slotEquip === 'arma') {
+    armasAB[inv.armaAtivaIdx] = null;
+    armasABDur[inv.armaAtivaIdx] = null;
+    equipados.arma = null;
+    durabilidadesEquip.arma = null;
+  } else {
+    equipados[slotEquip] = null;
+    durabilidadesEquip[slotEquip] = null;
+  }
+
+  return {
+    ...inv,
+    mochila,
+    equipados,
+    durabilidadesEquip,
+    armasAB,
+    armasABDur,
+  };
+}
+
+export function descartarSlotMochila(inv: EstadoInventario, slotIdx: number): EstadoInventario {
+  if (!inv.mochila[slotIdx]) return inv;
+  const mochila = inv.mochila.slice();
+  mochila[slotIdx] = null;
+  return { ...inv, mochila };
+}
+
+export function desgastarArmaAtiva(inv: EstadoInventario, pontos = 1): EstadoInventario {
+  const idx = inv.armaAtivaIdx;
+  const itemId = inv.armasAB[idx] ?? inv.equipados.arma;
+  if (!itemId) return inv;
+  const def = CATALOGO_ITENS[itemId];
+  if (!def.durabilidadeMax) return inv;
+
+  const atual =
+    inv.armasAB[idx] !== null
+      ? (inv.armasABDur[idx] ?? def.durabilidadeMax)
+      : (inv.durabilidadesEquip.arma ?? def.durabilidadeMax);
+  const nova = Math.max(0, atual - pontos);
+
+  const armasAB: [TipoItemId | null, TipoItemId | null] = [...inv.armasAB];
+  const armasABDur: [number | null, number | null] = [...inv.armasABDur];
+  const equipados = { ...inv.equipados };
+  const durabilidadesEquip = { ...inv.durabilidadesEquip };
+
+  if (nova <= 0) {
+    armasAB[idx] = null;
+    armasABDur[idx] = null;
+    equipados.arma = null;
+    durabilidadesEquip.arma = null;
+  } else {
+    if (armasAB[idx] !== null) {
+      armasABDur[idx] = nova;
+    }
+    equipados.arma = itemId;
+    durabilidadesEquip.arma = nova;
+  }
+
+  return {
+    ...inv,
+    armasAB,
+    armasABDur,
+    equipados,
+    durabilidadesEquip,
+  };
+}
+
+export function transferirDoBauParaMochila(
+  inv: EstadoInventario,
+  bau: Array<SlotInventario | null>,
+  bauIdx: number,
+): { inv: EstadoInventario; bau: Array<SlotInventario | null>; transferiu: boolean } {
+  const origem = bau[bauIdx];
+  if (!origem) return { inv, bau, transferiu: false };
+
+  const vazio = inv.mochila.findIndex((s) => s === null);
+  if (vazio < 0) return { inv, bau, transferiu: false };
+
+  const mochila = inv.mochila.slice();
+  const novoBau = bau.slice();
+  mochila[vazio] = { ...origem };
+  novoBau[bauIdx] = null;
+
+  return {
+    inv: { ...inv, mochila },
+    bau: novoBau,
+    transferiu: true,
+  };
+}
+
+export function transferirTodosDoBauParaMochila(
+  inv: EstadoInventario,
+  bau: Array<SlotInventario | null>,
+): { inv: EstadoInventario; bau: Array<SlotInventario | null>; qtd: number } {
+  const mochila = inv.mochila.slice();
+  const novoBau = bau.slice();
+  let qtd = 0;
+
+  for (let i = 0; i < novoBau.length; i++) {
+    const origem = novoBau[i];
+    if (!origem) continue;
+    const vazio = mochila.findIndex((s) => s === null);
+    if (vazio < 0) break;
+    mochila[vazio] = { ...origem };
+    novoBau[i] = null;
+    qtd++;
+  }
+
+  if (qtd === 0) return { inv, bau, qtd: 0 };
+  return {
+    inv: { ...inv, mochila },
+    bau: novoBau,
+    qtd,
+  };
+}
+
+export function transferirDaMochilaParaBau(
+  inv: EstadoInventario,
+  bau: Array<SlotInventario | null>,
+  mochilaIdx: number,
+): { inv: EstadoInventario; bau: Array<SlotInventario | null>; transferiu: boolean } {
+  const origem = inv.mochila[mochilaIdx];
+  if (!origem) return { inv, bau, transferiu: false };
+
+  const vazio = bau.findIndex((s) => s === null);
+  if (vazio < 0) return { inv, bau, transferiu: false };
+
+  const mochila = inv.mochila.slice();
+  const novoBau = bau.slice();
+  novoBau[vazio] = { ...origem };
+  mochila[mochilaIdx] = null;
+
+  return {
+    inv: { ...inv, mochila },
+    bau: novoBau,
+    transferiu: true,
+  };
+}
+
+// ============================================================================
+// Helpers de pilha, verificação de posse e sistema de fabricação manual/forno
+// ============================================================================
+
+export function calcularPesoItemNaMochila(inv: EstadoInventario, itemId: TipoItemId): number {
+  const qtd = contarItemNaMochila(inv, itemId);
+  return Math.round(qtd * CATALOGO_ITENS[itemId].peso * 100) / 100;
+}
+
+export function jogadorPossuiItem(inv: EstadoInventario, itemId: TipoItemId): boolean {
+  if (contarItemNaMochila(inv, itemId) > 0) return true;
+  if (inv.armasAB[0] === itemId || inv.armasAB[1] === itemId) return true;
+  const chaves = Object.keys(inv.equipados) as SlotEquipamentoId[];
+  for (let i = 0; i < chaves.length; i++) {
+    if (inv.equipados[chaves[i]] === itemId) return true;
+  }
+  return false;
+}
+
+export function adicionarItemNaMochila(
+  inv: EstadoInventario,
+  itemId: TipoItemId,
+  quantidade: number,
+  durabilidade?: number,
+): { inv: EstadoInventario; adicionados: number } {
+  const def = CATALOGO_ITENS[itemId];
+  if (!def || quantidade <= 0) return { inv, adicionados: 0 };
+
+  const mochila = inv.mochila.slice();
+  let restante = quantidade;
+
+  // Empilha em slots existentes primeiro (se maxStack > 1)
+  if (def.maxStack > 1) {
+    for (let i = 0; i < mochila.length && restante > 0; i++) {
+      const s = mochila[i];
+      if (!s || s.itemId !== itemId) continue;
+      const espaco = def.maxStack - s.quantidade;
+      if (espaco <= 0) continue;
+      const add = Math.min(espaco, restante);
+      mochila[i] = { ...s, quantidade: s.quantidade + add };
+      restante -= add;
+    }
+  }
+
+  // Ocupa slots vazios com o restante
+  for (let i = 0; i < mochila.length && restante > 0; i++) {
+    if (mochila[i] !== null) continue;
+    const add = Math.min(def.maxStack, restante);
+    mochila[i] = {
+      itemId,
+      quantidade: add,
+      durabilidade: def.categoria === 'equipamento' ? (durabilidade ?? def.durabilidadeMax) : undefined,
+    };
+    restante -= add;
+  }
+
+  const adicionados = quantidade - restante;
+  if (adicionados <= 0) return { inv, adicionados: 0 };
+  return { inv: { ...inv, mochila }, adicionados };
+}
+
+export function removerItemDaMochila(
+  inv: EstadoInventario,
+  itemId: TipoItemId,
+  quantidade: number,
+): { inv: EstadoInventario; ok: boolean } {
+  if (quantidade <= 0) return { inv, ok: true };
+  if (contarItemNaMochila(inv, itemId) < quantidade) return { inv, ok: false };
+
+  const mochila = inv.mochila.slice();
+  let restante = quantidade;
+
+  for (let i = mochila.length - 1; i >= 0 && restante > 0; i--) {
+    const s = mochila[i];
+    if (!s || s.itemId !== itemId) continue;
+    if (s.quantidade <= restante) {
+      restante -= s.quantidade;
+      mochila[i] = null;
+    } else {
+      mochila[i] = { ...s, quantidade: s.quantidade - restante };
+      restante = 0;
+    }
+  }
+
+  return { inv: { ...inv, mochila }, ok: true };
+}
+
+export interface IngredienteReceita {
+  itemId: TipoItemId;
+  quantidade: number;
+}
+
+export interface ReceitaFabricacao {
+  id: string;
+  resultadoId: TipoItemId;
+  resultadoQtd: number;
+  ingredientes: IngredienteReceita[];
+  equipamentoNecessario?: TipoItemId;
+  tempoSegundos?: number;
+  nota?: string;
+}
+
+/**
+ * Lista de receitas manuais (não precisa de mesa nem fornalha).
+ * Baseadas em pedra, madeira e fibra vegetal.
+ */
+export const RECEITAS_MANUAIS: ReceitaFabricacao[] = [
+  {
+    id: 'machado_pedra',
+    resultadoId: 'machado_pedra',
+    resultadoQtd: 1,
+    ingredientes: [
+      { itemId: 'pedra', quantidade: 5 },
+      { itemId: 'madeira', quantidade: 5 },
+      { itemId: 'fibra_grama', quantidade: 3 },
+    ],
+    nota: 'Ferramenta para corte e coleta de madeira.',
+  },
+  {
+    id: 'pa_madeira',
+    resultadoId: 'pa_madeira',
+    resultadoQtd: 1,
+    ingredientes: [
+      { itemId: 'madeira', quantidade: 6 },
+      { itemId: 'fibra_grama', quantidade: 2 },
+    ],
+    nota: 'Equipe em A ou B para cavar terra seca no chão.',
+  },
+  {
+    id: 'arco_simples',
+    resultadoId: 'arco_simples',
+    resultadoQtd: 1,
+    ingredientes: [
+      { itemId: 'madeira', quantidade: 6 },
+      { itemId: 'fibra_grama', quantidade: 4 },
+    ],
+    nota: 'Arma à distância leve.',
+  },
+  {
+    id: 'lanca_madeira',
+    resultadoId: 'lanca_madeira',
+    resultadoQtd: 1,
+    ingredientes: [
+      { itemId: 'madeira', quantidade: 6 },
+      { itemId: 'fibra_grama', quantidade: 2 },
+    ],
+    nota: 'Arma de bom alcance.',
+  },
+  {
+    id: 'pederneira_pedra',
+    resultadoId: 'pederneira_pedra',
+    resultadoQtd: 1,
+    ingredientes: [
+      { itemId: 'pedra', quantidade: 4 },
+      { itemId: 'fibra_grama', quantidade: 1 },
+    ],
+    nota: 'Necessária para acender o forno de tijolos simples.',
+  },
+  {
+    id: 'forno_tijolos',
+    resultadoId: 'forno_tijolos',
+    resultadoQtd: 1,
+    ingredientes: [{ itemId: 'pedra', quantidade: 50 }],
+    nota: 'Usado para criar tijolos de argila (10 kg de pedras).',
+  },
+  {
+    id: 'martelo_pedra',
+    resultadoId: 'martelo_pedra',
+    resultadoQtd: 1,
+    ingredientes: [
+      { itemId: 'pedra', quantidade: 6 },
+      { itemId: 'madeira', quantidade: 5 },
+      { itemId: 'fibra_grama', quantidade: 3 },
+    ],
+    nota: 'Mineração e forja inicial.',
+  },
+  {
+    id: 'escudo_madeira',
+    resultadoId: 'escudo_madeira',
+    resultadoQtd: 1,
+    ingredientes: [
+      { itemId: 'madeira', quantidade: 10 },
+      { itemId: 'fibra_grama', quantidade: 4 },
+    ],
+    nota: 'Aumenta a proteção do personagem (+5).',
+  },
+];
+
+/**
+ * Receita do tijolo de argila fabricado no forno de tijolos simples:
+ * 2,0 kg de terra seca (4 un.) + 0,6 kg de madeira (3 un.) + equipamento pederneira.
+ * Tempo de fabricação: 3 segundos por tijolo.
+ */
+export const RECEITA_TIJOLO_ARGILA: ReceitaFabricacao = {
+  id: 'tijolo_argila',
+  resultadoId: 'tijolo_argila',
+  resultadoQtd: 1,
+  ingredientes: [
+    { itemId: 'terra_seca', quantidade: 4 }, // 4 × 0.5 kg = 2.0 kg
+    { itemId: 'madeira', quantidade: 3 },    // 3 × 0.2 kg = 0.6 kg
+  ],
+  equipamentoNecessario: 'pederneira_pedra',
+  tempoSegundos: 3,
+};
+
+export function podeFabricarReceita(
+  inv: EstadoInventario,
+  receita: ReceitaFabricacao,
+  qtd = 1,
+): { pode: boolean; motivo?: string } {
+  if (qtd <= 0) return { pode: false, motivo: 'Quantidade inválida' };
+  if (
+    receita.equipamentoNecessario &&
+    !jogadorPossuiItem(inv, receita.equipamentoNecessario)
+  ) {
+    return {
+      pode: false,
+      motivo: `Requer ${CATALOGO_ITENS[receita.equipamentoNecessario].nome}`,
+    };
+  }
+  for (let i = 0; i < receita.ingredientes.length; i++) {
+    const ing = receita.ingredientes[i];
+    if (contarItemNaMochila(inv, ing.itemId) < ing.quantidade * qtd) {
+      return {
+        pode: false,
+        motivo: `Falta ${CATALOGO_ITENS[ing.itemId].nome}`,
+      };
+    }
+  }
+  return { pode: true };
+}
+
+export function fabricarReceitaManual(
+  inv: EstadoInventario,
+  receita: ReceitaFabricacao,
+): { inv: EstadoInventario; ok: boolean; erro?: string } {
+  const check = podeFabricarReceita(inv, receita, 1);
+  if (!check.pode) {
+    return { inv, ok: false, erro: check.motivo };
+  }
+
+  let temp = inv;
+  for (let i = 0; i < receita.ingredientes.length; i++) {
+    const ing = receita.ingredientes[i];
+    const r = removerItemDaMochila(temp, ing.itemId, ing.quantidade);
+    if (!r.ok) {
+      return { inv, ok: false, erro: `Falta ${CATALOGO_ITENS[ing.itemId].nome}` };
+    }
+    temp = r.inv;
+  }
+
+  const add = adicionarItemNaMochila(temp, receita.resultadoId, receita.resultadoQtd);
+  if (add.adicionados < receita.resultadoQtd) {
+    return { inv, ok: false, erro: 'Mochila cheia' };
+  }
+
+  return { inv: add.inv, ok: true };
+}
+
+export function maxFabricavelReceita(inv: EstadoInventario, receita: ReceitaFabricacao): number {
+  if (
+    receita.equipamentoNecessario &&
+    !jogadorPossuiItem(inv, receita.equipamentoNecessario)
+  ) {
+    return 0;
+  }
+  let max = Infinity;
+  for (let i = 0; i < receita.ingredientes.length; i++) {
+    const ing = receita.ingredientes[i];
+    const disponivel = contarItemNaMochila(inv, ing.itemId);
+    const possivel = Math.floor(disponivel / ing.quantidade);
+    if (possivel < max) max = possivel;
+  }
+  return Number.isFinite(max) ? Math.max(0, max) : 0;
+}
+
+const TILES_TERRA_COLETAVEL = new Set<string>([
+  'terra_fertil_escura',
+  'terra_fertil',
+  'terra_comum',
+  'terra_arida',
+  'terra_humus',
+  'terra_vermelha',
+  'terra_ocre',
+  'terra_rachada',
+  'terra_vermelha_seca',
+  'terra_arada_natural',
+  'terra_encharcada',
+  'terra_fertil_fria',
+  'terra_rochosa',
+  'trilha_de_terra',
+  'trilha_de_animais',
+  'ilhota_de_terra',
+  'argila_seca',
+  'lama_umida',
+  'lama_tropical',
+  'lama_densa',
+  'lama_com_pocas',
+  'poca_de_lama',
+  'margem_de_rio_lama',
+  'margem_lagoa_lama',
+  'turfa',
+]);
+
+export function ehTileDeTerra(tileId: string): boolean {
+  return TILES_TERRA_COLETAVEL.has(tileId);
+}
+
+

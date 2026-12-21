@@ -1,0 +1,525 @@
+import { useState } from 'react';
+import { Hammer, Shield, X } from 'lucide-react';
+import {
+  CATALOGO_ITENS,
+  LABEL_APLICACAO,
+  RECEITAS_MANUAIS,
+  contarItemNaMochila,
+  podeFabricarReceita,
+  type AtributosJogador,
+  type EstadoInventario,
+  type ReceitaFabricacao,
+  type SlotEquipamentoId,
+} from '../jogo/inventarioLogica';
+import { IconeItem } from './IconeItem';
+import { PreviaPersonagem3D } from './PreviaPersonagem3D';
+
+interface MenuInventarioProps {
+  inventario: EstadoInventario;
+  atributos: AtributosJogador;
+  energiaAtual: number;
+  onFechar: () => void;
+  onUsarItemSlot: (slotIdx: number) => void;
+  onEquiparSlot: (slotIdx: number) => void;
+  onDesequipar: (slotEquip: SlotEquipamentoId) => void;
+  onDescartarSlot: (slotIdx: number) => void;
+  onCriarItem: (receita: ReceitaFabricacao) => { ok: boolean; erro?: string };
+  onColocarFornoSlot: (slotIdx: number) => void;
+}
+
+interface SlotEquipProps {
+  label: string;
+  slotId: SlotEquipamentoId;
+  itemId: EstadoInventario['equipados'][SlotEquipamentoId];
+  onDesequipar: (slotId: SlotEquipamentoId) => void;
+}
+
+function SlotEquip({ label, slotId, itemId, onDesequipar }: SlotEquipProps) {
+  const def = itemId ? CATALOGO_ITENS[itemId] : null;
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        if (itemId) onDesequipar(slotId);
+      }}
+      title={def ? `${def.nome} (clique para desequipar)` : label}
+      className={`group relative flex h-14 w-14 flex-col items-center justify-center rounded-lg border transition ${
+        def
+          ? 'border-[#f4c668]/55 bg-[#1b2733] hover:border-[#f4c668]'
+          : 'border-white/15 bg-[#0b1219]/85 hover:border-white/30'
+      }`}
+    >
+      {def ? (
+        <IconeItem itemId={def.id} className="h-7 w-7" />
+      ) : (
+        <span className="text-[9px] font-medium uppercase tracking-wide text-slate-400">
+          {label}
+        </span>
+      )}
+      {def && (
+        <span className="absolute -bottom-1.5 rounded bg-[#0e161e] px-1 text-[8px] font-semibold uppercase tracking-wide text-[#f4c668]">
+          {label}
+        </span>
+      )}
+    </button>
+  );
+}
+
+export function MenuInventario({
+  inventario,
+  atributos,
+  energiaAtual,
+  onFechar,
+  onUsarItemSlot,
+  onEquiparSlot,
+  onDesequipar,
+  onDescartarSlot,
+  onCriarItem,
+  onColocarFornoSlot,
+}: MenuInventarioProps) {
+  const [slotSel, setSlotSel] = useState<number>(0);
+  const [abaEsquerda, setAbaEsquerda] = useState<'equipamentos' | 'criar'>('equipamentos');
+  const [msgCraft, setMsgCraft] = useState<{ texto: string; erro: boolean } | null>(null);
+
+  const slotAtivo = inventario.mochila[slotSel] ?? null;
+  const defAtiva = slotAtivo ? CATALOGO_ITENS[slotAtivo.itemId] : null;
+  const estaminaExibida = Math.min(Math.round(energiaAtual), atributos.estaminaMax);
+
+  return (
+    <div
+      className="fixed inset-0 z-40 flex items-center justify-center bg-black/55 px-4"
+      onContextMenu={(e) => {
+        e.preventDefault();
+        onFechar();
+      }}
+    >
+      <div className="w-full max-w-[780px] rounded-xl border border-slate-200/15 bg-[#0e161e]/96 p-5 text-slate-100 shadow-2xl">
+        <div className="mb-4 flex items-center justify-between border-b border-white/10 pb-3">
+          <div>
+            <h2 className="font-display text-lg font-semibold tracking-wide text-[#f4c668]">
+              Inventário &amp; Equipamento
+            </h2>
+            <p className="text-[11px] text-slate-400">
+              Pressione <span className="font-semibold text-slate-200">Q</span>,{' '}
+              <span className="font-semibold text-slate-200">Botão direito</span> ou{' '}
+              <span className="font-semibold text-slate-200">Esc</span> para fechar
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setMsgCraft(null);
+                setAbaEsquerda((a) => (a === 'criar' ? 'equipamentos' : 'criar'));
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                abaEsquerda === 'criar'
+                  ? 'border-[#f4c668] bg-[#f4c668]/25 text-[#f4c668]'
+                  : 'border-[#f4c668]/45 bg-[#f4c668]/12 text-[#f4c668] hover:bg-[#f4c668]/22'
+              }`}
+            >
+              {abaEsquerda === 'criar' ? (
+                <>
+                  <Shield className="h-3.5 w-3.5" />
+                  Equipamentos
+                </>
+              ) : (
+                <>
+                  <Hammer className="h-3.5 w-3.5" />
+                  Criar item
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={onFechar}
+              aria-label="Fechar inventário"
+              className="rounded-lg border border-white/15 bg-white/5 p-1.5 text-slate-300 transition hover:border-[#f4c668]/50 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-[1.08fr_1fr]">
+          {/* LADO ESQUERDO: Aba de equipamentos do personagem OU lista de fabricação manual */}
+          <div className="flex flex-col gap-3 rounded-lg border border-white/10 bg-[#121c26]/90 p-3.5">
+            {abaEsquerda === 'equipamentos' ? (
+            <>
+            <div className="relative flex flex-col items-center rounded-lg border border-white/10 bg-[radial-gradient(circle_at_50%_40%,#24374a_0%,#0f1821_75%)] px-3 py-3">
+              {/* Topo: Elmo sobre a cabeça e Adorno ao lado */}
+              <div className="mb-2 flex items-center gap-3 pl-16">
+                <SlotEquip
+                  label="Elmo"
+                  slotId="elmo"
+                  itemId={inventario.equipados.elmo}
+                  onDesequipar={onDesequipar}
+                />
+                <SlotEquip
+                  label="Adorno"
+                  slotId="adorno"
+                  itemId={inventario.equipados.adorno}
+                  onDesequipar={onDesequipar}
+                />
+              </div>
+
+              {/* Meio: Armadura/Botas à esquerda, Personagem 3D ao centro, Arma/Escudo/Mochila à direita */}
+              <div className="flex w-full items-center justify-between gap-2">
+                <div className="flex flex-col gap-3">
+                  <SlotEquip
+                    label="Armadura"
+                    slotId="armadura"
+                    itemId={inventario.equipados.armadura}
+                    onDesequipar={onDesequipar}
+                  />
+                  <SlotEquip
+                    label="Botas"
+                    slotId="botas"
+                    itemId={inventario.equipados.botas}
+                    onDesequipar={onDesequipar}
+                  />
+                </div>
+
+                <PreviaPersonagem3D equipados={inventario.equipados} />
+
+                <div className="flex flex-col gap-2.5">
+                  <SlotEquip
+                    label="Arma"
+                    slotId="arma"
+                    itemId={inventario.equipados.arma}
+                    onDesequipar={onDesequipar}
+                  />
+                  <SlotEquip
+                    label="Escudo"
+                    slotId="escudo"
+                    itemId={inventario.equipados.escudo}
+                    onDesequipar={onDesequipar}
+                  />
+                  <SlotEquip
+                    label="Mochila"
+                    slotId="mochila"
+                    itemId={inventario.equipados.mochila}
+                    onDesequipar={onDesequipar}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Resumo dos atributos do jogador */}
+            <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 rounded-lg border border-white/10 bg-[#0b1219]/90 px-3 py-2.5 text-[11px]">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Vida total</span>
+                <span className="font-semibold text-rose-300">
+                  {atributos.vidaTotal}/{atributos.vidaMax}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Dano</span>
+                <span className="font-semibold text-amber-200">
+                  {atributos.dano} {atributos.dano === 1 ? '(soco)' : 'dps'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Estamina</span>
+                <span className="font-semibold text-emerald-300">
+                  {estaminaExibida}/{atributos.estaminaMax}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Proteção</span>
+                <span className="font-semibold text-sky-300">{atributos.protecao}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Fome</span>
+                <span className="font-semibold text-slate-200">{atributos.fome}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Sono</span>
+                <span className="font-semibold text-slate-200">{atributos.sono}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Carga</span>
+                <span
+                  className={`font-semibold ${
+                    atributos.cargaAtual > atributos.cargaMax
+                      ? 'text-red-400'
+                      : 'text-slate-100'
+                  }`}
+                >
+                  {atributos.cargaAtual.toFixed(1)}/{atributos.cargaMax}kg
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Mochila</span>
+                <span className="font-semibold text-slate-100">
+                  {atributos.slotsUsados}/{atributos.slotsMax}
+                </span>
+              </div>
+            </div>
+            </>
+            ) : (
+            <div className="flex h-full flex-col gap-2.5">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-[#f4c668]">
+                    Fabricação manual
+                  </h3>
+                  <p className="text-[10px] text-slate-400">
+                    Não precisa de mesa nem fornalha
+                  </p>
+                </div>
+                {msgCraft && (
+                  <span
+                    className={`rounded px-2 py-0.5 text-[10px] font-medium ${
+                      msgCraft.erro
+                        ? 'bg-red-500/20 text-red-200'
+                        : 'bg-emerald-500/20 text-emerald-200'
+                    }`}
+                  >
+                    {msgCraft.texto}
+                  </span>
+                )}
+              </div>
+
+              <div className="scroll-fino flex max-h-[340px] flex-col gap-2 overflow-y-auto pr-1">
+                {RECEITAS_MANUAIS.map((receita) => {
+                  const def = CATALOGO_ITENS[receita.resultadoId];
+                  const status = podeFabricarReceita(inventario, receita, 1);
+                  return (
+                    <div
+                      key={receita.id}
+                      className="flex items-center justify-between gap-2.5 rounded-lg border border-white/10 bg-[#0b1219]/90 p-2.5"
+                    >
+                      <div className="flex min-w-0 items-start gap-2.5">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-white/15 bg-[#16222e]">
+                          <IconeItem itemId={def.id} className="h-7 w-7" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="truncate text-xs font-semibold text-slate-100">
+                            {def.nome}
+                          </div>
+                          {receita.nota && (
+                            <div className="text-[10px] leading-snug text-slate-400">
+                              {receita.nota}
+                            </div>
+                          )}
+                          <div className="mt-1 flex flex-wrap gap-1.5">
+                            {receita.ingredientes.map((ing) => {
+                              const ingDef = CATALOGO_ITENS[ing.itemId];
+                              const tem = contarItemNaMochila(inventario, ing.itemId);
+                              const ok = tem >= ing.quantidade;
+                              const kgNec = (ing.quantidade * ingDef.peso).toFixed(1).replace('.', ',');
+                              return (
+                                <span
+                                  key={ing.itemId}
+                                  className={`rounded border px-1.5 py-0.5 text-[9px] font-medium ${
+                                    ok
+                                      ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-200'
+                                      : 'border-red-400/30 bg-red-500/10 text-red-200'
+                                  }`}
+                                >
+                                  {kgNec}kg {ingDef.nome} ({tem}/{ing.quantidade})
+                                </span>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!status.pode}
+                        onClick={() => {
+                          const res = onCriarItem(receita);
+                          if (res.ok) {
+                            setMsgCraft({ texto: `Criado: ${def.nome}`, erro: false });
+                          } else {
+                            setMsgCraft({ texto: res.erro ?? 'Sem recursos', erro: true });
+                          }
+                        }}
+                        title={status.pode ? `Criar ${def.nome}` : status.motivo}
+                        className={`shrink-0 rounded-md border px-3 py-1.5 text-[11px] font-semibold transition ${
+                          status.pode
+                            ? 'border-[#f4c668]/55 bg-[#f4c668]/20 text-[#f4c668] hover:bg-[#f4c668]/30'
+                            : 'cursor-not-allowed border-white/10 bg-white/5 text-slate-500'
+                        }`}
+                      >
+                        Criar
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+            )}
+          </div>
+
+          {/* LADO DIREITO: Mochila simples com 10 slots (2 linhas × 5 colunas) */}
+          <div className="flex flex-col justify-between gap-3 rounded-lg border border-white/10 bg-[#121c26]/90 p-3.5">
+            <div>
+              <div className="mb-2.5 flex items-center justify-between text-xs">
+                <span className="font-semibold uppercase tracking-wide text-slate-200">
+                  Mochila simples
+                </span>
+                <span className="text-slate-400">
+                  {atributos.cargaAtual.toFixed(1)} / {atributos.cargaMax} kg
+                </span>
+              </div>
+
+              <div className="grid grid-cols-5 gap-2">
+                {inventario.mochila.map((slot, idx) => {
+                  const def = slot ? CATALOGO_ITENS[slot.itemId] : null;
+                  const pesoSlot = slot && def ? def.peso * slot.quantidade : 0;
+                  const selecionado = slotSel === idx;
+
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => setSlotSel(idx)}
+                      onDoubleClick={() => {
+                        if (!def) return;
+                        if (def.categoria === 'consumivel') onUsarItemSlot(idx);
+                        else if (def.categoria === 'equipamento') onEquiparSlot(idx);
+                      }}
+                      className={`relative flex aspect-square flex-col items-center justify-center rounded-lg border transition ${
+                        selecionado
+                          ? 'border-[#f4c668] bg-[#223142]'
+                          : def
+                            ? 'border-white/20 bg-[#0d161f] hover:border-white/40'
+                            : 'border-white/10 bg-[#091017]/80 hover:border-white/20'
+                      }`}
+                    >
+                      {slot && def && (
+                        <>
+                          <IconeItem itemId={def.id} className="h-8 w-8" />
+                          <span className="absolute right-1 top-0.5 text-[10px] font-bold text-[#f4c668]">
+                            {slot.quantidade}
+                          </span>
+                          <span className="absolute bottom-1 left-1 text-[8px] font-medium text-slate-400">
+                            {pesoSlot.toFixed(1)}kg
+                          </span>
+                          {def.durabilidadeMax && (
+                            <div className="absolute inset-x-1 bottom-0.5 h-1 overflow-hidden rounded-full bg-black/75">
+                              <div
+                                className="h-full bg-emerald-400"
+                                style={{
+                                  width: `${Math.max(
+                                    0,
+                                    Math.min(
+                                      100,
+                                      ((slot.durabilidade ?? def.durabilidadeMax) /
+                                        def.durabilidadeMax) *
+                                        100,
+                                    ),
+                                  )}%`,
+                                }}
+                              />
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <p className="mt-2.5 text-[10px] text-slate-400">
+                Limite por slot: consumível 20 · recurso 99 · equipamento 1
+              </p>
+            </div>
+
+            {/* Painel de detalhes do slot selecionado */}
+            <div className="rounded-lg border border-white/10 bg-[#0b1219]/90 p-3">
+              {slotAtivo && defAtiva ? (
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-md border border-white/15 bg-[#16222e]">
+                        <IconeItem itemId={defAtiva.id} className="h-7 w-7" />
+                      </div>
+                      <div>
+                        <div className="text-sm font-semibold text-slate-100">
+                          {defAtiva.nome}
+                        </div>
+                        <div className="text-[10px] text-slate-400">
+                          {slotAtivo.quantidade}/{defAtiva.maxStack} ·{' '}
+                          {(defAtiva.peso * slotAtivo.quantidade).toFixed(1)} kg total (
+                          {defAtiva.peso.toFixed(1)} kg un.)
+                          {defAtiva.durabilidadeMax && (
+                            <>
+                              {' '}
+                              · Dur.{' '}
+                              <span className="font-semibold text-emerald-300">
+                                {slotAtivo.durabilidade ?? defAtiva.durabilidadeMax}/
+                                {defAtiva.durabilidadeMax}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-slate-300">
+                    {defAtiva.descricao}
+                  </p>
+                  {defAtiva.aplicacoes && defAtiva.aplicacoes.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {defAtiva.aplicacoes.map((ap) => (
+                        <span
+                          key={ap.tipo}
+                          className="rounded border border-[#f4c668]/35 bg-[#f4c668]/10 px-1.5 py-0.5 text-[9px] font-medium text-[#f4c668]"
+                        >
+                          {LABEL_APLICACAO[ap.tipo]}: nv. {ap.nivel}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <div className="mt-1 flex flex-wrap gap-2">
+                    {defAtiva.categoria === 'consumivel' && (
+                      <button
+                        type="button"
+                        onClick={() => onUsarItemSlot(slotSel)}
+                        className="rounded-md border border-[#f4c668]/50 bg-[#f4c668]/20 px-3 py-1.5 text-xs font-semibold text-[#f4c668] transition hover:bg-[#f4c668]/30"
+                      >
+                        Usar
+                      </button>
+                    )}
+                    {defAtiva.categoria === 'equipamento' && (
+                      <button
+                        type="button"
+                        onClick={() => onEquiparSlot(slotSel)}
+                        className="rounded-md border border-sky-300/40 bg-sky-500/20 px-3 py-1.5 text-xs font-semibold text-sky-200 transition hover:bg-sky-500/30"
+                      >
+                        Equipar
+                      </button>
+                    )}
+                    {defAtiva.id === 'forno_tijolos' && (
+                      <button
+                        type="button"
+                        onClick={() => onColocarFornoSlot(slotSel)}
+                        className="rounded-md border border-amber-300/50 bg-amber-500/20 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/30"
+                      >
+                        Colocar no chão
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onDescartarSlot(slotSel)}
+                      className="rounded-md border border-red-400/35 bg-red-500/15 px-3 py-1.5 text-xs font-semibold text-red-200 transition hover:bg-red-500/25"
+                    >
+                      Descartar
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="py-5 text-center text-xs text-slate-500">
+                  Slot vazio
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

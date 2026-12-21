@@ -1,0 +1,239 @@
+import {
+  CATALOGO_ITENS,
+  contarItemNaMochila,
+  type EstadoInventario,
+  type TipoBlocoConstrucao,
+} from '../jogo/inventarioLogica';
+import type { ModoConstrucao } from '../render/construcao';
+import { IconeItem } from './IconeItem';
+
+const LABEL_MODO_CONSTRUCAO: Record<ModoConstrucao, string> = {
+  parede: 'Parede',
+  plano: 'Plano',
+  escada: 'Escada',
+};
+
+interface BarraAcoesProps {
+  inventario: EstadoInventario;
+  modoConstrucao: boolean;
+  infoConstrucao: {
+    ativo: boolean;
+    modo: ModoConstrucao;
+    ancorado: boolean;
+    altura: number;
+    comprimento: number;
+    custo: number;
+  };
+  onAlternarArma: () => void;
+  onSelecionarConsumivel: (idx: 0 | 1 | 2 | 3) => void;
+  onSelecionarConstrucao: (idx: 0 | 1 | 2 | 3, tipo: TipoBlocoConstrucao) => void;
+}
+
+export function BarraAcoes({
+  inventario,
+  modoConstrucao,
+  infoConstrucao,
+  onAlternarArma,
+  onSelecionarConsumivel,
+  onSelecionarConstrucao,
+}: BarraAcoesProps) {
+  const tipoConstrucaoAtivo = inventario.construcaoBarra[inventario.construcaoAtivaIdx];
+  const nomeConstrucao = CATALOGO_ITENS[tipoConstrucaoAtivo].nome;
+  const labelModo = LABEL_MODO_CONSTRUCAO[infoConstrucao.modo];
+  const qtdDisponivel =
+    tipoConstrucaoAtivo === 'tijolo_argila'
+      ? contarItemNaMochila(inventario, 'tijolo_argila')
+      : null;
+  const faltaRecurso =
+    qtdDisponivel !== null && infoConstrucao.ancorado && infoConstrucao.custo > qtdDisponivel;
+
+  const textoDim =
+    infoConstrucao.modo === 'plano'
+      ? `${Math.max(1, infoConstrucao.comprimento)}/5 tiles`
+      : infoConstrucao.modo === 'escada'
+        ? `${Math.max(1, infoConstrucao.comprimento)} degraus`
+        : `${infoConstrucao.altura}×${Math.max(1, infoConstrucao.comprimento)}`;
+
+  return (
+    <div className="fixed bottom-4 left-1/2 z-20 flex -translate-x-1/2 flex-col items-center gap-1.5">
+      {modoConstrucao && (
+        <div
+          className={`pointer-events-none rounded-md border bg-[#0e161e]/92 px-3 py-1 text-[11px] font-medium shadow-lg ${
+            faltaRecurso
+              ? 'border-red-400/60 text-red-200'
+              : 'border-[#f4c668]/45 text-[#f4c668]'
+          }`}
+        >
+          {labelModo} · {nomeConstrucao} · {textoDim}
+          {infoConstrucao.ancorado && infoConstrucao.custo > 0 && (
+            <span className={faltaRecurso ? ' font-bold text-red-300' : ' text-emerald-200'}>
+              {' '}
+              · Custo: {infoConstrucao.custo}
+              {qtdDisponivel !== null ? `/${qtdDisponivel}` : ''}
+            </span>
+          )}{' '}
+          <span className="text-slate-300">
+            (V modo · T altura · 3 trocar ·{' '}
+            {infoConstrucao.ancorado ? 'Mover/olhar · Clique confirmar' : 'Clique ancorar'} · C
+            sair)
+          </span>
+        </div>
+      )}
+
+      <div className="flex items-center gap-3 rounded-xl border border-slate-200/15 bg-[#0e161e]/88 px-2.5 py-2 shadow-2xl">
+        {/* Grupo 1: Equipamento A e B (tecla 1) */}
+        <div className="flex items-center gap-1.5" aria-label="Equipamento A e B">
+          {([0, 1] as const).map((idx) => {
+            const itemId = inventario.armasAB[idx];
+            const ativo = !modoConstrucao && inventario.armaAtivaIdx === idx;
+            return (
+              <button
+                key={idx}
+                type="button"
+                onClick={onAlternarArma}
+                title={`Arma ${idx === 0 ? 'A' : 'B'} (Tecla 1)`}
+                className={`relative flex h-12 w-12 items-center justify-center rounded-lg border transition ${
+                  ativo
+                    ? 'border-[#f4c668] bg-[#223142] shadow-[0_0_10px_rgba(244,198,104,0.28)]'
+                    : 'border-white/15 bg-[#0b1219]/85 hover:border-white/30'
+                }`}
+              >
+                {itemId ? (
+                  <>
+                    <IconeItem itemId={itemId} className="h-7 w-7" />
+                    {CATALOGO_ITENS[itemId].durabilidadeMax && (
+                      <div className="absolute inset-x-1 bottom-0.5 h-1 overflow-hidden rounded-full bg-black/75">
+                        <div
+                          className="h-full bg-emerald-400"
+                          style={{
+                            width: `${Math.max(
+                              0,
+                              Math.min(
+                                100,
+                                ((inventario.armasABDur[idx] ??
+                                  CATALOGO_ITENS[itemId].durabilidadeMax!) /
+                                  CATALOGO_ITENS[itemId].durabilidadeMax!) *
+                                  100,
+                              ),
+                            )}%`,
+                          }}
+                        />
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <span className="text-xs font-bold text-slate-500">
+                    {idx === 0 ? 'A' : 'B'}
+                  </span>
+                )}
+                <span className="absolute left-1 top-0.5 text-[9px] font-bold text-slate-300">
+                  {idx === 0 ? 'A' : 'B'}
+                </span>
+                {idx === 0 && (
+                  <span className="absolute bottom-0.5 right-1 text-[8px] font-semibold text-slate-400">
+                    1
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Pequeno vão entre equipamentos e consumíveis */}
+        <div className="h-8 w-px bg-white/15" aria-hidden="true" />
+
+        {/* Grupo 2: 4 slots de consumíveis (tecla 2 alterna, E usa) */}
+        <div className="flex items-center gap-1.5" aria-label="Consumíveis">
+          {([0, 1, 2, 3] as const).map((idx) => {
+            const itemId = inventario.consumiveisBarra[idx];
+            const qtd = contarItemNaMochila(inventario, itemId);
+            const ativo = !modoConstrucao && inventario.consumivelAtivoIdx === idx;
+            return (
+              <button
+                key={idx}
+                type="button"
+                onClick={() => onSelecionarConsumivel(idx)}
+                title={
+                  itemId
+                    ? `${CATALOGO_ITENS[itemId].nome} (Tecla 2 alterna · E usa)`
+                    : 'Slot de consumível vazio (Tecla 2)'
+                }
+                className={`relative flex h-12 w-12 items-center justify-center rounded-lg border transition ${
+                  ativo
+                    ? 'border-emerald-300 bg-[#1a2c2b] shadow-[0_0_10px_rgba(110,231,183,0.22)]'
+                    : 'border-white/15 bg-[#0b1219]/85 hover:border-white/30'
+                }`}
+              >
+                {itemId && qtd > 0 && (
+                  <>
+                    <IconeItem itemId={itemId} className="h-7 w-7" />
+                    <span className="absolute right-1 top-0.5 text-[10px] font-bold text-[#f4c668]">
+                      {qtd}
+                    </span>
+                  </>
+                )}
+                {idx === 0 && (
+                  <span className="absolute bottom-0.5 left-1 text-[8px] font-semibold text-slate-400">
+                    2
+                  </span>
+                )}
+                {ativo && (
+                  <span className="absolute bottom-0.5 right-1 text-[8px] font-bold text-emerald-300">
+                    E
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Pequeno vão entre consumíveis e construção */}
+        <div className="h-8 w-px bg-white/15" aria-hidden="true" />
+
+        {/* Grupo 3: 4 slots de construção (tecla C ativa modo, tecla 3 troca, T altura) */}
+        <div className="flex items-center gap-1.5" aria-label="Construção">
+          {([0, 1, 2, 3] as const).map((idx) => {
+            const tipo = inventario.construcaoBarra[idx];
+            const ativo = modoConstrucao && inventario.construcaoAtivaIdx === idx;
+            const qtdTijolo =
+              tipo === 'tijolo_argila' ? contarItemNaMochila(inventario, 'tijolo_argila') : null;
+            return (
+              <button
+                key={idx}
+                type="button"
+                onClick={() => onSelecionarConstrucao(idx, tipo)}
+                title={`${CATALOGO_ITENS[tipo].nome} (C ativa · 3 troca · T altura)`}
+                className={`relative flex h-12 w-12 items-center justify-center rounded-lg border transition ${
+                  ativo
+                    ? 'border-[#f4c668] bg-[#2a2217] shadow-[0_0_10px_rgba(244,198,104,0.3)]'
+                    : 'border-white/15 bg-[#0b1219]/85 hover:border-white/30'
+                }`}
+              >
+                <IconeItem itemId={tipo} className="h-7 w-7" />
+                {qtdTijolo !== null && (
+                  <span
+                    className={`absolute right-1 top-0.5 text-[10px] font-bold ${
+                      qtdTijolo > 0 ? 'text-[#f4c668]' : 'text-slate-500'
+                    }`}
+                  >
+                    {qtdTijolo}
+                  </span>
+                )}
+                {idx === 0 && (
+                  <span className="absolute bottom-0.5 left-1 text-[8px] font-semibold text-slate-400">
+                    C
+                  </span>
+                )}
+                {ativo && (
+                  <span className="absolute bottom-0.5 right-1 text-[8px] font-bold text-[#f4c668]">
+                    3
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}

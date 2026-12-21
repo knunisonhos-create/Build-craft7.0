@@ -1,0 +1,980 @@
+/**
+ * Gerenciador de criaturas hexagonais, IA, ciclo dia/noite, combate e proteção da aldeia.
+ *
+ * - Usa cache compartilhado de texturas/materiais por espécie.
+ * - Analisa o bioma sob cada ponto candidato (mapa inicial ou streaming infinito).
+ * - Filtra monstros noturnos e diurnos automaticamente conforme a hora do dia.
+ * - Espalha bastante pombos (pousados e voando) e mantém monstros raros realmente raros.
+ * - Guardas da aldeia perseguem e derrotam monstros hostis próximos aos aldeões.
+ */
+
+import * as THREE from 'three';
+import { LISTA_BIOMAS } from '../dados/biomas';
+import {
+  CATALOGO_CRIATURAS,
+  obterCandidatasParaBioma,
+  type DefinicaoCriatura,
+  type TipoCriatura,
+} from './criaturas/catalogo';
+import {
+  criarCacheMateriaisEspecie,
+  descartarGeometriasCriatura,
+  type CacheMateriaisEspecie,
+  type InstanciaCriaturaHex,
+  type ModoAnimacaoCriatura,
+} from './criaturas/helpersHex';
+import type { VilaHexagonal } from './vila';
+
+export interface InfoAmostraMundoCriatura {
+  altura: number;
+  ehAgua: boolean;
+  biomaId: string;
+}
+
+export interface ContextoAtualizacaoCriaturas {
+  dt: number;
+  tempo: number;
+  hora: number;
+  jogadorX: number;
+  jogadorY: number;
+  jogadorZ: number;
+  jogadorMorto: boolean;
+  modoAtivo: boolean;
+  isSoftwareGl: boolean;
+  usarSombras: boolean;
+  vila: VilaHexagonal;
+  acampamento?: { ativo: boolean; centroX: number; centroZ: number };
+  amostrarMundo: (sx: number, sz: number) => InfoAmostraMundoCriatura | null;
+  resolverColisao?: (
+    x: number,
+    z: number,
+    footY: number,
+    altura: number,
+    raio: number,
+  ) => [number, number];
+  onDanoJogador: (dano: number, fonte: string) => void;
+}
+
+interface EntidadeAtiva {
+  uid: number;
+  def: DefinicaoCriatura;
+  inst: InstanciaCriaturaHex;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  vida: number;
+  ehAldeia: boolean;
+  faseAnim: number;
+  modoAnim: ModoAnimacaoCriatura;
+  alvoX: number;
+  alvoZ: number;
+  tempoDecisao: number;
+  cooldownAtaque: number;
+  tempoAtaqueAnim: number;
+  tempoVoo: number;
+  voando: boolean;
+  alturaVoo: number;
+  anguloVoo: number;
+  raioVoo: number;
+  knockX: number;
+  knockZ: number;
+  danoFlash: number;
+  ySoloCache: number;
+  ultSoloX: number;
+  ultSoloZ: number;
+  ultSecoX: number;
+  ultSecoZ: number;
+  raioCorpo: number;
+  alturaCorpo: number;
+}
+
+function calcularRaioCorpo(def: DefinicaoCriatura): number {
+  let base = 0.44;
+  if (def.id === 'pombo' || def.id === 'galinha') base = 0.28;
+  else if (def.id === 'aldeao' || def.id === 'aldea' || def.id === 'guarda' || def.id === 'esqueleto') base = 0.45;
+  else if (def.id === 'lobisomem_quad' || def.id === 'crocodilo') base = 0.54;
+  return Math.max(0.28, Math.min(0.85, base * Math.max(0.85, def.escala * 0.92)));
+}
+
+const RAIO_SPAWN_MIN = 20;
+const RAIO_SPAWN_MAX = 48;
+const RAIO_DESPAWN = 64;
+const RAIO_MIN_HOSTIL_JOGADOR = 30;
+const RAIO_SEGURO_ACAMPAMENTO = 24;
+const RAIO_SEGURO_VILA = 20;
+const MAX_HOSTIS_REGIAO = 1;
+const CHANCE_PERMITIR_HOSTIL = 0.16;
+const DIST_ANIM_COMPLETA_SQ = 34 * 34;
+const COOLDOWN_DANO_JOGADOR = 0.85;
+
+function normalizarAngulo(a: number): number {
+  let r = a;
+  while (r > Math.PI) r -= Math.PI * 2;
+  while (r < -Math.PI) r += Math.PI * 2;
+  return r;
+}
+
+function aproximarAngulo(atual: number, alvo: number, passo: number): number {
+  const diff = normalizarAngulo(alvo - atual);
+  if (Math.abs(diff) <= passo) return alvo;
+  return atual + Math.sign(diff) * passo;
+}
+
+export class GerenciadorCriaturas {
+  readonly grupo = new THREE.Group();
+  private readonly entidades: EntidadeAtiva[] = [];
+  private readonly cachesPorEspecie = new Map<TipoCriatura, CacheMateriaisEspecie>();
+  private proximoUid = 1;
+  private acumuladorSpawn = 0;
+  private cooldownSpawnHostil = 18;
+  private cooldownGlobalDano = 0;
+  private aldeiaPopulada = false;
+  private frameCount = 0;
+  private filaAldeia: Array<{ tipo: TipoCriatura; x: number; z: number; raio: number; ang: number }> = [];
+
+  private obterCache(tipo: TipoCriatura): CacheMateriaisEspecie {
+    let c = this.cachesPorEspecie.get(tipo);
+    if (!c) {
+      c = criarCacheMateriaisEspecie();
+      this.cachesPorEspecie.set(tipo, c);
+    }
+    return c;
+  }
+
+  limpar(): void {
+    for (const e of this.entidades) {
+      this.grupo.remove(e.inst.root);
+      descartarGeometriasCriatura(e.inst.root);
+    }
+    this.entidades.length = 0;
+    this.filaAldeia.length = 0;
+    this.aldeiaPopulada = false;
+    this.cooldownGlobalDano = 0;
+    this.acumuladorSpawn = 0;
+    this.cooldownSpawnHostil = 18;
+  }
+
+  private criarEntidade(
+    tipo: TipoCriatura,
+    x: number,
+    z: number,
+    yBase: number,
+    ehAldeia: boolean,
+    usarSombras: boolean,
+  ): EntidadeAtiva {
+    const def = CATALOGO_CRIATURAS[tipo];
+    const cache = this.obterCache(tipo);
+    const inst = def.criarModelo(cache, usarSombras);
+    inst.root.scale.setScalar(def.escala);
+    const voandoInicial = Boolean(def.voa && (tipo === 'harpia' || Math.random() < 0.65));
+    const alturaVoo = def.voa
+      ? (def.alturaVooMin ?? 2.5) + Math.random() * ((def.alturaVooMax ?? 6.5) - (def.alturaVooMin ?? 2.5))
+      : 0;
+    const y = voandoInicial ? yBase + alturaVoo : yBase;
+    const yaw = Math.random() * Math.PI * 2;
+    inst.root.position.set(x, y, z);
+    inst.root.rotation.y = yaw;
+    this.grupo.add(inst.root);
+
+    const entidade: EntidadeAtiva = {
+      uid: this.proximoUid++,
+      def,
+      inst,
+      x,
+      y,
+      z,
+      yaw,
+      vida: def.vida,
+      ehAldeia,
+      faseAnim: Math.random() * 100,
+      modoAnim: voandoInicial ? 'fly' : 'idle',
+      alvoX: x,
+      alvoZ: z,
+      tempoDecisao: 0.4 + Math.random() * 3.0,
+      cooldownAtaque: 0,
+      tempoAtaqueAnim: 0,
+      tempoVoo: 3 + Math.random() * 7,
+      voando: voandoInicial,
+      alturaVoo,
+      anguloVoo: Math.random() * Math.PI * 2,
+      raioVoo: 6 + Math.random() * 9,
+      knockX: 0,
+      knockZ: 0,
+      danoFlash: 0,
+      ySoloCache: yBase,
+      ultSoloX: x,
+      ultSoloZ: z,
+      ultSecoX: x,
+      ultSecoZ: z,
+      raioCorpo: calcularRaioCorpo(def),
+      alturaCorpo: def.id === 'pombo' || def.id === 'galinha' ? 0.85 : 1.72,
+    };
+    this.entidades.push(entidade);
+    return entidade;
+  }
+
+  private removerEntidade(idx: number): void {
+    const e = this.entidades[idx];
+    this.grupo.remove(e.inst.root);
+    descartarGeometriasCriatura(e.inst.root);
+    this.entidades.splice(idx, 1);
+  }
+
+  private contarPorTipo(tipo: TipoCriatura): number {
+    let n = 0;
+    for (const e of this.entidades) {
+      if (e.def.id === tipo) n++;
+    }
+    return n;
+  }
+
+  popularAldeia(
+    vila: VilaHexagonal,
+    _amostrarMundo: (sx: number, sz: number) => InfoAmostraMundoCriatura | null,
+    _usarSombras: boolean,
+  ): void {
+    if (!vila.ativa || this.aldeiaPopulada) return;
+    this.aldeiaPopulada = true;
+
+    const aldeoes: TipoCriatura[] = ['aldeao', 'aldea', 'aldeao', 'aldea', 'aldeao', 'aldea'];
+    const numGuardas = 4;
+
+    this.filaAldeia.length = 0;
+    for (let i = 0; i < aldeoes.length; i++) {
+      const tipo = aldeoes[i];
+      const ang = (i / aldeoes.length) * Math.PI * 2 + 0.25;
+      const raio = 4.2 + (i % 2) * 1.9;
+      const x = vila.centroX + Math.cos(ang) * raio;
+      const z = vila.centroZ + Math.sin(ang) * raio;
+      this.filaAldeia.push({ tipo, x, z, raio, ang });
+    }
+    // Posiciona os 4 guardas na parte de fora da vila (nas 4 entradas, raio 14.4)
+    for (let i = 0; i < numGuardas; i++) {
+      const ang = (i / numGuardas) * Math.PI * 2;
+      const raio = 14.4;
+      const x = vila.centroX + Math.cos(ang) * raio;
+      const z = vila.centroZ + Math.sin(ang) * raio;
+      this.filaAldeia.push({ tipo: 'guarda', x, z, raio, ang });
+    }
+    for (let i = 0; i < 4; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const px = vila.centroX + Math.cos(ang) * (2.5 + Math.random() * 5.5);
+      const pz = vila.centroZ + Math.sin(ang) * (2.5 + Math.random() * 5.5);
+      this.filaAldeia.push({ tipo: i < 2 ? 'pombo' : 'galinha', x: px, z: pz, raio: 4.5, ang });
+    }
+  }
+
+  prePopularArredores(ctx: ContextoAtualizacaoCriaturas): void {
+    const qtdInicial = ctx.isSoftwareGl ? 2 : 3;
+    for (let i = 0; i < qtdInicial; i++) {
+      this.tentarSpawnAleatorio(ctx, 14, 38, false);
+    }
+  }
+
+  private tentarSpawnAleatorio(
+    ctx: ContextoAtualizacaoCriaturas,
+    rMin = RAIO_SPAWN_MIN,
+    rMax = RAIO_SPAWN_MAX,
+    permitirHostis = true,
+  ): boolean {
+    const ehNoite = ctx.hora < 5.5 || ctx.hora >= 18.5;
+
+    let hostisAtivos = 0;
+    for (let i = 0; i < this.entidades.length; i++) {
+      if (this.entidades[i].def.comportamento === 'hostil') hostisAtivos++;
+    }
+    const podeSortearHostil =
+      permitirHostis &&
+      hostisAtivos < MAX_HOSTIS_REGIAO &&
+      this.cooldownSpawnHostil <= 0 &&
+      Math.random() < CHANCE_PERMITIR_HOSTIL;
+
+    for (let tentativa = 0; tentativa < 6; tentativa++) {
+      const ang = Math.random() * Math.PI * 2;
+      const dist = rMin + Math.random() * (rMax - rMin);
+      const sx = ctx.jogadorX + Math.cos(ang) * dist;
+      const sz = ctx.jogadorZ + Math.sin(ang) * dist;
+
+      const amostra = ctx.amostrarMundo(sx, sz);
+      if (!amostra) continue;
+      if (amostra.ehAgua) {
+        // Permite apenas pombo sobrevoando água
+        if (Math.random() < 0.35 && this.contarPorTipo('pombo') < CATALOGO_CRIATURAS.pombo.maxAtivos) {
+          const pombo = this.criarEntidade('pombo', sx, sz, amostra.altura, false, ctx.usarSombras);
+          pombo.voando = true;
+          pombo.y = amostra.altura + pombo.alturaVoo;
+          return true;
+        }
+        continue;
+      }
+
+      // Evita nascer monstro perto da vila ou do acampamento inicial
+      const dvX = sx - ctx.vila.centroX;
+      const dvZ = sz - ctx.vila.centroZ;
+      const pertoVila = ctx.vila.ativa && dvX * dvX + dvZ * dvZ < RAIO_SEGURO_VILA * RAIO_SEGURO_VILA;
+      const ac = ctx.acampamento;
+      const pertoAcampamento =
+        Boolean(ac?.ativo) &&
+        (sx - ac!.centroX) * (sx - ac!.centroX) + (sz - ac!.centroZ) * (sz - ac!.centroZ) <
+          RAIO_SEGURO_ACAMPAMENTO * RAIO_SEGURO_ACAMPAMENTO;
+      const bloquearHostis =
+        !podeSortearHostil ||
+        pertoVila ||
+        pertoAcampamento ||
+        dist < RAIO_MIN_HOSTIL_JOGADOR;
+
+      const candidatasBase = obterCandidatasParaBioma(amostra.biomaId, ehNoite);
+      const candidatas: DefinicaoCriatura[] = [];
+      let pesoTotal = 0;
+      for (let i = 0; i < candidatasBase.length; i++) {
+        const c = candidatasBase[i];
+        if (c.comportamento === 'hostil' && bloquearHostis) continue;
+        if (this.contarPorTipo(c.id) >= c.maxAtivos) continue;
+        candidatas.push(c);
+        pesoTotal += c.pesoSpawn;
+      }
+      if (candidatas.length === 0) continue;
+
+      let sorteio = Math.random() * pesoTotal;
+      let escolhida = candidatas[0];
+      for (let i = 0; i < candidatas.length; i++) {
+        const c = candidatas[i];
+        sorteio -= c.pesoSpawn;
+        if (sorteio <= 0) {
+          escolhida = c;
+          break;
+        }
+      }
+
+      if (escolhida.comportamento === 'hostil') {
+        this.cooldownSpawnHostil = 28 + Math.random() * 24;
+      }
+
+      this.criarEntidade(escolhida.id, sx, sz, amostra.altura, false, ctx.usarSombras);
+      return true;
+    }
+    return false;
+  }
+
+  atualizar(ctx: ContextoAtualizacaoCriaturas): void {
+    if (!ctx.modoAtivo) return;
+
+    const dt = Math.min(0.08, ctx.dt);
+    const ehNoite = ctx.hora < 5.5 || ctx.hora >= 18.5;
+    if (this.cooldownGlobalDano > 0) this.cooldownGlobalDano -= dt;
+    if (this.cooldownSpawnHostil > 0) this.cooldownSpawnHostil -= dt;
+
+    if (ctx.vila.ativa && !this.aldeiaPopulada) {
+      this.popularAldeia(ctx.vila, ctx.amostrarMundo, ctx.usarSombras);
+    }
+
+    // Instancia moradores da aldeia aos poucos (1 por frame) para evitar picos no WebGL
+    if (this.filaAldeia.length > 0) {
+      const item = this.filaAldeia.shift()!;
+      const ehMorador = item.tipo === 'aldeao' || item.tipo === 'aldea' || item.tipo === 'guarda';
+      const defItem = CATALOGO_CRIATURAS[item.tipo];
+      const raioItem = calcularRaioCorpo(defItem);
+
+      let spawnX = item.x;
+      let spawnZ = item.z;
+      let info = ctx.amostrarMundo(spawnX, spawnZ);
+      // Resolve colisão contra casas/poço/pedras e evita nascer sobre lagos
+      if (ctx.resolverColisao && info) {
+        [spawnX, spawnZ] = ctx.resolverColisao(spawnX, spawnZ, info.altura, 1.7, raioItem);
+        info = ctx.amostrarMundo(spawnX, spawnZ);
+      }
+      if (!defItem.voa && (!info || info.ehAgua)) {
+        for (let k = 0; k < 12; k++) {
+          const angT = (k / 12) * Math.PI * 2;
+          const rT = 1.2 + (k % 3) * 1.1;
+          let cx = item.x + Math.cos(angT) * rT;
+          let cz = item.z + Math.sin(angT) * rT;
+          let amT = ctx.amostrarMundo(cx, cz);
+          if (!amT || amT.ehAgua) continue;
+          if (ctx.resolverColisao) {
+            [cx, cz] = ctx.resolverColisao(cx, cz, amT.altura, 1.7, raioItem);
+            amT = ctx.amostrarMundo(cx, cz);
+          }
+          if (amT && !amT.ehAgua) {
+            spawnX = cx;
+            spawnZ = cz;
+            info = amT;
+            break;
+          }
+        }
+      }
+
+      if (info && (defItem.voa || !info.ehAgua)) {
+        const ent = this.criarEntidade(item.tipo, spawnX, spawnZ, info.altura, ehMorador, ctx.usarSombras);
+        if (ehMorador) {
+          ent.alvoX = ctx.vila.centroX + Math.cos(item.ang + 1.0) * item.raio;
+          ent.alvoZ = ctx.vila.centroZ + Math.sin(item.ang + 1.0) * item.raio;
+        }
+      }
+    }
+
+    this.frameCount++;
+
+    // Spawner contínuo conforme bioma atual e ciclo dia/noite
+    const maxTotal = ctx.isSoftwareGl ? 10 : 16;
+    this.acumuladorSpawn += dt;
+    if (this.filaAldeia.length === 0 && this.acumuladorSpawn >= (ctx.isSoftwareGl ? 2.8 : 2.2)) {
+      this.acumuladorSpawn = 0;
+      let naoAldeia = 0;
+      for (let i = 0; i < this.entidades.length; i++) {
+        if (!this.entidades[i].ehAldeia) naoAldeia++;
+      }
+      if (naoAldeia < maxTotal) {
+        this.tentarSpawnAleatorio(ctx);
+      }
+    }
+
+    const rDespawnSq = RAIO_DESPAWN * RAIO_DESPAWN;
+
+    for (let i = this.entidades.length - 1; i >= 0; i--) {
+      const e = this.entidades[i];
+
+      // Morte
+      if (e.vida <= 0) {
+        if (e.def.comportamento === 'hostil') {
+          this.cooldownSpawnHostil = Math.max(this.cooldownSpawnHostil, 32 + Math.random() * 26);
+        }
+        this.removerEntidade(i);
+        continue;
+      }
+
+      // Remove criaturas não-aldeia muito distantes ou fora do horário permitido
+      if (!e.ehAldeia) {
+        const dxJ = e.x - ctx.jogadorX;
+        const dzJ = e.z - ctx.jogadorZ;
+        if (dxJ * dxJ + dzJ * dzJ > rDespawnSq) {
+          this.removerEntidade(i);
+          continue;
+        }
+        const foraHorario =
+          (e.def.horario === 'noite' && !ehNoite) ||
+          (e.def.horario === 'dia' && ehNoite && e.def.comportamento === 'hostil');
+        if (foraHorario && dxJ * dxJ + dzJ * dzJ > 16 * 16) {
+          this.removerEntidade(i);
+          continue;
+        }
+      }
+
+      // Decrementa timers
+      if (e.cooldownAtaque > 0) e.cooldownAtaque -= dt;
+      if (e.tempoAtaqueAnim > 0) e.tempoAtaqueAnim -= dt;
+      if (e.danoFlash > 0) e.danoFlash -= dt;
+
+      // Knockback suave (respeitando água, paredes e objetos sólidos)
+      if (Math.abs(e.knockX) > 0.05 || Math.abs(e.knockZ) > 0.05) {
+        let knx = e.x + e.knockX * dt;
+        let knz = e.z + e.knockZ * dt;
+        if (ctx.resolverColisao) {
+          [knx, knz] = ctx.resolverColisao(knx, knz, e.ySoloCache, e.alturaCorpo, e.raioCorpo);
+        }
+        const amK = ctx.amostrarMundo(knx, knz);
+        const bloqueouAgua = !e.def.voa && e.def.id !== 'crocodilo' && (!amK || amK.ehAgua);
+        if (!bloqueouAgua) {
+          e.x = knx;
+          e.z = knz;
+        } else {
+          e.knockX = 0;
+          e.knockZ = 0;
+        }
+        const damp = Math.exp(-8 * dt);
+        e.knockX *= damp;
+        e.knockZ *= damp;
+      }
+
+      // IA por comportamento
+      if (e.def.voa) {
+        this.atualizarVoador(e, ctx, dt);
+      } else if (e.def.comportamento === 'guarda') {
+        this.atualizarGuarda(e, ctx, dt);
+      } else if (e.def.comportamento === 'aldeao') {
+        this.atualizarAldeao(e, ctx, dt);
+      } else if (e.def.comportamento === 'hostil') {
+        this.atualizarHostil(e, ctx, dt);
+      } else {
+        this.atualizarPassivo(e, ctx, dt);
+      }
+    }
+
+    // Separação física entre entidades terrestres (não atravessam umas às outras nem o jogador)
+    this.separarEntidades(ctx);
+
+    // Alinha altura exata ao terreno, impede flutuar sobre lagos e atualiza matrizes/animações
+    for (let i = 0; i < this.entidades.length; i++) {
+      const e = this.entidades[i];
+      const ehTerrestre = !e.def.voa || !e.voando;
+
+      const dsX = e.x - e.ultSoloX;
+      const dsZ = e.z - e.ultSoloZ;
+      if (dsX * dsX + dsZ * dsZ > 0.0016) {
+        const amostra = ctx.amostrarMundo(e.x, e.z);
+        if (amostra) {
+          if (ehTerrestre && amostra.ehAgua && e.def.id !== 'crocodilo') {
+            // Reverte para a última posição seca válida para nunca caminhar/flutuar sobre lagos
+            e.x = e.ultSecoX;
+            e.z = e.ultSecoZ;
+            e.tempoDecisao = 0.15;
+          } else {
+            e.ySoloCache = amostra.altura;
+            if (!amostra.ehAgua) {
+              e.ultSecoX = e.x;
+              e.ultSecoZ = e.z;
+            }
+          }
+        }
+        e.ultSoloX = e.x;
+        e.ultSoloZ = e.z;
+      }
+
+      const ySolo = e.ySoloCache;
+      if (e.def.voa && e.voando) {
+        const alvoY = Math.max(ySolo + 1.1, e.y);
+        e.y += (alvoY - e.y) * Math.min(1, dt * 3);
+      } else {
+        // Desce rápido para não flutuar em descidas; sobe suavemente em degraus/rampas
+        const kY = e.y > ySolo ? Math.min(1, dt * 24) : Math.min(1, dt * 15);
+        e.y += (ySolo - e.y) * kY;
+        if (Math.abs(e.y - ySolo) < 0.012) e.y = ySolo;
+      }
+
+      e.inst.root.position.set(e.x, e.y, e.z);
+      e.inst.root.rotation.y = e.yaw;
+
+      const djx = e.x - ctx.jogadorX;
+      const djz = e.z - ctx.jogadorZ;
+      const dSq = djx * djx + djz * djz;
+      if (dSq <= DIST_ANIM_COMPLETA_SQ) {
+        const divisor = dSq < 18 * 18 ? 1 : dSq < 28 * 28 ? 2 : 4;
+        if (divisor === 1 || (this.frameCount + e.uid) % divisor === 0) {
+          const modoFinal: ModoAnimacaoCriatura =
+            e.tempoAtaqueAnim > 0 && !e.def.voa ? 'atk' : e.modoAnim;
+          e.inst.atualizar(ctx.tempo + e.faseAnim, modoFinal);
+        }
+      }
+    }
+  }
+
+  /** Impede que NPCs, animais e monstros atravessem uns aos outros ou invadam o jogador. */
+  private separarEntidades(ctx: ContextoAtualizacaoCriaturas): void {
+    const n = this.entidades.length;
+    for (let i = 0; i < n; i++) {
+      const a = this.entidades[i];
+      if (a.def.voa && a.voando) continue;
+
+      for (let j = i + 1; j < n; j++) {
+        const b = this.entidades[j];
+        if (b.def.voa && b.voando) continue;
+
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        const somaR = a.raioCorpo + b.raioCorpo;
+        const dSq = dx * dx + dz * dz;
+        if (dSq >= somaR * somaR) continue;
+
+        const d = Math.sqrt(dSq);
+        const nx = d > 0.0001 ? dx / d : Math.cos((a.uid * 2.1 + b.uid) % (Math.PI * 2));
+        const nz = d > 0.0001 ? dz / d : Math.sin((a.uid * 2.1 + b.uid) % (Math.PI * 2));
+        const empurrao = (somaR - d) * 0.52;
+
+        let ax = a.x - nx * empurrao;
+        let az = a.z - nz * empurrao;
+        let bx = b.x + nx * empurrao;
+        let bz = b.z + nz * empurrao;
+
+        if (ctx.resolverColisao) {
+          [ax, az] = ctx.resolverColisao(ax, az, a.ySoloCache, a.alturaCorpo, a.raioCorpo);
+          [bx, bz] = ctx.resolverColisao(bx, bz, b.ySoloCache, b.alturaCorpo, b.raioCorpo);
+        }
+        const amA = ctx.amostrarMundo(ax, az);
+        if (amA && (a.def.id === 'crocodilo' || !amA.ehAgua)) {
+          a.x = ax;
+          a.z = az;
+        }
+        const amB = ctx.amostrarMundo(bx, bz);
+        if (amB && (b.def.id === 'crocodilo' || !amB.ehAgua)) {
+          b.x = bx;
+          b.z = bz;
+        }
+      }
+
+      // Evita que a criatura atravesse o corpo do jogador
+      if (!ctx.jogadorMorto) {
+        const dxJ = a.x - ctx.jogadorX;
+        const dzJ = a.z - ctx.jogadorZ;
+        const somaRJ = a.raioCorpo + 0.42;
+        const dJSq = dxJ * dxJ + dzJ * dzJ;
+        if (dJSq < somaRJ * somaRJ && Math.abs(ctx.jogadorY - a.y) < 1.8) {
+          const dJ = Math.sqrt(dJSq);
+          const nxJ = dJ > 0.0001 ? dxJ / dJ : 1;
+          const nzJ = dJ > 0.0001 ? dzJ / dJ : 0;
+          let ax = ctx.jogadorX + nxJ * somaRJ;
+          let az = ctx.jogadorZ + nzJ * somaRJ;
+          if (ctx.resolverColisao) {
+            [ax, az] = ctx.resolverColisao(ax, az, a.ySoloCache, a.alturaCorpo, a.raioCorpo);
+          }
+          const amA = ctx.amostrarMundo(ax, az);
+          if (amA && (a.def.id === 'crocodilo' || !amA.ehAgua)) {
+            a.x = ax;
+            a.z = az;
+          }
+        }
+      }
+    }
+  }
+
+  private moverEmDirecao(
+    e: EntidadeAtiva,
+    tx: number,
+    tz: number,
+    vel: number,
+    dt: number,
+    ctx: ContextoAtualizacaoCriaturas,
+    evitarAgua = true,
+  ): number {
+    const dx = tx - e.x;
+    const dz = tz - e.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 0.08) return 0;
+
+    const dirX = dx / dist;
+    const dirZ = dz / dist;
+    const passo = Math.min(dist, vel * dt);
+    const prevX = e.x;
+    const prevZ = e.z;
+    let nx = prevX + dirX * passo;
+    let nz = prevZ + dirZ * passo;
+
+    if (ctx.resolverColisao) {
+      [nx, nz] = ctx.resolverColisao(nx, nz, e.ySoloCache, e.alturaCorpo, e.raioCorpo);
+    }
+
+    if (evitarAgua) {
+      const am = ctx.amostrarMundo(nx, nz);
+      const amMargem = ctx.amostrarMundo(nx + dirX * e.raioCorpo * 0.85, nz + dirZ * e.raioCorpo * 0.85);
+      if (e.def.id !== 'crocodilo' && (!am || am.ehAgua || (amMargem && amMargem.ehAgua))) {
+        e.tempoDecisao = 0.2;
+        return dist;
+      }
+      if (am && Math.abs(am.altura - e.ySoloCache) > 1.35) {
+        e.tempoDecisao = 0.2;
+        return dist;
+      }
+    }
+
+    const moveu = Math.hypot(nx - prevX, nz - prevZ);
+    e.x = nx;
+    e.z = nz;
+    if (moveu < passo * 0.35 && !e.def.voa) {
+      // Obstáculo sólido bloqueando (pedra/árvore/parede/casa) — força nova rota
+      e.tempoDecisao = Math.min(e.tempoDecisao, 0.25);
+    }
+    e.yaw = aproximarAngulo(e.yaw, Math.atan2(dirX, dirZ), dt * 6.5);
+    return dist;
+  }
+
+  private atualizarVoador(e: EntidadeAtiva, ctx: ContextoAtualizacaoCriaturas, dt: number): void {
+    if (e.def.id === 'pombo') {
+      e.tempoVoo -= dt;
+      if (e.tempoVoo <= 0) {
+        e.voando = !e.voando;
+        e.tempoVoo = e.voando ? 5 + Math.random() * 8 : 3 + Math.random() * 6;
+      }
+      // Decola se o jogador chegar muito perto
+      const dJ = Math.hypot(e.x - ctx.jogadorX, e.z - ctx.jogadorZ);
+      if (!e.voando && dJ < 4.5) {
+        e.voando = true;
+        e.tempoVoo = 6 + Math.random() * 5;
+      }
+      if (e.voando) {
+        e.anguloVoo += dt * 0.55;
+        const cx = ctx.vila.ativa && dJ > 28 ? ctx.vila.centroX : e.alvoX;
+        const cz = ctx.vila.ativa && dJ > 28 ? ctx.vila.centroZ : e.alvoZ;
+        const tx = cx + Math.cos(e.anguloVoo) * e.raioVoo;
+        const tz = cz + Math.sin(e.anguloVoo) * e.raioVoo;
+        this.moverEmDirecao(e, tx, tz, e.def.velocidadePerseguicao, dt, ctx, false);
+        const am = ctx.amostrarMundo(e.x, e.z);
+        const solo = am ? am.altura : 0;
+        e.y += (solo + e.alturaVoo - e.y) * Math.min(1, dt * 1.8);
+        e.modoAnim = 'fly';
+      } else {
+        e.modoAnim = 'idle';
+      }
+      return;
+    }
+
+    // Harpia (hostil voadora que mergulha sobre o jogador!)
+    const dJ = Math.hypot(e.x - ctx.jogadorX, e.z - ctx.jogadorZ);
+    if (!ctx.jogadorMorto && dJ < e.def.raioDeteccao) {
+      const tx = ctx.jogadorX;
+      const tz = ctx.jogadorZ;
+      this.moverEmDirecao(e, tx, tz, e.def.velocidadePerseguicao, dt, ctx, false);
+      const alvoY = dJ < 4.5 ? ctx.jogadorY + 1.0 : ctx.jogadorY + 3.4;
+      e.y += (alvoY - e.y) * Math.min(1, dt * 2.5);
+      e.modoAnim = dJ < 6.0 ? 'swoop' : 'fly';
+
+      if (dJ <= e.def.raioAtaque && e.cooldownAtaque <= 0 && this.cooldownGlobalDano <= 0) {
+        e.cooldownAtaque = e.def.cooldownAtaque;
+        e.tempoAtaqueAnim = 0.65;
+        e.modoAnim = 'atk';
+        this.cooldownGlobalDano = COOLDOWN_DANO_JOGADOR;
+        ctx.onDanoJogador(e.def.dano, e.def.nome);
+      }
+    } else {
+      e.anguloVoo += dt * 0.48;
+      const tx = e.alvoX + Math.cos(e.anguloVoo) * 10;
+      const tz = e.alvoZ + Math.sin(e.anguloVoo) * 10;
+      this.moverEmDirecao(e, tx, tz, e.def.velocidade, dt, ctx, false);
+      const am = ctx.amostrarMundo(e.x, e.z);
+      const solo = am ? am.altura : 0;
+      e.y += (solo + e.alturaVoo - e.y) * Math.min(1, dt * 1.5);
+      e.modoAnim = 'fly';
+    }
+  }
+
+  private atualizarPassivo(e: EntidadeAtiva, ctx: ContextoAtualizacaoCriaturas, dt: number): void {
+    const dxJ = e.x - ctx.jogadorX;
+    const dzJ = e.z - ctx.jogadorZ;
+    const distJ = Math.hypot(dxJ, dzJ);
+
+    // Foge se o jogador chegar muito perto
+    if (distJ < e.def.raioDeteccao * 0.72 && distJ > 0.1) {
+      const fugX = e.x + (dxJ / distJ) * 8;
+      const fugZ = e.z + (dzJ / distJ) * 8;
+      this.moverEmDirecao(e, fugX, fugZ, e.def.velocidadePerseguicao, dt, ctx);
+      e.modoAnim = 'walk';
+      return;
+    }
+
+    e.tempoDecisao -= dt;
+    const dAlvo = Math.hypot(e.alvoX - e.x, e.alvoZ - e.z);
+    if (e.tempoDecisao <= 0) {
+      if (Math.random() < 0.45) {
+        e.alvoX = e.x;
+        e.alvoZ = e.z;
+        e.tempoDecisao = 2.2 + Math.random() * 3.5;
+      } else {
+        const ang = Math.random() * Math.PI * 2;
+        const r = 4 + Math.random() * 8;
+        e.alvoX = e.x + Math.cos(ang) * r;
+        e.alvoZ = e.z + Math.sin(ang) * r;
+        e.tempoDecisao = 3.2 + Math.random() * 3.0;
+      }
+    }
+
+    if (dAlvo > 0.45) {
+      this.moverEmDirecao(e, e.alvoX, e.alvoZ, e.def.velocidade, dt, ctx);
+      e.modoAnim = 'walk';
+    } else {
+      e.modoAnim = 'idle';
+    }
+  }
+
+  private atualizarAldeao(e: EntidadeAtiva, ctx: ContextoAtualizacaoCriaturas, dt: number): void {
+    // Se houver monstro muito perto, corre em direção à praça central da vila
+    let ameaca: EntidadeAtiva | null = null;
+    let menorDSq = 9.0 * 9.0;
+    for (let i = 0; i < this.entidades.length; i++) {
+      const o = this.entidades[i];
+      if (o.def.comportamento !== 'hostil') continue;
+      const dx = o.x - e.x;
+      const dz = o.z - e.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < menorDSq) {
+        menorDSq = dSq;
+        ameaca = o;
+      }
+    }
+    if (ameaca) {
+      const fx = e.x + (e.x - ameaca.x) * 2;
+      const fz = e.z + (e.z - ameaca.z) * 2;
+      this.moverEmDirecao(e, fx, fz, e.def.velocidadePerseguicao, dt, ctx);
+      e.modoAnim = 'walk';
+      return;
+    }
+
+    e.tempoDecisao -= dt;
+    const dAlvo = Math.hypot(e.alvoX - e.x, e.alvoZ - e.z);
+    if (e.tempoDecisao <= 0) {
+      const pts = ctx.vila.pontosPatrulha;
+      if (pts.length > 0 && Math.random() < 0.72) {
+        const pt = pts[Math.floor(Math.random() * pts.length)];
+        e.alvoX = pt.x + (Math.random() - 0.5) * 3.0;
+        e.alvoZ = pt.z + (Math.random() - 0.5) * 3.0;
+      } else {
+        const ang = Math.random() * Math.PI * 2;
+        e.alvoX = ctx.vila.centroX + Math.cos(ang) * (2.5 + Math.random() * 5.0);
+        e.alvoZ = ctx.vila.centroZ + Math.sin(ang) * (2.5 + Math.random() * 5.0);
+      }
+      e.tempoDecisao = 3.0 + Math.random() * 4.0;
+    }
+
+    if (dAlvo > 0.45) {
+      this.moverEmDirecao(e, e.alvoX, e.alvoZ, e.def.velocidade, dt, ctx);
+      e.modoAnim = 'walk';
+    } else {
+      e.modoAnim = 'idle';
+    }
+  }
+
+  private atualizarGuarda(e: EntidadeAtiva, ctx: ContextoAtualizacaoCriaturas, dt: number): void {
+    // Intercepta qualquer monstro hostil se aproximando do guarda ou da vila
+    let alvoMonstro: EntidadeAtiva | null = null;
+    let menorDistSq = Infinity;
+    const raioDetSq = e.def.raioDeteccao * e.def.raioDeteccao;
+    for (let i = 0; i < this.entidades.length; i++) {
+      const o = this.entidades[i];
+      if (o.def.comportamento !== 'hostil' || o.def.voa) continue;
+      const dgx = o.x - e.x;
+      const dgz = o.z - e.z;
+      const distGuardaSq = dgx * dgx + dgz * dgz;
+      const dvx = o.x - ctx.vila.centroX;
+      const dvz = o.z - ctx.vila.centroZ;
+      const distVilaSq = dvx * dvx + dvz * dvz;
+      if (distGuardaSq <= raioDetSq || distVilaSq <= 24 * 24) {
+        if (distGuardaSq < menorDistSq) {
+          menorDistSq = distGuardaSq;
+          alvoMonstro = o;
+        }
+      }
+    }
+
+    if (alvoMonstro) {
+      const d = this.moverEmDirecao(e, alvoMonstro.x, alvoMonstro.z, e.def.velocidadePerseguicao, dt, ctx);
+      e.modoAnim = 'walk';
+      if (d <= e.def.raioAtaque && e.cooldownAtaque <= 0) {
+        e.cooldownAtaque = e.def.cooldownAtaque;
+        e.tempoAtaqueAnim = 0.55;
+        alvoMonstro.vida -= e.def.dano;
+        const kx = alvoMonstro.x - e.x;
+        const kz = alvoMonstro.z - e.z;
+        const kn = Math.hypot(kx, kz) || 1;
+        alvoMonstro.knockX = (kx / kn) * 5.5;
+        alvoMonstro.knockZ = (kz / kn) * 5.5;
+        alvoMonstro.danoFlash = 0.25;
+      }
+      return;
+    }
+
+    // Se por acaso entrou demais na vila, volta para a parte de fora
+    const distVilaAtual = Math.hypot(e.x - ctx.vila.centroX, e.z - ctx.vila.centroZ);
+    if (distVilaAtual < 13.0) {
+      const dx = e.x - ctx.vila.centroX;
+      const dz = e.z - ctx.vila.centroZ;
+      const n = Math.hypot(dx, dz) || 1;
+      e.alvoX = ctx.vila.centroX + (dx / n) * 14.4;
+      e.alvoZ = ctx.vila.centroZ + (dz / n) * 14.4;
+      this.moverEmDirecao(e, e.alvoX, e.alvoZ, e.def.velocidade, dt, ctx);
+      e.modoAnim = 'walk';
+      return;
+    }
+
+    // Patrulha apenas o anel externo fora da cerca da vila
+    e.tempoDecisao -= dt;
+    const dAlvo = Math.hypot(e.alvoX - e.x, e.alvoZ - e.z);
+    if (e.tempoDecisao <= 0 || dAlvo < 0.6) {
+      const pts = ctx.vila.pontosPatrulhaExternos;
+      if (pts.length > 0) {
+        const pt = pts[Math.floor(Math.random() * pts.length)];
+        e.alvoX = pt.x + (Math.random() - 0.5) * 1.4;
+        e.alvoZ = pt.z + (Math.random() - 0.5) * 1.4;
+      } else {
+        const ang = Math.random() * Math.PI * 2;
+        e.alvoX = ctx.vila.centroX + Math.cos(ang) * 14.4;
+        e.alvoZ = ctx.vila.centroZ + Math.sin(ang) * 14.4;
+      }
+      e.tempoDecisao = 4.5 + Math.random() * 4.0;
+    }
+
+    if (dAlvo > 0.45) {
+      this.moverEmDirecao(e, e.alvoX, e.alvoZ, e.def.velocidade, dt, ctx);
+      e.modoAnim = 'walk';
+    } else {
+      // Quando parado no posto, vira-se para fora vigiando a aproximação de monstros
+      const angFora = Math.atan2(e.x - ctx.vila.centroX, e.z - ctx.vila.centroZ);
+      e.yaw = aproximarAngulo(e.yaw, angFora, dt * 2.5);
+      e.modoAnim = 'idle';
+    }
+  }
+
+  private atualizarHostil(e: EntidadeAtiva, ctx: ContextoAtualizacaoCriaturas, dt: number): void {
+    const distJog = ctx.jogadorMorto
+      ? Infinity
+      : Math.hypot(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+
+    if (distJog <= e.def.raioDeteccao) {
+      // Persegue o jogador
+      this.moverEmDirecao(e, ctx.jogadorX, ctx.jogadorZ, e.def.velocidadePerseguicao, dt, ctx);
+      e.modoAnim =
+        e.def.id === 'lobisomem_quad' && distJog > 5.0 ? 'run' : 'walk';
+
+      if (distJog <= e.def.raioAtaque && e.cooldownAtaque <= 0) {
+        e.cooldownAtaque = e.def.cooldownAtaque;
+        e.tempoAtaqueAnim = 0.62;
+        if (this.cooldownGlobalDano <= 0 && Math.abs(ctx.jogadorY - e.y) < 3.2) {
+          this.cooldownGlobalDano = COOLDOWN_DANO_JOGADOR;
+          ctx.onDanoJogador(e.def.dano, e.def.nome);
+        }
+      }
+      return;
+    }
+
+    // Se um guarda estiver muito próximo, enfrenta o guarda
+    let guardaAlvo: EntidadeAtiva | null = null;
+    let menorDSq = 9.0 * 9.0;
+    for (let i = 0; i < this.entidades.length; i++) {
+      const o = this.entidades[i];
+      if (o.def.comportamento !== 'guarda') continue;
+      const dx = o.x - e.x;
+      const dz = o.z - e.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < menorDSq) {
+        menorDSq = dSq;
+        guardaAlvo = o;
+      }
+    }
+    if (guardaAlvo) {
+      this.moverEmDirecao(e, guardaAlvo.x, guardaAlvo.z, e.def.velocidadePerseguicao, dt, ctx);
+      e.modoAnim = 'walk';
+      if (menorDSq <= e.def.raioAtaque * e.def.raioAtaque && e.cooldownAtaque <= 0) {
+        e.cooldownAtaque = e.def.cooldownAtaque;
+        e.tempoAtaqueAnim = 0.55;
+      }
+      return;
+    }
+
+    // Patrulha local
+    e.tempoDecisao -= dt;
+    const dAlvo = Math.hypot(e.alvoX - e.x, e.alvoZ - e.z);
+    if (e.tempoDecisao <= 0) {
+      const ang = Math.random() * Math.PI * 2;
+      const r = 5 + Math.random() * 9;
+      e.alvoX = e.x + Math.cos(ang) * r;
+      e.alvoZ = e.z + Math.sin(ang) * r;
+      e.tempoDecisao = 3.0 + Math.random() * 4.0;
+    }
+
+    if (dAlvo > 0.5) {
+      this.moverEmDirecao(e, e.alvoX, e.alvoZ, e.def.velocidade, dt, ctx);
+      e.modoAnim = 'walk';
+    } else {
+      e.modoAnim = 'idle';
+    }
+  }
+
+  dispose(): void {
+    this.limpar();
+    for (const c of this.cachesPorEspecie.values()) {
+      c.dispor();
+    }
+    this.cachesPorEspecie.clear();
+  }
+}
+
+export function resolverIdBiomaPorIndice(indice: number): string {
+  return LISTA_BIOMAS[indice]?.id ?? 'planicie';
+}
