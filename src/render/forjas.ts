@@ -78,6 +78,11 @@ export class GerenciadorForjas {
     roughness: 0.85,
     flatShading: true,
   });
+  private readonly matPedraCulinaria = new THREE.MeshStandardMaterial({ color: 0x7d756c, roughness: 0.95, flatShading: true });
+  private readonly matFerroCulinaria = new THREE.MeshStandardMaterial({ color: 0x3c3f45, roughness: 0.5, metalness: 0.6, flatShading: true });
+  private readonly matSopaRoxa = new THREE.MeshStandardMaterial({ color: 0x8a3fd0, roughness: 0.4, flatShading: true });
+  private readonly matCogumelo = new THREE.MeshStandardMaterial({ color: 0xd9684f, roughness: 0.8, flatShading: true });
+  private readonly matTabuaCorte = new THREE.MeshStandardMaterial({ color: 0xd2a56a, roughness: 0.85, flatShading: true });
   private readonly matHitbox = new THREE.MeshBasicMaterial({ visible: false });
 
   adicionarForja(
@@ -172,6 +177,106 @@ export class GerenciadorForjas {
         grupo,
         alvos,
         chama: chamaVazia,
+        fumacas: [],
+        geometrias: geos,
+      };
+      this.forjas.set(id, inst);
+      return inst;
+    }
+
+    if (tipo === 'bancada_culinaria') {
+      const caixa = (w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number) => {
+        const g = new THREE.BoxGeometry(w, h, d);
+        geos.push(g);
+        const m = new THREE.Mesh(g, mat);
+        m.position.set(x, y, z);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        grupo.add(marcar(m));
+        return m;
+      };
+      // Tampo da bancada de cozinha
+      caixa(1.62, 0.12, 0.92, this.matMadeira, 0, 0.86, 0);
+      // Armário inferior
+      caixa(1.44, 0.76, 0.76, this.matMadeiraEscura, 0, 0.40, 0);
+      // Portas do armário com puxadores
+      caixa(0.62, 0.58, 0.04, this.matMadeira, -0.36, 0.40, 0.39);
+      caixa(0.62, 0.58, 0.04, this.matMadeira, 0.36, 0.40, 0.39);
+      caixa(0.06, 0.12, 0.04, this.matFerroCulinaria, -0.10, 0.42, 0.42);
+      caixa(0.06, 0.12, 0.04, this.matFerroCulinaria, 0.10, 0.42, 0.42);
+      // Fogão a lenha de pedra no lado esquerdo
+      caixa(0.58, 0.22, 0.62, this.matPedraCulinaria, -0.46, 1.03, 0);
+      caixa(0.34, 0.12, 0.04, this.matEscuro, -0.46, 1.0, 0.31);
+      const gChama = new THREE.ConeGeometry(0.09, 0.16, 5);
+      geos.push(gChama);
+      const chama = new THREE.Mesh(gChama, this.matFogoCobre);
+      chama.position.set(-0.46, 1.0, 0.30);
+      grupo.add(chama);
+      // Panela sobre o fogão com sopa roxa
+      const gPanela = new THREE.CylinderGeometry(0.2, 0.17, 0.22, 8);
+      geos.push(gPanela);
+      const panela = new THREE.Mesh(gPanela, this.matFerroCulinaria);
+      panela.position.set(-0.46, 1.25, 0);
+      panela.castShadow = true;
+      grupo.add(marcar(panela));
+      const gSopa = new THREE.CylinderGeometry(0.17, 0.17, 0.03, 8);
+      geos.push(gSopa);
+      const sopa = new THREE.Mesh(gSopa, this.matSopaRoxa);
+      sopa.position.set(-0.46, 1.36, 0);
+      grupo.add(marcar(sopa));
+      caixa(0.26, 0.04, 0.04, this.matMadeiraEscura, -0.22, 1.3, 0.02);
+      // Tábua de corte, faca, cogumelos e amoras sobre o tampo
+      caixa(0.56, 0.04, 0.46, this.matTabuaCorte, 0.42, 0.94, 0.04);
+      caixa(0.30, 0.02, 0.06, this.matFerroCulinaria, 0.46, 0.97, -0.10);
+      const gCog = new THREE.SphereGeometry(0.07, 6, 4);
+      geos.push(gCog);
+      for (const [cx, cz, cor] of [[0.30, 0.12, this.matCogumelo], [0.44, 0.18, this.matCogumelo]] as Array<[number, number, THREE.Material]>) {
+        const c = new THREE.Mesh(gCog, cor);
+        c.position.set(cx, 0.99, cz);
+        grupo.add(marcar(c));
+      }
+      const gAmora = new THREE.SphereGeometry(0.045, 6, 4);
+      geos.push(gAmora);
+      for (const [ax, az] of [[0.56, 0.14], [0.62, 0.08], [0.52, 0.06]]) {
+        const a = new THREE.Mesh(gAmora, this.matSopaRoxa);
+        a.position.set(ax, 0.985, az);
+        grupo.add(marcar(a));
+      }
+      // Tigela de madeira
+      const gTigela = new THREE.CylinderGeometry(0.13, 0.08, 0.1, 8);
+      geos.push(gTigela);
+      const tigela = new THREE.Mesh(gTigela, this.matMadeira);
+      tigela.position.set(0.02, 0.97, 0.18);
+      grupo.add(marcar(tigela));
+      // Prateleira traseira com potes
+      caixa(1.2, 0.05, 0.22, this.matMadeiraEscura, 0, 1.62, -0.40);
+      caixa(0.07, 0.7, 0.07, this.matMadeiraEscura, -0.56, 1.27, -0.42);
+      caixa(0.07, 0.7, 0.07, this.matMadeiraEscura, 0.56, 1.27, -0.42);
+      const gPote = new THREE.CylinderGeometry(0.07, 0.06, 0.16, 6);
+      geos.push(gPote);
+      for (const [px, mat] of [[-0.34, this.matCogumelo], [0.0, this.matSopaRoxa], [0.34, this.matTabuaCorte]] as Array<[number, THREE.Material]>) {
+        const pote = new THREE.Mesh(gPote, mat);
+        pote.position.set(px, 1.725, -0.40);
+        grupo.add(marcar(pote));
+      }
+
+      const gHit = new THREE.BoxGeometry(1.8, 1.9, 1.15);
+      geos.push(gHit);
+      const mHit = new THREE.Mesh(gHit, this.matHitbox);
+      mHit.position.y = 0.95;
+      grupo.add(marcar(mHit));
+
+      this.grupo.add(grupo);
+      const inst: InstanciaForja3D = {
+        id,
+        tipo,
+        x,
+        y,
+        z,
+        yaw,
+        grupo,
+        alvos,
+        chama,
         fumacas: [],
         geometrias: geos,
       };

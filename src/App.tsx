@@ -73,6 +73,17 @@ import { comprarItemLoja, ehNoiteVila, venderItemLoja } from './jogo/iaVilaLogic
 import { MenuForja, type EstadoForjaDados } from './ui/MenuForja';
 import { MenuForno, type EstadoFornoDados } from './ui/MenuForno';
 import { fabricarNaForja, type ReceitaForja, type TipoForja } from './jogo/recursosForjasLogica';
+import {
+  ativarBuffSopaRoxa,
+  avancarBuffSopaRoxa,
+  buffSopaRoxaAtivo,
+  desequiparConsumivel,
+  equiparConsumivelDaMochila,
+  formatarTempoBuff,
+  BUFF_SOPA_ROXA_INATIVO,
+  type EstadoBuffSopaRoxa,
+} from './jogo/culinariaLogica';
+import { IconeItem } from './ui/IconeItem';
 import { MenuInventario } from './ui/MenuInventario';
 import {
   aplicarSonoSobrevivencia,
@@ -213,6 +224,18 @@ export default function App() {
   const [bauAberto, setBauAberto] = useState(false);
   const [lojaVilaAberto, setLojaVilaAberto] = useState(false);
   const [inventarioAberto, setInventarioAberto] = useState(false);
+  const [buffSopaRoxa, setBuffSopaRoxa] = useState<EstadoBuffSopaRoxa>(BUFF_SOPA_ROXA_INATIVO);
+  const buffSopaAtivo = buffSopaRoxaAtivo(buffSopaRoxa);
+  useEffect(() => {
+    engineRef.current?.definirBuffSopaRoxa(buffSopaAtivo);
+  }, [buffSopaAtivo, sessao3DAtiva]);
+  useEffect(() => {
+    if (!buffSopaAtivo || tela !== 'jogando') return;
+    const id = window.setInterval(() => {
+      setBuffSopaRoxa((b) => avancarBuffSopaRoxa(b, 0.25));
+    }, 250);
+    return () => window.clearInterval(id);
+  }, [buffSopaAtivo, tela]);
   const [mapaExpandidoAberto, setMapaExpandidoAberto] = useState(false);
   const [celulasExploradas, setCelulasExploradas] = useState<Set<string>>(() => new Set());
   const [marcadoresMapa, setMarcadoresMapa] = useState<MarcadorMapa[]>([]);
@@ -1221,6 +1244,11 @@ export default function App() {
     if (res.def.energiaRestaura) {
       engineRef.current?.adicionarEnergia(res.def.energiaRestaura);
     }
+    if (itemId === 'sopa_cogumelo_roxa') {
+      setBuffSopaRoxa(ativarBuffSopaRoxa());
+      engineRef.current?.definirBuffSopaRoxa(true);
+      mostrarAvisoHud('Sopa de Cogumelo Roxa: -50% de energia em trabalhos de madeira e pedra por 5:00');
+    }
     const cura = res.def.vidaRestaura ?? 0;
     if (cura > 0) {
       setVida((atual) => {
@@ -1930,6 +1958,16 @@ export default function App() {
             )}
           </div>
 
+          {buffSopaAtivo && (
+            <div
+              className="pointer-events-none fixed left-4 top-20 z-30 flex items-center gap-1.5 rounded-lg border border-purple-300/45 bg-[#1a1026]/88 px-2 py-1 text-xs font-semibold text-purple-100 shadow-lg"
+              title="Sopa de Cogumelo Roxa: -50% de energia em trabalhos de madeira e pedra"
+            >
+              <IconeItem itemId="sopa_cogumelo_roxa" className="h-6 w-6" />
+              <span className="tabular-nums">{formatarTempoBuff(buffSopaRoxa.restanteSeg)}</span>
+            </div>
+          )}
+
           <BarraVida estado={vida} />
           <BarraEnergia
             energia={energiaFP}
@@ -1972,7 +2010,14 @@ export default function App() {
                       : ''
                   }`}
                 {alvoMira.tipo === 'forja' &&
-                  `Clique esquerdo: Abrir ${alvoMira.forjaTipo === 'forja_ferro' ? 'Forja de Ferro' : 'Forja de Cobre'}`}
+                  `Clique esquerdo: Abrir ${alvoMira.forjaTipo === 'forja_ferro'
+                      ? 'Forja de Ferro'
+                      : alvoMira.forjaTipo === 'mesa_artesanato'
+                        ? 'Mesa de Artesanato'
+                        : alvoMira.forjaTipo === 'bancada_culinaria'
+                          ? 'Bancada Culinária'
+                          : 'Forja de Cobre'
+                  }`}
                 {alvoMira.tipo === 'nodo_coleta' &&
                   `${alvoMira.nome} (${alvoMira.vida}/${alvoMira.vidaMax}) · ${alvoMira.dica}`}
                 {alvoMira.tipo === 'bau' && 'Clique esquerdo: Abrir baú'}
@@ -2048,6 +2093,29 @@ export default function App() {
               onCriarItem={handleCriarItem}
               onColocarFornoSlot={handleColocarFornoSlot}
               onColocarForjaSlot={handleColocarForjaSlot}
+              onEquiparConsumivelSlot={(slotIdx) => {
+                const res = equiparConsumivelDaMochila(inventarioRef.current, slotIdx);
+                if (!res.ok) {
+                  tocarSfxUi('denied');
+                  return;
+                }
+                tocarSfxUi('equip');
+                inventarioRef.current = res.inv;
+                setInventario(res.inv);
+                const ci = res.slot ?? 0;
+                const idEq = res.inv.consumiveisBarra[ci];
+                const nome = idEq ? CATALOGO_ITENS[idEq].nome : 'Consumível';
+                mostrarAvisoHud(
+                  res.jaEquipado
+                    ? nome + ' já está no slot de consumível ' + (ci + 1)
+                    : nome + ' equipado no slot de consumível ' + (ci + 1) +
+                        (res.substituiu ? ' (substituiu ' + CATALOGO_ITENS[res.substituiu].nome + ')' : ''),
+                );
+              }}
+              onDesequiparConsumivel={(ci) => {
+                tocarSfxUi('equip');
+                setInventario((prev) => desequiparConsumivel(prev, ci));
+              }}
             />
           )}
 

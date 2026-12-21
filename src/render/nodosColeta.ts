@@ -40,6 +40,9 @@ function criarIdNodo(tipo: TipoProp, x: number, z: number): string {
 }
 
 function dimensoesHitboxNodo(tipo: TipoProp, escala: number): { raio: number; altura: number } {
+  if (tipo === 'cogumelo') {
+    return { raio: 0.55 * escala, altura: 0.6 * escala };
+  }
   if (tipo === 'arbusto' || tipo === 'arbusto_frutas' || tipo === 'arbusto_espinhos') {
     return { raio: 0.72 * escala, altura: 0.95 * escala };
   }
@@ -235,6 +238,16 @@ export class GerenciadorNodosColeta {
       return { esgotou: true, nodo };
     }
     return { esgotou: false, nodo };
+  }
+
+  /** Nodos ativos (não esgotados) de um tipo — usado para dano de espinhos ao atravessar. */
+  listarNodosAtivosPorTipo(tipo: TipoProp): Array<{ x: number; y: number; z: number; raio: number }> {
+    const out: Array<{ x: number; y: number; z: number; raio: number }> = [];
+    for (const nodo of this.porId.values()) {
+      if (nodo.esgotado || nodo.tipo !== tipo) continue;
+      out.push({ x: nodo.x, y: nodo.y, z: nodo.z, raio: nodo.raio });
+    }
+    return out;
   }
 
   /** Verifica se alguma moita atingiu o tempo de reaparecimento. */

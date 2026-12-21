@@ -46,6 +46,11 @@ import { GerenciadorFornos } from './forno';
 import { GerenciadorForjas } from './forjas';
 import { GerenciadorNodosColeta } from './nodosColeta';
 import {
+  avaliarPassagemArbustoEspinhos,
+  classificarTrabalhoNodo,
+  custoEnergiaComBuffSopaRoxa,
+} from '../jogo/culinariaLogica';
+import {
   avaliarColetaNodo,
   calcularDropsColetaNodo,
   obterInfoNodoColeta,
@@ -517,6 +522,9 @@ export class EngineIlha {
   private readonly nodosColeta = new GerenciadorNodosColeta();
   private readonly armaFP: ArmaPrimeiraPessoa;
   private armaEquipadaAtual: TipoItemId | null = null;
+  /** Buff da Sopa de Cogumelo Roxa ativo (metade da energia em trabalhos de madeira/pedra). */
+  private buffSopaRoxaAtivo = false;
+  private ultimoDanoEspinhosMs = -1e9;
   private ultimoAlvoMiraChave = 'nenhum';
   private ultimoCheckMiraMs = 0;
   private ultimaPosFPArmaX = NaN;
@@ -1459,6 +1467,32 @@ export class EngineIlha {
     ];
   }
 
+  /** Liga/desliga o buff da Sopa de Cogumelo Roxa. */
+  definirBuffSopaRoxa(ativo: boolean): void {
+    this.buffSopaRoxaAtivo = ativo;
+  }
+
+  /** Atravessar um arbusto com espinhos causa dano (com intervalo entre danos). */
+  private verificarEspinhosAoAtravessar(agoraMs: number): void {
+    const espinhos = this.nodosColeta.listarNodosAtivosPorTipo('arbusto_espinhos');
+    if (espinhos.length === 0) return;
+    const px = this.cameraFP.posicao.x;
+    const py = this.cameraFP.posicao.y;
+    const pz = this.cameraFP.posicao.z;
+    for (const e of espinhos) {
+      if (Math.abs(py - e.y) > 2.2) continue;
+      const d = Math.hypot(px - e.x, pz - e.z);
+      const res = avaliarPassagemArbustoEspinhos(d, Math.max(0.45, e.raio * 0.8), agoraMs, this.ultimoDanoEspinhosMs);
+      if (res.dano > 0) {
+        this.ultimoDanoEspinhosMs = res.ultimoDanoMs;
+        this.callbacks.onDanoJogador?.(res.dano, 'Arbusto com espinhos');
+        this.projeteis.emitirImpacto(px, py - 0.8, pz, 0x8a3fd0, 5);
+        return;
+      }
+      if (d <= Math.max(0.45, e.raio * 0.8)) return;
+    }
+  }
+
   colocarForjaNaFrente(forjaId: string, tipo: TipoForja): { x: number; y: number; z: number; yaw: number } | null {
     if (!this.modoJogo || !this.mapaAtual) return null;
     this.cameraFP.obterFrenteHorizontal(this.frenteFPTemp);
@@ -1771,7 +1805,12 @@ export class EngineIlha {
         if (aval.aviso) this.callbacks.onAvisoColeta?.(aval.aviso);
         return true;
       }
-      if (!this.cameraFP.consumirEnergia(paramsArma.custoEnergia)) {
+      const custoNodo = custoEnergiaComBuffSopaRoxa(
+        paramsArma.custoEnergia,
+        this.buffSopaRoxaAtivo,
+        classificarTrabalhoNodo(alvoNodo.tipo),
+      );
+      if (!this.cameraFP.consumirEnergia(custoNodo)) {
         this.callbacks.onAvisoColeta?.('Sem energia! Coma ou descanse para agir.');
         return true;
       }
@@ -2778,6 +2817,9 @@ export class EngineIlha {
     this.fornos.atualizar(this.tempoAcumulado, animar);
     if (animar) this.forjas.atualizar(this.tempoAcumulado);
     this.nodosColeta.atualizarRespawns(this.horaTotalJogo);
+    if (emFP && modoNormal) {
+      this.verificarEspinhosAoAtravessar(agora);
+    }
     if (emFP) {
       this.atualizarAlvoMira(agora);
     }

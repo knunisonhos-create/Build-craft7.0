@@ -687,9 +687,13 @@ function criarBibliotecaModelos(): Record<TipoProp, ModeloProp> {
         prepararPeca(cone6, '#c7b88b', [-0.34, 0.50, 0.22], [0.5, 1.1, 0.7], [0.06, 0.28, 0.06], 0.95),
         prepararPeca(cone6, '#c7b88b', [0.12, 0.62, -0.32], [-0.7, 0.4, -0.2], [0.06, 0.28, 0.06], 0.95),
         prepararPeca(cone6, '#c7b88b', [-0.18, 0.58, -0.28], [-0.6, -0.5, 0.6], [0.06, 0.28, 0.06], 0.95),
-        // Bagas rubras medicinais
-        prepararPeca(ico0, '#d93848', [0.18, 0.46, 0.34], [0, 0, 0], [0.075, 0.075, 0.075], 0.98),
-        prepararPeca(ico0, '#d93848', [-0.22, 0.42, 0.28], [0, 0, 0], [0.070, 0.070, 0.070], 0.98),
+        // Amoras roxas (frutas silvestres) penduradas na moita de espinhos
+        prepararPeca(ico0, '#6f2fa8', [0.18, 0.46, 0.34], [0, 0, 0], [0.085, 0.10, 0.085], 0.98),
+        prepararPeca(ico0, '#8a3fd0', [-0.22, 0.42, 0.28], [0, 0, 0], [0.080, 0.095, 0.080], 0.98),
+        prepararPeca(ico0, '#9b52e0', [0.26, 0.40, -0.22], [0, 0, 0], [0.075, 0.09, 0.075], 0.98),
+        prepararPeca(ico0, '#7d36bd', [-0.10, 0.56, 0.30], [0, 0, 0], [0.075, 0.09, 0.075], 0.98),
+        prepararPeca(ico0, '#b77af0', [0.02, 0.50, -0.34], [0, 0, 0], [0.070, 0.085, 0.070], 0.98),
+        prepararPeca(ico0, '#8a3fd0', [-0.30, 0.36, -0.06], [0, 0, 0], [0.070, 0.085, 0.070], 0.98),
       ]),
     },
   };

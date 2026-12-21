@@ -17,7 +17,7 @@ import {
   type TipoItemId,
 } from './inventarioLogica';
 
-export type TipoForja = 'forja_cobre' | 'forja_ferro' | 'mesa_artesanato';
+export type TipoForja = 'forja_cobre' | 'forja_ferro' | 'mesa_artesanato' | 'bancada_culinaria';
 
 export interface ReceitaForja {
   id: string;
@@ -37,7 +37,7 @@ export interface DropColeta {
 
 export interface InfoNodoColeta {
   nome: string;
-  categoria: 'arvore' | 'arvore_nobre' | 'rocha' | 'carvao' | 'cobre' | 'ferro' | 'prata' | 'ouro' | 'moita' | 'moita_espinhos';
+  categoria: 'arvore' | 'arvore_nobre' | 'rocha' | 'carvao' | 'cobre' | 'ferro' | 'prata' | 'ouro' | 'moita' | 'moita_espinhos' | 'cogumelo';
   ferramentaEsperada: TipoFerramentaColeta | 'qualquer' | 'foice';
   tierMinimo: 0 | 1 | 2;
   vidaMaxima: number;
@@ -134,7 +134,7 @@ export function jogadorPossuiMartelo(inv: EstadoInventario): boolean {
 
 /** Regra estrita: apenas moitas e arbustos (incluindo espinhosos) podem reaparecer. */
 export function nodoReaparece(tipo: TipoProp | 'graveto' | 'pedregulho'): boolean {
-  return tipo === 'arbusto' || tipo === 'arbusto_frutas' || tipo === 'arbusto_espinhos';
+  return tipo === 'arbusto' || tipo === 'arbusto_frutas' || tipo === 'arbusto_espinhos' || tipo === 'cogumelo';
 }
 
 /**
@@ -275,6 +275,17 @@ export function obterInfoNodoColeta(tipo: TipoProp): InfoNodoColeta | null {
       dica: 'Use uma foice para colher sem sofrer dano',
     };
   }
+  if (tipo === 'cogumelo') {
+    return {
+      nome: 'Cogumelos',
+      categoria: 'cogumelo',
+      ferramentaEsperada: 'qualquer',
+      tierMinimo: 0,
+      vidaMaxima: 1,
+      reaparece: true,
+      dica: 'Colha com a mão',
+    };
+  }
   if (MOITAS_NORMAIS.has(tipo)) {
     return {
       nome: tipo === 'arbusto_frutas' ? 'Moita frutífera' : 'Moita',
@@ -359,6 +370,11 @@ export function avaliarColetaNodo(
       multiplicador: f.multiplicador,
       danoAoNodo: calcularDanoMachadoArvore(f.tier, info.categoria === 'arvore_nobre'),
     };
+  }
+
+  // Cogumelos: coletáveis com a mão
+  if (info.categoria === 'cogumelo') {
+    return { permitido: true, danoJogador: 0, multiplicador: 1, danoAoNodo: 1 };
   }
 
   // Rochas e veios minerais exigem picareta ou martelo
@@ -469,8 +485,11 @@ export function calcularDropsColetaNodo(
         { itemId: 'minerio_ouro', quantidade: tierMin >= 3 ? 5 : 2 },
       ];
     }
+    case 'cogumelo':
+      return [{ itemId: 'cogumelo', quantidade: 1 + (sementeAleatoria < 0.35 ? 1 : 0) }];
     case 'moita_espinhos':
       return [
+        { itemId: 'amora_roxa', quantidade: 2 * mult },
         { itemId: 'fibra_grama', quantidade: 2 * mult },
         { itemId: 'erva_medicinal', quantidade: mult },
         { itemId: 'semente', quantidade: mult },
@@ -888,8 +907,27 @@ export const RECEITAS_MESA_ARTESANATO: ReceitaForja[] = [
   },
 ];
 
+/** Receitas da Bancada Culinária. */
+export const RECEITAS_BANCADA_CULINARIA: ReceitaForja[] = [
+  {
+    id: 'culinaria_sopa_cogumelo_roxa',
+    forja: 'bancada_culinaria',
+    categoriaForja: 'forja',
+    resultadoId: 'sopa_cogumelo_roxa',
+    resultadoQtd: 1,
+    ingredientes: [
+      { itemId: 'tigela_madeira', quantidade: 1 },
+      { itemId: 'cogumelo', quantidade: 1 },
+      { itemId: 'amora_roxa', quantidade: 1 },
+    ],
+    requerMartelo: false,
+    nota: 'Reduz em 50% o consumo de energia em trabalhos de madeira e pedra por 5 minutos.',
+  },
+];
+
 export function obterReceitasForja(tipo: TipoForja): ReceitaForja[] {
   if (tipo === 'mesa_artesanato') return RECEITAS_MESA_ARTESANATO;
+  if (tipo === 'bancada_culinaria') return RECEITAS_BANCADA_CULINARIA;
   return tipo === 'forja_cobre' ? RECEITAS_FORJA_COBRE : RECEITAS_FORJA_FERRO;
 }
 

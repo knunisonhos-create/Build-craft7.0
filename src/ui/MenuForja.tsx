@@ -31,7 +31,8 @@ interface MenuForjaProps {
 }
 
 export function MenuForja({ forja, inventario, onForjar, onFechar }: MenuForjaProps) {
-  const ehMesa = forja.tipo === 'mesa_artesanato';
+  const ehCulinaria = forja.tipo === 'bancada_culinaria';
+  const ehMesa = forja.tipo === 'mesa_artesanato' || ehCulinaria;
   const [aba, setAba] = useState<'fundicao' | 'forja'>(ehMesa ? 'forja' : 'fundicao');
   const [mensagem, setMensagem] = useState<{ texto: string; erro: boolean } | null>(null);
 
@@ -58,14 +59,18 @@ export function MenuForja({ forja, inventario, onForjar, onFechar }: MenuForjaPr
             </div>
             <div>
               <h2 className="font-display text-lg font-semibold tracking-wide text-[#f4c668]">
-                {ehMesa
+                {ehCulinaria
+                  ? 'Bancada Culinária'
+                  : ehMesa
                   ? 'Mesa de Artesanato'
                   : ehFerro
                     ? 'Forja de Ferro (Alta Temperatura)'
                     : 'Forja de Cobre (Média Temperatura)'}
               </h2>
               <p className="text-xs text-slate-400">
-                {ehMesa
+                {ehCulinaria
+                  ? 'Prepare sopas e receitas: Sopa de Cogumelo Roxa = tigela de madeira + cogumelo + amora roxa.'
+                  : ehMesa
                   ? 'Fabrique bolsas e mochilas maiores (expandem espaços e carga), flechas, arcos e equipamentos de couro.'
                   : ehFerro
                     ? 'Funde minério de ferro, prata e ouro com carvão e forja equipamentos de ferro (Tier 3).'
@@ -226,7 +231,7 @@ export function MenuForja({ forja, inventario, onForjar, onFechar }: MenuForjaPr
                       : 'cursor-not-allowed border-white/10 bg-white/5 text-slate-500'
                   }`}
                 >
-                  {check.ok ? (aba === 'fundicao' ? 'Fundir agora' : 'Forjar com martelo') : check.motivo}
+                  {check.ok ? (ehCulinaria ? 'Cozinhar' : ehMesa ? 'Fabricar' : aba === 'fundicao' ? 'Fundir agora' : 'Forjar com martelo') : check.motivo}
                 </button>
               </div>
             );

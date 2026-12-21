@@ -387,6 +387,19 @@ export function gerarPropsChunk(
             continue;
           }
 
+          // Cogumelos coletáveis em florestas, taiga, pântano/mangue e terrenos sombreados
+          if ((bIdx === 0 || bIdx === 1 || bIdx === 5 || bIdx === 6 || bIdx === 9 || bIdx === 10 || bIdx === 13) &&
+              ehAncoraCelula(gx, gz, 7, seedNum, 0x2f8c4d17, 0x6b1e93a5)) {
+            const rCog = hash2D(gx * 3 + 29, gz * 7 + 13, seedNum ^ 0x51ac77);
+            if (rCog < 0.30) {
+              const rotC = hash2D(gx + 5, gz + 31, seedNum ^ 0x3c91) * Math.PI * 2;
+              const escC = 0.85 + hash2D(gx + 17, gz + 3, seedNum ^ 0x77d2) * 0.35;
+              const pyC = avaliarAlturaNaSuperficie(auxGeo, 0.5, 0.5) - 0.02;
+              addProp('cogumelo', gx + 0.5, pyC, gz + 0.5, escC, rotC, 1, 1, 1, 0);
+              continue;
+            }
+          }
+
           // Arbustos com espinhos (florestas, planícies, savana e pântano — exigem foice para colher sem dano)
           if ((bIdx === 0 || bIdx === 1 || bIdx === 2 || bIdx === 4 || bIdx === 5) &&
               ehAncoraCelula(gx, gz, 9, seedNum, 0x7c3e11, 0x29b4a5)) {

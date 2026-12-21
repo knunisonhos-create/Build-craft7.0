@@ -26,7 +26,9 @@ interface MenuInventarioProps {
   onDescartarSlot: (slotIdx: number) => void;
   onCriarItem: (receita: ReceitaFabricacao) => { ok: boolean; erro?: string };
   onColocarFornoSlot: (slotIdx: number) => void;
-  onColocarForjaSlot?: (slotIdx: number, tipo: 'forja_cobre' | 'forja_ferro' | 'mesa_artesanato') => void;
+  onColocarForjaSlot?: (slotIdx: number, tipo: 'forja_cobre' | 'forja_ferro' | 'mesa_artesanato' | 'bancada_culinaria') => void;
+  onEquiparConsumivelSlot?: (slotIdx: number) => void;
+  onDesequiparConsumivel?: (idx: 0 | 1 | 2 | 3) => void;
 }
 
 interface SlotEquipProps {
@@ -79,6 +81,8 @@ export function MenuInventario({
   onCriarItem,
   onColocarFornoSlot,
   onColocarForjaSlot,
+  onEquiparConsumivelSlot,
+  onDesequiparConsumivel,
 }: MenuInventarioProps) {
   const [slotSel, setSlotSel] = useState<number>(0);
   const [slotHover, setSlotHover] = useState<number | null>(null);
@@ -206,6 +210,48 @@ export function MenuInventario({
                     itemId={inventario.equipados.mochila}
                     onDesequipar={onDesequipar}
                   />
+                </div>
+              </div>
+
+              {/* 4 slots de consumíveis (botão Equipar em qualquer consumível) */}
+              <div className="mt-3 rounded-lg border border-emerald-300/20 bg-[#0b1219]/80 px-3 py-2">
+                <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-200/80">
+                  Consumíveis (Tecla 2 alterna · E usa)
+                </div>
+                <div className="flex items-center gap-2">
+                  {([0, 1, 2, 3] as const).map((ci) => {
+                    const cid = inventario.consumiveisBarra[ci];
+                    const cdef = cid ? CATALOGO_ITENS[cid] : null;
+                    const cqtd = cid ? contarItemNaMochila(inventario, cid) : 0;
+                    return (
+                      <button
+                        key={ci}
+                        type="button"
+                        onClick={() => {
+                          if (cid && onDesequiparConsumivel) onDesequiparConsumivel(ci);
+                        }}
+                        title={
+                          cdef
+                            ? `${cdef.nome} (clique para tirar do slot)`
+                            : `Slot de consumível ${ci + 1} vazio`
+                        }
+                        className={`relative flex h-11 w-11 items-center justify-center rounded-lg border transition ${
+                          inventario.consumivelAtivoIdx === ci && cdef
+                            ? 'border-emerald-300 bg-[#1a2c2b]'
+                            : 'border-white/15 bg-[#0b1219]/85 hover:border-white/30'
+                        }`}
+                      >
+                        {cdef ? (
+                          <>
+                            <IconeItem itemId={cdef.id} className="h-7 w-7" />
+                            <span className="absolute right-0.5 top-0 text-[9px] font-bold text-[#f4c668]">{cqtd}</span>
+                          </>
+                        ) : (
+                          <span className="text-[9px] text-slate-500">{ci + 1}</span>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             </div>
@@ -500,6 +546,16 @@ export function MenuInventario({
                     </div>
                   )}
                   <div className="mt-1 flex flex-wrap gap-2">
+                    {defAtiva.categoria === 'consumivel' && onEquiparConsumivelSlot && (
+                      <button
+                        type="button"
+                        onClick={() => onEquiparConsumivelSlot(slotSel)}
+                        title="Equipar em um dos 4 slots de consumíveis (Tecla 2 alterna · E usa)"
+                        className="rounded-md border border-emerald-300/50 bg-emerald-500/20 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/30"
+                      >
+                        {inventario.consumiveisBarra.includes(defAtiva.id) ? 'Equipado ✓' : 'Equipar'}
+                      </button>
+                    )}
                     {defAtiva.categoria === 'consumivel' && (
                       <button
                         type="button"
@@ -527,10 +583,10 @@ export function MenuInventario({
                         Colocar forno no chão
                       </button>
                     )}
-                    {(defAtiva.id === 'forja_cobre' || defAtiva.id === 'forja_ferro' || defAtiva.id === 'mesa_artesanato') && onColocarForjaSlot && (
+                    {(defAtiva.id === 'forja_cobre' || defAtiva.id === 'forja_ferro' || defAtiva.id === 'mesa_artesanato' || defAtiva.id === 'bancada_culinaria') && onColocarForjaSlot && (
                       <button
                         type="button"
-                        onClick={() => onColocarForjaSlot(idxDetalhe, defAtiva.id as 'forja_cobre' | 'forja_ferro' | 'mesa_artesanato')}
+                        onClick={() => onColocarForjaSlot(idxDetalhe, defAtiva.id as 'forja_cobre' | 'forja_ferro' | 'mesa_artesanato' | 'bancada_culinaria')}
                         className="rounded-md border border-orange-300/50 bg-orange-500/20 px-3 py-1.5 text-xs font-semibold text-orange-200 transition hover:bg-orange-500/30"
                       >
                         Colocar {defAtiva.nome} no chão

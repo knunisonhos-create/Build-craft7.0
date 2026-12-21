@@ -144,7 +144,13 @@ export type TipoItemId =
   | 'mochila_expedicao'
   | 'flecha'
   | 'moeda'
-  | 'bolsa_mercador_15';
+  | 'bolsa_mercador_15'
+  | 'cogumelo'
+  | 'amora_roxa'
+  | 'tigela_madeira'
+  | 'odre_couro'
+  | 'bancada_culinaria'
+  | 'sopa_cogumelo_roxa';
 
 export type TipoBlocoConstrucao =
   | 'tijolo_argila'
@@ -1300,6 +1306,81 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     slotsBonus: 15,
     cargaBonus: 35,
   },
+  cogumelo: {
+    id: 'cogumelo',
+    nome: 'Cogumelo',
+    categoria: 'consumivel',
+    categoriaEconomia: 'alimento',
+    valorBase: 4,
+    peso: 0.1,
+    maxStack: 20,
+    cor: '#c95c48',
+    descricao: 'Cogumelo silvestre de florestas, pântanos e clareiras sombreadas. Alivia a fome (-8). Ingrediente da Sopa de Cogumelo Roxa.',
+    fomeAlivio: 8,
+    nivelColeta: 1,
+  },
+  amora_roxa: {
+    id: 'amora_roxa',
+    nome: 'Amora roxa',
+    categoria: 'consumivel',
+    categoriaEconomia: 'alimento',
+    valorBase: 5,
+    peso: 0.1,
+    maxStack: 20,
+    cor: '#7b3fbf',
+    descricao: 'Fruta silvestre roxa colhida de arbustos com espinhos usando foice. Alivia a fome (-12) e recupera energia (+6).',
+    fomeAlivio: 12,
+    energiaRestaura: 6,
+  },
+  tigela_madeira: {
+    id: 'tigela_madeira',
+    nome: 'Tigela de madeira',
+    categoria: 'recurso',
+    categoriaEconomia: 'madeira',
+    valorBase: 6,
+    peso: 0.3,
+    maxStack: 20,
+    cor: '#a86b32',
+    descricao: 'Tigela entalhada em madeira. Recipiente para sopas na Bancada Culinária.',
+    material: 'Madeira',
+  },
+  odre_couro: {
+    id: 'odre_couro',
+    nome: 'Odre de couro',
+    categoria: 'recurso',
+    categoriaEconomia: 'couro_fibra',
+    valorBase: 14,
+    peso: 0.4,
+    maxStack: 10,
+    cor: '#8a5a32',
+    descricao: 'Bolsa de couro costurada para carregar líquidos.',
+    material: 'Couro e fibra',
+  },
+  bancada_culinaria: {
+    id: 'bancada_culinaria',
+    nome: 'Bancada Culinária',
+    categoria: 'construcao',
+    categoriaEconomia: 'construcao',
+    valorBase: 36,
+    peso: 5.0,
+    maxStack: 5,
+    cor: '#b87640',
+    descricao: 'Bancada de cozinha com fogão a lenha e panela. Coloque no chão para preparar sopas e receitas culinárias.',
+    material: 'Madeira e pedra',
+  },
+  sopa_cogumelo_roxa: {
+    id: 'sopa_cogumelo_roxa',
+    nome: 'Sopa de Cogumelo Roxa',
+    categoria: 'consumivel',
+    categoriaEconomia: 'alimento',
+    valorBase: 24,
+    peso: 0.5,
+    maxStack: 20,
+    cor: '#8e4fc4',
+    descricao: 'Sopa feita na Bancada Culinária (tigela de madeira + cogumelo + amora roxa). Alivia a fome (-40), recupera energia (+15) e reduz em 50% o consumo de energia em trabalhos de madeira e pedra por 5 minutos.',
+    fomeAlivio: 40,
+    energiaRestaura: 15,
+  },
 };
 
 export function criarSlotEquipamento(itemId: TipoItemId): SlotInventario {
@@ -2034,6 +2115,33 @@ export const RECEITAS_MANUAIS: ReceitaFabricacao[] = [
       { itemId: 'barra_cobre', quantidade: 6 },
     ],
     nota: 'Alto-forno de alta temperatura: funde ferro com carvão e forja itens de ferro (requer martelo).',
+  },
+  {
+    id: 'tigela_madeira',
+    resultadoId: 'tigela_madeira',
+    resultadoQtd: 1,
+    ingredientes: [{ itemId: 'madeira', quantidade: 3 }],
+    nota: 'Recipiente de madeira para preparar sopas na Bancada Culinária.',
+  },
+  {
+    id: 'odre_couro',
+    resultadoId: 'odre_couro',
+    resultadoQtd: 1,
+    ingredientes: [
+      { itemId: 'couro', quantidade: 2 },
+      { itemId: 'fibra_grama', quantidade: 3 },
+    ],
+    nota: 'Bolsa de couro costurada com fibra para carregar líquidos.',
+  },
+  {
+    id: 'bancada_culinaria',
+    resultadoId: 'bancada_culinaria',
+    resultadoQtd: 1,
+    ingredientes: [
+      { itemId: 'madeira', quantidade: 8 },
+      { itemId: 'pedra', quantidade: 6 },
+    ],
+    nota: 'Bancada de cozinha colocável no chão para preparar sopas (ex.: Sopa de Cogumelo Roxa).',
   },
 ];
 
