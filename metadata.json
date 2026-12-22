@@ -1,8 +1,0 @@
-{
-  "name": "Build e craft 6.0",
-  "description": "Gerador procedural determinístico de ilhas isométricas com biomas causais, hidrologia e renderização WebGL em Three.js.",
-  "requestFramePermissions": [],
-  "majorCapabilities": [
-    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
-  ]
-}
