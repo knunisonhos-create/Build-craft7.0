@@ -109,7 +109,7 @@ test('escolherOrientacaoPortaLivre evita direções bloqueadas por blocos/água'
   assert.equal(angPraca, 0);
 });
 
-test('Loja da vila: venda gera moedas, compra entrega Bolsa de 15 slots que amplia a mochila', () => {
+test('Loja da vila: venda gera moedas, compra entrega Bolsa de 15 slots que permite até 15 slots', () => {
   assert.equal(temSpritePixelArt('moeda'), true);
   assert.equal(temSpritePixelArt('bolsa_mercador_15'), true);
   assert.ok(OFERTAS_LOJA_VILA.some((o) => o.itemId === 'bolsa_mercador_15'));
@@ -130,9 +130,9 @@ test('Loja da vila: venda gera moedas, compra entrega Bolsa de 15 slots que ampl
   const idxBolsa = compra.inventario.mochila.findIndex((s) => s?.itemId === 'bolsa_mercador_15');
   assert.ok(idxBolsa >= 0);
 
-  // Equipar a bolsa amplia os slots da mochila em +15
+  // Equipar a bolsa permite até 15 slots no total (não soma +15 aos 10 base)
   const equipado = equiparItemDaMochila(compra.inventario, idxBolsa);
   const cap = calcularCapacidadeMochila(equipado);
-  assert.equal(cap.slotsMax, SLOTS_MOCHILA_PADRAO + 15);
-  assert.equal(equipado.mochila.length, SLOTS_MOCHILA_PADRAO + 15);
+  assert.equal(cap.slotsMax, 15);
+  assert.equal(equipado.mochila.length, 15);
 });

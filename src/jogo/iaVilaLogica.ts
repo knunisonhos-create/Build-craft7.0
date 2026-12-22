@@ -18,6 +18,8 @@ import {
   adicionarItemNaMochila,
   removerItemDaMochila,
   contarItemNaMochila,
+  calcularCapacidadeMochila,
+  jogadorPossuiItem,
   type EstadoInventario,
   type TipoItemId,
 } from './inventarioLogica';
@@ -246,6 +248,16 @@ export function comprarItemLoja(
   const oferta = OFERTAS_LOJA_VILA.find((o) => o.id === ofertaId);
   if (!oferta) {
     return { sucesso: false, inventario: inv, mensagem: 'Oferta não encontrada.' };
+  }
+  if (
+    oferta.itemId === 'bolsa_mercador_15' &&
+    (calcularCapacidadeMochila(inv).slotsMax >= 15 || jogadorPossuiItem(inv, 'bolsa_mercador_15'))
+  ) {
+    return {
+      sucesso: false,
+      inventario: inv,
+      mensagem: 'Você já tem até 15 slots na mochila: a Bolsa da Loja não é necessária.',
+    };
   }
   const moedas = contarMoedas(inv);
   if (moedas < oferta.precoMoedas) {

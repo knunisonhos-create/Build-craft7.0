@@ -270,6 +270,27 @@ const GRID_FORJA = [
 ] as const;
 
 export const SPRITES_PIXEL_ART: Record<TipoItemId, SpritePixelArtDef> = {
+  tocha_improvisada: {
+    grid: [
+      '................',
+      '.......oy.......',
+      '......oyyyo.....',
+      '.....oyfyyyo....',
+      '.....oyffyyo....',
+      '.....owffwwo....',
+      '......owwwo.....',
+      '......occcco....',
+      '......ocfcco....',
+      '......occcco....',
+      '.......obbo.....',
+      '.......obao.....',
+      '.......obao.....',
+      '.......obao.....',
+      '.......oeao.....',
+      '........oo......',
+    ],
+    paleta: { o: OUT, y: '#ffd35a', f: '#f28c28', w: '#d9481c', c: '#4a3426', b: '#965d33', a: '#6b4122', e: '#472a15' },
+  },
   pao: {
     grid: [
       '................',

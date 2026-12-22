@@ -222,8 +222,7 @@ test('mesa de artesanato fabrica bolsas maiores que expandem espaços e carga do
   assert.ok(recBolsa, 'deve existir receita da bolsa de couro na mesa de artesanato');
 
   let inv = criarEstadoInventarioInicial();
-  inv = adicionarItemNaMochila(inv, 'couro', 6).inv;
-  inv = adicionarItemNaMochila(inv, 'fibra_grama', 8).inv;
+  inv = adicionarItemNaMochila(inv, 'couro', 3).inv;
   const fab = fabricarNaForja(inv, recBolsa!);
   assert.equal(fab.ok, true);
 
@@ -231,7 +230,7 @@ test('mesa de artesanato fabrica bolsas maiores que expandem espaços e carga do
   assert.ok(slotBolsa >= 0);
   const invEquipado = equiparItemDaMochila(fab.inv, slotBolsa);
   const attrs = calcularAtributosJogador(invEquipado, criarEstadoVidaInicial());
-  assert.equal(attrs.slotsMax, 22, '10 base + 12 da bolsa de couro');
-  assert.equal(invEquipado.mochila.length, 22);
+  assert.equal(attrs.slotsMax, 15, 'bolsa de couro permite até 15 slots no total');
+  assert.equal(invEquipado.mochila.length, 15);
   assert.equal(attrs.cargaMax, 70, '40 base + 30 da bolsa de couro');
 });

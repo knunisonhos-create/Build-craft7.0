@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import {
   CATALOGO_ITENS,
+  calcularCapacidadeMochila,
+  jogadorPossuiItem,
   type EstadoInventario,
 } from '../jogo/inventarioLogica';
 import {
@@ -110,6 +112,11 @@ export const MenuLojaVila: React.FC<MenuLojaVilaProps> = ({
             OFERTAS_LOJA_VILA.map((oferta) => {
               const def = CATALOGO_ITENS[oferta.itemId];
               const podePagar = moedas >= oferta.precoMoedas;
+              // Bolsa de 15 slots: não soma +15; só vale a pena se a mochila ainda tiver menos de 15 slots
+              const bolsaJaLiberada =
+                oferta.itemId === 'bolsa_mercador_15' &&
+                (calcularCapacidadeMochila(inventario).slotsMax >= 15 ||
+                  jogadorPossuiItem(inventario, 'bolsa_mercador_15'));
               return (
                 <div
                   key={oferta.id}
@@ -129,19 +136,28 @@ export const MenuLojaVila: React.FC<MenuLojaVilaProps> = ({
                   </div>
                   <button
                     type="button"
-                    disabled={!podePagar}
+                    disabled={!podePagar || bolsaJaLiberada}
+                    title={bolsaJaLiberada ? 'Você já tem até 15 slots liberados' : undefined}
                     onClick={() => {
                       const res = onComprar(oferta.id);
                       setFeedback(res.mensagem);
                     }}
                     className={`flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
-                      podePagar
+                      bolsaJaLiberada
+                        ? 'cursor-not-allowed bg-emerald-900/70 text-emerald-200'
+                        : podePagar
                         ? 'bg-amber-500 text-stone-950 hover:bg-amber-400'
                         : 'cursor-not-allowed bg-stone-700 text-stone-400'
                     }`}
                   >
-                    <IconeItem itemId="moeda" className="h-4 w-4" />
-                    {oferta.precoMoedas}
+                    {bolsaJaLiberada ? (
+                      'Já liberada (até 15 slots)'
+                    ) : (
+                      <>
+                        <IconeItem itemId="moeda" className="h-4 w-4" />
+                        {oferta.precoMoedas}
+                      </>
+                    )}
                   </button>
                 </div>
               );

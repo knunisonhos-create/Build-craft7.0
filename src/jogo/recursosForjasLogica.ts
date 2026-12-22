@@ -784,11 +784,10 @@ export const RECEITAS_MESA_ARTESANATO: ReceitaForja[] = [
     resultadoId: 'bolsa_couro',
     resultadoQtd: 1,
     ingredientes: [
-      { itemId: 'couro', quantidade: 6 },
-      { itemId: 'fibra_grama', quantidade: 8 },
+      { itemId: 'couro', quantidade: 3 },
     ],
     requerMartelo: false,
-    nota: 'Expande sua mochila em +12 espaços e +30 kg de carga.',
+    nota: 'Bolsa de couro com 3 un. de couro animal: permite até 15 slots na mochila (+30 kg de carga).',
   },
   {
     id: 'artesanato_mochila_aventureiro',
@@ -825,12 +824,10 @@ export const RECEITAS_MESA_ARTESANATO: ReceitaForja[] = [
     resultadoId: 'flecha',
     resultadoQtd: 10,
     ingredientes: [
-      { itemId: 'madeira', quantidade: 3 },
-      { itemId: 'pedra', quantidade: 2 },
-      { itemId: 'fibra_grama', quantidade: 2 },
+      { itemId: 'madeira', quantidade: 2 },
     ],
     requerMartelo: false,
-    nota: 'Fabrica um pacote com 10 flechas.',
+    nota: 'Fabrica um pacote com 10 flechas simples só com 2 un. de madeira.',
   },
   {
     id: 'artesanato_arco_simples',

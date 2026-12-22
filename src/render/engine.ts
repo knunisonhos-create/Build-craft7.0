@@ -48,6 +48,7 @@ import {
 } from '../jogo/escolhaLocalEstrutura';
 import { AcampamentoInicial } from './acampamento';
 import { ArmaPrimeiraPessoa } from './armaPrimeiraPessoa';
+import { TochaPrimeiraPessoa } from './tochaPrimeiraPessoa';
 import { criarMaterialAgua, criarOceanoInfinito, type UniformsAgua } from './agua';
 import { criarAtlasTexturas } from './atlas';
 import { SistemaConstrucao, type ModoConstrucao } from './construcao';
@@ -530,6 +531,10 @@ export class EngineIlha {
   private readonly forjas = new GerenciadorForjas();
   private readonly nodosColeta = new GerenciadorNodosColeta();
   private readonly armaFP: ArmaPrimeiraPessoa;
+  /** Tocha Improvisada na mão esquerda (independente da arma da mão direita). */
+  private tochaFP: TochaPrimeiraPessoa | null = null;
+  private tochaMaoEsquerdaAtiva = false;
+  private readonly luzTochaMundo = new THREE.PointLight(0xff9a40, 0, 18, 1.15);
   private armaEquipadaAtual: TipoItemId | null = null;
   /** Buff da Sopa de Cogumelo Roxa ativo (metade da energia em trabalhos de madeira/pedra). */
   private buffSopaRoxaAtivo = false;
@@ -537,6 +542,8 @@ export class EngineIlha {
   private ultimoAlvoMiraChave = 'nenhum';
   private ultimoCheckMiraMs = 0;
   private ultimaPosFPArmaX = NaN;
+  private ultimaPosFPTochaX = NaN;
+  private ultimaPosFPTochaZ = NaN;
   private ultimaPosFPArmaZ = NaN;
   private readonly criaturas = new GerenciadorCriaturas();
   private readonly projeteis = new SistemaProjeteisEImpactos();
@@ -726,6 +733,9 @@ export class EngineIlha {
     this.scene.add(this.criaturas.grupo);
     this.scene.add(this.projeteis.grupo);
     this.armaFP = new ArmaPrimeiraPessoa(largura, altura);
+    this.tochaFP = new TochaPrimeiraPessoa(this.armaFP.cena);
+    this.luzTochaMundo.visible = false;
+    this.scene.add(this.luzTochaMundo);
 
     this.neblinaPantano = new NeblinaPantano(256, this.mapaMetaTex);
     this.scene.add(this.neblinaPantano.mesh);
@@ -1347,6 +1357,16 @@ export class EngineIlha {
 
   definirBauAberto(aberto: boolean): void {
     this.acampamento.definirBauAberto(aberto);
+  }
+
+  /** Liga/desliga a Tocha Improvisada acesa na mão esquerda. */
+  definirTochaMaoEsquerda(ativa: boolean): void {
+    this.tochaMaoEsquerdaAtiva = ativa;
+    if (!ativa) {
+      this.luzTochaMundo.intensity = 0;
+      this.luzTochaMundo.visible = false;
+      this.tochaFP?.atualizar(0, false, false, this.armaFP.camera.aspect);
+    }
   }
 
   definirArmaEquipada(itemId: TipoItemId | null): void {
@@ -2972,6 +2992,27 @@ export class EngineIlha {
       !this.inputBloqueadoUI &&
       !this.construcao.ativo &&
       (this.armaEquipadaAtual !== null || this.armaFP.emAnimacaoColetaMao());
+    const mostrarTochaFP =
+      emFP &&
+      !this.jogadorMorto &&
+      !this.inputBloqueadoUI &&
+      !this.construcao.ativo &&
+      this.tochaMaoEsquerdaAtiva;
+    if (emFP && this.tochaFP) {
+      const pxT = this.cameraFP.posicao.x;
+      const pzT = this.cameraFP.posicao.z;
+      const dxT = Number.isNaN(this.ultimaPosFPTochaX) ? 0 : pxT - this.ultimaPosFPTochaX;
+      const dzT = Number.isNaN(this.ultimaPosFPTochaZ) ? 0 : pzT - this.ultimaPosFPTochaZ;
+      this.ultimaPosFPTochaX = pxT;
+      this.ultimaPosFPTochaZ = pzT;
+      const andandoT = dxT * dxT + dzT * dzT > 0.00012;
+      const tremulacao = this.tochaFP.atualizar(dt, andandoT, mostrarTochaFP, this.armaFP.camera.aspect);
+      if (this.tochaMaoEsquerdaAtiva) {
+        this.cameraFP.camera.getWorldPosition(this.luzTochaMundo.position);
+        this.luzTochaMundo.visible = true;
+        this.luzTochaMundo.intensity = 2.6 * tremulacao;
+      }
+    }
     if (emFP) {
       const px = this.cameraFP.posicao.x;
       const pz = this.cameraFP.posicao.z;
@@ -3011,7 +3052,7 @@ export class EngineIlha {
     } else {
       this.renderer.render(this.scene, cameraAtiva);
     }
-    if (mostrarArmaFP && !this.contextoPerdido && !gl.isContextLost()) {
+    if ((mostrarArmaFP || mostrarTochaFP) && !this.contextoPerdido && !gl.isContextLost()) {
       const autoClearAntes = this.renderer.autoClear;
       this.renderer.autoClear = false;
       this.renderer.clearDepth();
@@ -3063,6 +3104,7 @@ export class EngineIlha {
     this.construcao.dispose();
     this.fornos.dispose();
     this.forjas.dispose();
+    this.tochaFP?.dispose();
     this.armaFP.dispose();
     this.criaturas.dispose();
     this.projeteis.dispose();

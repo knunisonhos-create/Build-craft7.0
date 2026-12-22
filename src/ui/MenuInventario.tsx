@@ -31,6 +31,9 @@ interface MenuInventarioProps {
   onColocarForjaSlot?: (slotIdx: number, tipo: TipoForjaColocavel) => void;
   onEquiparConsumivelSlot?: (slotIdx: number) => void;
   onDesequiparConsumivel?: (idx: 0 | 1 | 2 | 3) => void;
+  /** Tocha Improvisada na mão esquerda (slot próprio). */
+  tochaMaoEsquerda?: { equipada: boolean; acesa: boolean; restanteSeg: number };
+  onAlternarTocha?: () => void;
 }
 
 export type TipoForjaColocavel =
@@ -100,6 +103,8 @@ export function MenuInventario({
   onColocarForjaSlot,
   onEquiparConsumivelSlot,
   onDesequiparConsumivel,
+  tochaMaoEsquerda,
+  onAlternarTocha,
 }: MenuInventarioProps) {
   const [slotSel, setSlotSel] = useState<number>(0);
   const [slotHover, setSlotHover] = useState<number | null>(null);
@@ -120,7 +125,7 @@ export function MenuInventario({
         onFechar();
       }}
     >
-      <div className="w-full max-w-5xl max-h-[92vh] overflow-y-auto rounded-2xl border border-slate-200/15 bg-[#0e161e]/96 p-6 text-slate-100 shadow-2xl">
+      <div data-janela-inventario="tamanho-maximo-fixo" className="flex h-[min(92vh,760px)] w-[min(96vw,1024px)] max-h-[92vh] flex-col overflow-hidden rounded-2xl border border-slate-200/15 bg-[#0e161e]/96 p-4 sm:p-6 text-slate-100 shadow-2xl">
         <div className="mb-4 flex items-center justify-between border-b border-white/10 pb-3">
           <div>
             <h2 className="font-display text-lg font-semibold tracking-wide text-[#f4c668]">
@@ -168,9 +173,9 @@ export function MenuInventario({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-5 md:grid-cols-[1.08fr_1fr]">
+        <div className="scroll-fino grid min-h-0 flex-1 grid-cols-1 gap-5 overflow-y-auto md:grid-cols-[1.08fr_1fr] md:grid-rows-[minmax(0,1fr)] md:overflow-hidden">
           {/* LADO ESQUERDO: Aba de equipamentos do personagem OU lista de fabricação manual */}
-          <div className="flex flex-col gap-3 rounded-lg border border-white/10 bg-[#121c26]/90 p-3.5">
+          <div className="scroll-fino flex min-h-0 flex-col gap-3 overflow-y-auto rounded-lg border border-white/10 bg-[#121c26]/90 p-3.5">
             {abaEsquerda === 'equipamentos' ? (
             <>
             <div className="relative flex flex-col items-center rounded-lg border border-white/10 bg-[radial-gradient(circle_at_50%_40%,#24374a_0%,#0f1821_75%)] px-3 py-3">
@@ -270,6 +275,48 @@ export function MenuInventario({
                       </button>
                     );
                   })}
+                </div>
+              </div>
+
+              {/* Mão esquerda: Tocha Improvisada (slot próprio, independente da arma da mão direita) */}
+              <div className="mt-2 flex items-center gap-2.5 rounded-lg border border-orange-300/25 bg-[#0b1219]/80 px-3 py-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (tochaMaoEsquerda?.equipada && onAlternarTocha) onAlternarTocha();
+                  }}
+                  title={
+                    tochaMaoEsquerda?.equipada
+                      ? 'Tocha Improvisada na mão esquerda (clique para apagar/acender · Tecla F)'
+                      : 'Mão esquerda vazia: selecione uma Tocha Improvisada na mochila e clique em Equipar'
+                  }
+                  className={
+                    'relative flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border transition ' +
+                    (tochaMaoEsquerda?.equipada && tochaMaoEsquerda.acesa
+                      ? 'border-orange-300 bg-[#3a2210] shadow-[0_0_10px_rgba(255,150,50,0.45)]'
+                      : 'border-white/15 bg-[#0b1219]/85 hover:border-white/30')
+                  }
+                >
+                  {tochaMaoEsquerda?.equipada ? (
+                    <IconeItem itemId="tocha_improvisada" className="h-7 w-7" />
+                  ) : (
+                    <span className="text-[9px] text-slate-500">vazia</span>
+                  )}
+                </button>
+                <div className="min-w-0 text-[10px] leading-snug">
+                  <div className="font-semibold uppercase tracking-wide text-orange-200/85">Mão esquerda · Tocha</div>
+                  {tochaMaoEsquerda?.equipada ? (
+                    <div className="text-slate-300">
+                      {tochaMaoEsquerda.acesa ? 'Acesa' : 'Apagada'} ·{' '}
+                      <span className="tabular-nums font-semibold text-orange-200">
+                        {Math.floor(Math.max(0, Math.ceil(tochaMaoEsquerda.restanteSeg)) / 60)}:
+                        {(Math.max(0, Math.ceil(tochaMaoEsquerda.restanteSeg)) % 60).toString().padStart(2, '0')}
+                      </span>{' '}
+                      restantes (clique na tocha ou tecla F para apagar/acender)
+                    </div>
+                  ) : (
+                    <div className="text-slate-400">Equipe uma Tocha Improvisada para iluminar por 5:00.</div>
+                  )}
                 </div>
               </div>
             </div>
@@ -378,7 +425,7 @@ export function MenuInventario({
                 })}
               </div>
 
-              <div className="scroll-fino flex max-h-[340px] flex-col gap-2 overflow-y-auto pr-1">
+              <div className="scroll-fino flex max-h-[340px] min-h-0 flex-col gap-2 overflow-y-auto pr-1 md:max-h-none md:flex-1">
                 {receitasCriacaoDaSubAba(subAbaCriacao).map((receita) => {
                   const def = CATALOGO_ITENS[receita.resultadoId];
                   const status = podeFabricarReceita(inventario, receita, 1);
@@ -450,8 +497,8 @@ export function MenuInventario({
           </div>
 
           {/* LADO DIREITO: Mochila simples com 10 slots (2 linhas × 5 colunas) */}
-          <div className="flex flex-col justify-between gap-3 rounded-lg border border-white/10 bg-[#121c26]/90 p-3.5">
-            <div>
+          <div className="flex min-h-0 flex-col justify-between gap-3 rounded-lg border border-white/10 bg-[#121c26]/90 p-3.5">
+            <div className="scroll-fino min-h-0 md:flex-1 md:overflow-y-auto">
               <div className="mb-2.5 flex items-center justify-between text-xs">
                 <span className="font-semibold uppercase tracking-wide text-slate-200">
                   Mochila simples
@@ -531,8 +578,8 @@ export function MenuInventario({
               </p>
             </div>
 
-            {/* Painel de detalhes do slot selecionado */}
-            <div className="rounded-lg border border-white/10 bg-[#0b1219]/90 p-3">
+            {/* Painel de detalhes do slot selecionado: altura FIXA com rolagem interna (nunca expande a janela) */}
+            <div data-card-detalhes="altura-fixa" className="scroll-fino h-[210px] shrink-0 overflow-y-auto rounded-lg border border-white/10 bg-[#0b1219]/90 p-3">
               {slotAtivo && defAtiva ? (
                 <div className="flex flex-col gap-2">
                   <div className="flex items-start justify-between gap-2">
@@ -616,7 +663,7 @@ export function MenuInventario({
                         onClick={() => onEquiparSlot(slotSel)}
                         className="rounded-md border border-sky-300/40 bg-sky-500/20 px-3 py-1.5 text-xs font-semibold text-sky-200 transition hover:bg-sky-500/30"
                       >
-                        Equipar
+                        {defAtiva.id === 'tocha_improvisada' ? 'Equipar na mão esquerda' : 'Equipar'}
                       </button>
                     )}
                     {defAtiva.id === 'forno_tijolos' && (

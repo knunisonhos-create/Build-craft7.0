@@ -401,7 +401,8 @@ export function gerarPropsChunk(
           }
 
           // Arbustos com espinhos (florestas, planícies, savana e pântano — exigem foice para colher sem dano)
-          if ((bIdx === 0 || bIdx === 1 || bIdx === 2 || bIdx === 4 || bIdx === 5) &&
+          // (a floresta tropical usa a passagem dedicada no fim desta função, com densidade maior)
+          if ((bIdx === 0 || bIdx === 2 || bIdx === 4 || bIdx === 5) &&
               ehAncoraCelula(gx, gz, 9, seedNum, 0x7c3e11, 0x29b4a5)) {
             const rEsp = hash2D(gx * 5 + 17, gz * 13 + 3, seedNum ^ 0x219f3d);
             if (rEsp < 0.32) {
@@ -548,6 +549,98 @@ export function gerarPropsChunk(
     }
   }
 
+  // Passagem dedicada: arbustos com espinhos (amoras roxas) na FLORESTA TROPICAL.
+  // Antes eles dependiam de o tile ter um prop 3D visível e de NÃO ser um tile de árvore,
+  // e a selva é quase toda feita de tiles de árvore: na prática quase nunca nasciam lá
+  // (~1 a cada 12.000 tiles). Agora cada célula de 6×6 tiles da floresta tropical tem um
+  // ponto candidato próprio, em chão seco, firme e de preferência caminhável (clareiras,
+  // moitas, samambaias...), longe de árvores/rochas já colocadas no mesmo tile.
+  {
+    const ocupados = new Set<number>();
+    for (const arr of propsMap.values()) {
+      for (let o = 0; o < arr.length; o += 9) {
+        const tx = Math.floor(arr[o]);
+        const tz = Math.floor(arr[o + 2]);
+        ocupados.add((tx - origemX + 2) * 4096 + (tz - origemZ + 2));
+      }
+    }
+    const lado = ESPACAMENTO_ARBUSTO_ESPINHOS_TROPICAL;
+    const ventoTrop = LISTA_BIOMAS[1]?.ventoIntensidade ?? 0.48;
+    const dentroZonaAplanada = (gx: number, gz: number) => {
+      if (!zonasAplanadas) return false;
+      for (const z of zonasAplanadas) {
+        const rLim = z.raioPlano + 1.2;
+        const dx = gx + 0.5 - z.mundoX;
+        const dz = gz + 0.5 - z.mundoZ;
+        if (dx * dx + dz * dz <= rLim * rLim) return true;
+      }
+      return false;
+    };
+    const elegivel = (lx: number, lz: number, exigeCaminhavel: boolean) => {
+      if (lx < 0 || lz < 0 || lx >= TAMANHO_CHUNK || lz >= TAMANHO_CHUNK) return false;
+      const i = lz * TAMANHO_CHUNK + lx;
+      if (bioma[i] !== 1) return false;
+      const def = LISTA_TILES[tile[i]];
+      if (tipoAgua[i] !== AGUA_NENHUMA_LOCAL || def.ehAgua) return false;
+      if (lajes[i] <= 0 || dados.escarpa[i] === 1) return false;
+      if (exigeCaminhavel && !def.andavel) return false;
+      if (dentroZonaAplanada(origemX + lx, origemZ + lz)) return false;
+      if (ocupados.has((lx + 2) * 4096 + (lz + 2))) return false;
+      const yNW = getCanto(lx, lz, 0);
+      const ySW = getCanto(lx, lz, 1);
+      const ySE = getCanto(lx, lz, 2);
+      const yNE = getCanto(lx, lz, 3);
+      return Math.max(yNW, ySW, ySE, yNE) - Math.min(yNW, ySW, ySE, yNE) <= ALTURA_LAJE * 0.9;
+    };
+    const cx0 = Math.floor(origemX / lado);
+    const cz0 = Math.floor(origemZ / lado);
+    const cx1 = Math.floor((origemX + TAMANHO_CHUNK - 1) / lado);
+    const cz1 = Math.floor((origemZ + TAMANHO_CHUNK - 1) / lado);
+    for (let cz = cz0; cz <= cz1; cz++) {
+      for (let cx = cx0; cx <= cx1; cx++) {
+        if (hash2D(cx * 3 + 5, cz * 7 + 11, seedNum ^ 0x5e1a7b3) > CHANCE_ARBUSTO_ESPINHOS_TROPICAL) continue;
+        const ax = cx * lado + Math.floor(hash2D(cx, cz, seedNum ^ 0x3a7c1d) * lado);
+        const az = cz * lado + Math.floor(hash2D(cx, cz, seedNum ^ 0x6d2f9b) * lado);
+        // Cada célula é resolvida só pelo chunk que contém a âncora. Se o tile escolhido cair
+        // fora deste chunk, ele é descartado (nunca duplicado no chunk vizinho).
+        if (ax < origemX || az < origemZ || ax >= origemX + TAMANHO_CHUNK || az >= origemZ + TAMANHO_CHUNK) continue;
+        // Procura o tile elegível mais próximo da âncora: primeiro caminhável, depois qualquer chão firme.
+        let escolhido: [number, number] | null = null;
+        for (const exigeCaminhavel of [true, false]) {
+          for (let raio = 0; raio <= 2 && !escolhido; raio++) {
+            for (let dz = -raio; dz <= raio && !escolhido; dz++) {
+              for (let dx = -raio; dx <= raio && !escolhido; dx++) {
+                if (Math.max(Math.abs(dx), Math.abs(dz)) !== raio) continue;
+                const gx = ax + dx;
+                const gz = az + dz;
+                // Só coloca quando o tile está dentro deste chunk (evita duplicar entre chunks vizinhos)
+                const lx = gx - origemX;
+                const lz = gz - origemZ;
+                if (lx < 0 || lz < 0 || lx >= TAMANHO_CHUNK || lz >= TAMANHO_CHUNK) continue;
+                if (elegivel(lx, lz, exigeCaminhavel)) escolhido = [lx, lz];
+              }
+            }
+          }
+          if (escolhido) break;
+        }
+        if (!escolhido) continue;
+        const [lx, lz] = escolhido;
+        const gx = origemX + lx;
+        const gz = origemZ + lz;
+        auxGeo.yNW = getCanto(lx, lz, 0);
+        auxGeo.ySW = getCanto(lx, lz, 1);
+        auxGeo.ySE = getCanto(lx, lz, 2);
+        auxGeo.yNE = getCanto(lx, lz, 3);
+        const span = Math.max(auxGeo.yNW, auxGeo.ySW, auxGeo.ySE, auxGeo.yNE) - Math.min(auxGeo.yNW, auxGeo.ySW, auxGeo.ySE, auxGeo.yNE);
+        const rotE = hash2D(gx + 7, gz + 19, seedNum ^ 0x8231) * Math.PI * 2;
+        const escE = 0.95 + hash2D(gx + 11, gz + 23, seedNum ^ 0x6142) * 0.28;
+        const pyE = avaliarAlturaNaSuperficie(auxGeo, 0.5, 0.5) - (0.06 + span * 0.38);
+        addProp('arbusto_espinhos', gx + 0.5, pyE, gz + 0.5, escE, rotE, 1, 1, 1, ventoTrop);
+        ocupados.add((lx + 2) * 4096 + (lz + 2));
+      }
+    }
+  }
+
   const lotes: LotePropInstancias[] = [];
   for (const [tipo, arr] of propsMap.entries()) {
     lotes.push({
@@ -560,3 +653,7 @@ export function gerarPropsChunk(
 }
 
 const AGUA_NENHUMA_LOCAL = 0;
+
+/** Arbustos com espinhos (amoras roxas) na floresta tropical: lado da célula candidata e chance por célula. */
+export const ESPACAMENTO_ARBUSTO_ESPINHOS_TROPICAL = 6;
+export const CHANCE_ARBUSTO_ESPINHOS_TROPICAL = 0.7;

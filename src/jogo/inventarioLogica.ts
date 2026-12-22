@@ -151,7 +151,8 @@ export type TipoItemId =
   | 'odre_couro'
   | 'bancada_culinaria'
   | 'sopa_cogumelo_roxa'
-  | 'forno_tijolos_profissional';
+  | 'forno_tijolos_profissional'
+  | 'tocha_improvisada';
 
 export type TipoBlocoConstrucao =
   | 'tijolo_argila'
@@ -182,6 +183,8 @@ export interface DefinicaoItem {
   danoBonus?: number;
   protecaoBonus?: number;
   slotsBonus?: number;
+  /** Capacidade TOTAL de slots da mochila com esta bolsa equipada (ex.: 15 = até 15 slots, não +15). */
+  slotsTotal?: number;
   cargaBonus?: number;
   fomeAlivio?: number;
   energiaRestaura?: number;
@@ -1231,9 +1234,10 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     cor: '#8c5128',
     material: 'Couro curtido',
     durabilidadeMax: 180,
-    descricao: 'Bolsa reforçada de couro (+12 espaços na mochila e +30 kg de carga).',
+    descricao: 'Bolsa de couro costurada com 3 couros de animal: permite até 15 slots na mochila (+30 kg de carga).',
     slotEquip: 'mochila',
-    slotsBonus: 12,
+    slotsBonus: 5,
+    slotsTotal: 15,
     cargaBonus: 30,
   },
   mochila_aventureiro: {
@@ -1277,8 +1281,8 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     peso: 0.06,
     maxStack: 99,
     cor: '#c9a66b',
-    descricao: 'Munição para arco simples e arco de ferro.',
-    material: 'Madeira e pedra',
+    descricao: 'Flecha simples feita só de madeira. Munição para arco simples e arco de ferro.',
+    material: 'Madeira',
   },
   moeda: {
     id: 'moeda',
@@ -1302,9 +1306,10 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     cor: '#a86b32',
     material: 'Couro reforçado',
     durabilidadeMax: 220,
-    descricao: 'Bolsa vendida na Loja da vila (+15 espaços na mochila e +35 kg de carga).',
+    descricao: 'Bolsa vendida na Loja da vila: permite até 15 slots na mochila (+35 kg de carga).',
     slotEquip: 'mochila',
-    slotsBonus: 15,
+    slotsBonus: 5,
+    slotsTotal: 15,
     cargaBonus: 35,
   },
   cogumelo: {
@@ -1382,6 +1387,18 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     fomeAlivio: 40,
     energiaRestaura: 15,
   },
+  tocha_improvisada: {
+    id: 'tocha_improvisada',
+    nome: 'Tocha Improvisada',
+    categoria: 'equipamento',
+    categoriaEconomia: 'equipamento',
+    valorBase: 8,
+    peso: 0.4,
+    maxStack: 10,
+    cor: '#e08a2a',
+    material: 'Madeira, seiva e fibra',
+    descricao: 'Tocha de madeira com a ponta enrolada em fibra e seiva. Equipe na mão esquerda: fica acesa no lado esquerdo da tela e ilumina ao redor por 5 minutos.',
+  },
   forno_tijolos_profissional: {
     id: 'forno_tijolos_profissional',
     nome: 'Forno de Tijolos Profissional',
@@ -1444,10 +1461,8 @@ export function criarEstadoInventarioInicial(): EstadoInventario {
     { length: SLOTS_MOCHILA_PADRAO },
     () => null,
   );
-  // Jogador inicia apenas com 3 pães ocupando 1 único slot
+  // Jogador inicia apenas com 3 pães ocupando 1 único slot (sem flechas: elas são fabricadas)
   mochila[0] = { itemId: 'pao', quantidade: 3 };
-
-  mochila[0] = { itemId: 'flecha', quantidade: 16 };
   return {
     mochila,
     equipados: {
@@ -1537,7 +1552,10 @@ export function calcularCapacidadeMochila(inv: Pick<EstadoInventario, 'equipados
   const bagId = inv.equipados.mochila;
   const defBag = bagId ? CATALOGO_ITENS[bagId] : null;
   return {
-    slotsMax: SLOTS_MOCHILA_PADRAO + (defBag?.slotsBonus ?? 0),
+    slotsMax:
+      defBag?.slotsTotal !== undefined
+        ? Math.max(SLOTS_MOCHILA_PADRAO, defBag.slotsTotal)
+        : SLOTS_MOCHILA_PADRAO + (defBag?.slotsBonus ?? 0),
     cargaMax: CARGA_MAX_PADRAO + (defBag?.cargaBonus ?? 0),
   };
 }
@@ -2017,6 +2035,31 @@ export const RECEITAS_MANUAIS: ReceitaFabricacao[] = [
     nota: 'Arma à distância leve.',
   },
   {
+    id: 'flecha_simples',
+    resultadoId: 'flecha',
+    resultadoQtd: 4,
+    ingredientes: [{ itemId: 'madeira', quantidade: 1 }],
+    nota: 'Flecha simples: 4 flechas feitas só com 1 un. de madeira, sem mesa.',
+  },
+  {
+    id: 'tocha_improvisada',
+    resultadoId: 'tocha_improvisada',
+    resultadoQtd: 1,
+    ingredientes: [
+      { itemId: 'madeira', quantidade: 1 },
+      { itemId: 'resina', quantidade: 1 },
+      { itemId: 'fibra_grama', quantidade: 1 },
+    ],
+    nota: 'Equipamento da mão esquerda: ilumina ao redor por 5 minutos. Equipe para acender.',
+  },
+  {
+    id: 'bolsa_couro',
+    resultadoId: 'bolsa_couro',
+    resultadoQtd: 1,
+    ingredientes: [{ itemId: 'couro', quantidade: 3 }],
+    nota: 'Bolsa de couro feita com 3 un. de couro animal: permite até 15 slots na mochila.',
+  },
+  {
     id: 'lanca_madeira',
     resultadoId: 'lanca_madeira',
     resultadoQtd: 1,
@@ -2195,7 +2238,7 @@ const ESTACOES_E_COMPONENTES_FABRICACAO = new Set<TipoItemId>([
 ]);
 
 /** Itens de equipamento que não usam a categoria "equipamento" (ex.: munição). */
-const ITENS_EQUIPAMENTO_EXTRA = new Set<TipoItemId>(['flecha']);
+const ITENS_EQUIPAMENTO_EXTRA = new Set<TipoItemId>(['flecha', 'tocha_improvisada']);
 
 /**
  * Classifica uma receita da aba Criação em uma das 3 sub-abas:

@@ -83,6 +83,14 @@ import {
   BUFF_SOPA_ROXA_INATIVO,
   type EstadoBuffSopaRoxa,
 } from './jogo/culinariaLogica';
+import {
+  TOCHA_INATIVA,
+  alternarTochaMaoEsquerda,
+  avancarTocha,
+  equiparTochaDaMochila,
+  tochaIluminando,
+  type EstadoTocha,
+} from './jogo/tochaLogica';
 import { IconeItem } from './ui/IconeItem';
 import { MenuInventario } from './ui/MenuInventario';
 import {
@@ -226,6 +234,29 @@ export default function App() {
   const [inventarioAberto, setInventarioAberto] = useState(false);
   const [buffSopaRoxa, setBuffSopaRoxa] = useState<EstadoBuffSopaRoxa>(BUFF_SOPA_ROXA_INATIVO);
   const buffSopaAtivo = buffSopaRoxaAtivo(buffSopaRoxa);
+  // Tocha Improvisada na mão esquerda (slot próprio, independente da arma da mão direita)
+  const [tocha, setTocha] = useState<EstadoTocha>(TOCHA_INATIVA);
+  const tochaRef = useRef<EstadoTocha>(tocha);
+  tochaRef.current = tocha;
+  const tochaAcesa = tochaIluminando(tocha);
+  useEffect(() => {
+    engineRef.current?.definirTochaMaoEsquerda(tochaAcesa);
+  }, [tochaAcesa, sessao3DAtiva]);
+  useEffect(() => {
+    if (!tochaAcesa || tela !== 'jogando') return;
+    const id = window.setInterval(() => {
+      const r = avancarTocha(tochaRef.current, 0.25);
+      tochaRef.current = r.estado;
+      setTocha(r.estado);
+      if (r.apagou) setAvisoHud('A Tocha Improvisada queimou até o fim e se apagou.');
+      if (timerAvisoRef.current !== null) window.clearTimeout(timerAvisoRef.current);
+      timerAvisoRef.current = window.setTimeout(() => {
+        setAvisoHud(null);
+        timerAvisoRef.current = null;
+      }, 2400);
+    }, 250);
+    return () => window.clearInterval(id);
+  }, [tochaAcesa, tela]);
   useEffect(() => {
     engineRef.current?.definirBuffSopaRoxa(buffSopaAtivo);
   }, [buffSopaAtivo, sessao3DAtiva]);
@@ -1541,6 +1572,26 @@ export default function App() {
         ev.preventDefault();
         const inv = inventarioRef.current;
         consumirPorId(inv.consumiveisBarra[inv.consumivelAtivoIdx]);
+      } else if (ev.code === 'KeyF') {
+        ev.preventDefault();
+        const atual = tochaRef.current;
+        if (atual.equipada) {
+          const prox = alternarTochaMaoEsquerda(atual);
+          tochaRef.current = prox;
+          setTocha(prox);
+          mostrarAvisoHud(prox.acesa ? 'Tocha acesa na mão esquerda.' : 'Tocha apagada (o tempo restante foi guardado).');
+        } else {
+          const r = equiparTochaDaMochila(atual, inventarioRef.current);
+          if (!r.ok) {
+            mostrarAvisoHud('Sem Tocha Improvisada na mochila (crie com madeira, seiva e fibra).');
+            return;
+          }
+          inventarioRef.current = r.inv;
+          setInventario(r.inv);
+          tochaRef.current = r.estado;
+          setTocha(r.estado);
+          mostrarAvisoHud(r.mensagem);
+        }
       } else if (ev.code === 'KeyC') {
         ev.preventDefault();
         alternarModoConstrucao();
@@ -1958,6 +2009,24 @@ export default function App() {
             )}
           </div>
 
+          {tocha.equipada && (
+            <div
+              className={
+                'fixed left-4 z-30 flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs font-semibold shadow-lg ' +
+                (buffSopaAtivo ? 'top-[7.25rem] ' : 'top-20 ') +
+                (tochaAcesa
+                  ? 'border-orange-300/50 bg-[#2a1608]/88 text-orange-100'
+                  : 'border-stone-400/40 bg-stone-900/85 text-stone-300')
+              }
+              title="Tocha Improvisada na mão esquerda (Tecla F apaga/acende)"
+            >
+              <IconeItem itemId="tocha_improvisada" className="h-6 w-6" />
+              <span>Tocha</span>
+              <span className="tabular-nums">{formatarTempoBuff(tocha.restanteSeg)}</span>
+              {!tochaAcesa && <span className="text-[10px] font-normal">(apagada)</span>}
+            </div>
+          )}
+
           {buffSopaAtivo && (
             <div
               className="pointer-events-none fixed left-4 top-20 z-30 flex items-center gap-1.5 rounded-lg border border-purple-300/45 bg-[#1a1026]/88 px-2 py-1 text-xs font-semibold text-purple-100 shadow-lg"
@@ -2081,8 +2150,35 @@ export default function App() {
                 if (slot) consumirPorId(slot.itemId);
               }}
               onEquiparSlot={(slotIdx) => {
+                const slotTocha = inventarioRef.current.mochila[slotIdx];
+                if (slotTocha?.itemId === 'tocha_improvisada') {
+                  // Mão esquerda: não mexe na arma/ferramenta da mão direita
+                  const r = equiparTochaDaMochila(tochaRef.current, inventarioRef.current);
+                  if (!r.ok) {
+                    tocarSfxUi('denied');
+                    mostrarAvisoHud(r.mensagem);
+                    return;
+                  }
+                  tocarSfxUi('equip');
+                  inventarioRef.current = r.inv;
+                  setInventario(r.inv);
+                  tochaRef.current = r.estado;
+                  setTocha(r.estado);
+                  mostrarAvisoHud(r.mensagem);
+                  return;
+                }
                 tocarSfxUi('equip');
                 setInventario((prev) => equiparItemDaMochila(prev, slotIdx));
+              }}
+              tochaMaoEsquerda={tocha}
+              onAlternarTocha={() => {
+                const atual = tochaRef.current;
+                if (!atual.equipada) return;
+                const prox = alternarTochaMaoEsquerda(atual);
+                tocarSfxUi('equip');
+                tochaRef.current = prox;
+                setTocha(prox);
+                mostrarAvisoHud(prox.acesa ? 'Tocha acesa na mão esquerda.' : 'Tocha apagada (o tempo restante foi guardado).');
               }}
               onDesequipar={(slotEquip: SlotEquipamentoId) => {
                 tocarSfxUi('equip');
