@@ -2,7 +2,9 @@ import {
   CATALOGO_ITENS,
   contarItemNaMochila,
   type EstadoInventario,
-  type TipoBlocoConstrucao,
+  ehEstacaoPosicionavel,
+  type IndiceConstrucao,
+  type TipoItemConstrucao,
 } from '../jogo/inventarioLogica';
 import type { ModoConstrucao } from '../render/construcao';
 import { IconeItem } from './IconeItem';
@@ -26,7 +28,7 @@ interface BarraAcoesProps {
   };
   onAlternarArma: () => void;
   onSelecionarConsumivel: (idx: 0 | 1 | 2 | 3) => void;
-  onSelecionarConstrucao: (idx: 0 | 1 | 2 | 3 | 4, tipo: TipoBlocoConstrucao) => void;
+  onSelecionarConstrucao: (idx: IndiceConstrucao, tipo: TipoItemConstrucao) => void;
 }
 
 export function BarraAcoes({
@@ -37,19 +39,19 @@ export function BarraAcoes({
   onSelecionarConsumivel,
   onSelecionarConstrucao,
 }: BarraAcoesProps) {
-  const tipoConstrucaoAtivo = inventario.construcaoBarra[inventario.construcaoAtivaIdx];
-  const nomeConstrucao = CATALOGO_ITENS[tipoConstrucaoAtivo].nome;
+  const barraLimpa = inventario.construcaoBarra.map((id) =>
+    id && contarItemNaMochila(inventario, id) > 0 ? id : null,
+  );
+  const algumEquipado = barraLimpa.some((id) => id !== null);
+  const tipoConstrucaoAtivo = barraLimpa[inventario.construcaoAtivaIdx] ?? null;
+  const nomeConstrucao = tipoConstrucaoAtivo ? CATALOGO_ITENS[tipoConstrucaoAtivo].nome : '';
   const ehEscadaParede = tipoConstrucaoAtivo === 'escada_madeira_amarrada';
+  const ehEstacao = ehEstacaoPosicionavel(tipoConstrucaoAtivo);
   const labelModo = ehEscadaParede ? 'Escada vertical' : LABEL_MODO_CONSTRUCAO[infoConstrucao.modo];
-  const qtdDisponivel =
-    tipoConstrucaoAtivo === 'tijolo_argila'
-      ? contarItemNaMochila(inventario, 'tijolo_argila')
-      : ehEscadaParede
-        ? contarItemNaMochila(inventario, 'escada_madeira_amarrada')
-        : null;
+  const qtdDisponivel = tipoConstrucaoAtivo ? contarItemNaMochila(inventario, tipoConstrucaoAtivo) : null;
   const faltaRecurso =
     qtdDisponivel !== null &&
-    (ehEscadaParede
+    (ehEscadaParede || ehEstacao
       ? qtdDisponivel < 1
       : infoConstrucao.ancorado && infoConstrucao.custo > qtdDisponivel);
 
@@ -64,13 +66,32 @@ export function BarraAcoes({
     <div className="fixed bottom-4 left-1/2 z-20 flex -translate-x-1/2 flex-col items-center gap-1.5">
       {modoConstrucao && (
         <div
-          className={`pointer-events-none rounded-md border bg-[#0e161e]/92 px-3 py-1 text-[11px] font-medium shadow-lg ${
+          data-aviso-modo-construcao={algumEquipado ? 'item' : 'vazio'}
+          className={`pointer-events-none max-w-[92vw] rounded-md border bg-[#0e161e]/92 px-3 py-1 text-center text-[11px] font-medium shadow-lg ${
             faltaRecurso
               ? 'border-red-400/60 text-red-200'
               : 'border-[#f4c668]/45 text-[#f4c668]'
           }`}
         >
-          {ehEscadaParede ? (
+          {!algumEquipado || !tipoConstrucaoAtivo ? (
+            <>
+              Modo construção · nenhum item equipado{' '}
+              <span className="text-slate-300">
+                (Equipe um tijolo, bancada ou item de construção no inventário para posicionar aqui. · C sair)
+              </span>
+            </>
+          ) : ehEstacao ? (
+            <>
+              Posicionar · {nomeConstrucao}
+              <span className={faltaRecurso ? ' font-bold text-red-300' : ' text-emerald-200'}>
+                {' '}
+                · Qtd: {qtdDisponivel ?? 0}
+              </span>{' '}
+              <span className="text-slate-300">
+                (1–5 escolher · 3 trocar · Mire no local · Clique posicionar · C sair)
+              </span>
+            </>
+          ) : ehEscadaParede ? (
             <>
               {labelModo} · {nomeConstrucao}
               <span className={faltaRecurso ? ' font-bold text-red-300' : ' text-emerald-200'}>
@@ -78,21 +99,19 @@ export function BarraAcoes({
                 · Qtd: {qtdDisponivel ?? 0}
               </span>{' '}
               <span className="text-slate-300">
-                (3 trocar · Mire na parede · Clique fixar/empilhar · C sair)
+                (1–5 escolher · 3 trocar · Mire na parede · Clique fixar/empilhar · C sair)
               </span>
             </>
           ) : (
             <>
               {labelModo} · {nomeConstrucao} · {textoDim}
-              {infoConstrucao.ancorado && infoConstrucao.custo > 0 && (
-                <span className={faltaRecurso ? ' font-bold text-red-300' : ' text-emerald-200'}>
-                  {' '}
-                  · Custo: {infoConstrucao.custo}
-                  {qtdDisponivel !== null ? `/${qtdDisponivel}` : ''}
-                </span>
-              )}{' '}
+              <span className={faltaRecurso ? ' font-bold text-red-300' : ' text-emerald-200'}>
+                {' '}
+                · Qtd: {qtdDisponivel ?? 0}
+                {infoConstrucao.ancorado && infoConstrucao.custo > 0 ? ` · Custo: ${infoConstrucao.custo}` : ''}
+              </span>{' '}
               <span className="text-slate-300">
-                (V modo · T altura · 3 trocar ·{' '}
+                (V modo · T altura · 1–5 escolher · 3 trocar ·{' '}
                 {infoConstrucao.ancorado ? 'Mover/olhar · Clique confirmar' : 'Clique ancorar'} · C
                 sair)
               </span>
@@ -211,24 +230,23 @@ export function BarraAcoes({
         {/* Pequeno vão entre consumíveis e construção */}
         <div className="h-8 w-px bg-white/15" aria-hidden="true" />
 
-        {/* Grupo 3: 5 slots de construção (tecla C ativa modo, tecla 3 troca, T altura) */}
-        <div className="flex items-center gap-1.5" aria-label="Construção">
+        {/* Grupo 3: 5 atalhos de construção (só itens equipados no inventário; C abre o modo construção) */}
+        <div className="flex items-center gap-1.5" aria-label="Construção" data-atalhos-construcao="equipados">
           {([0, 1, 2, 3, 4] as const).map((idx) => {
-            const tipo = inventario.construcaoBarra[idx];
-            const ativo = modoConstrucao && inventario.construcaoAtivaIdx === idx;
-            const qtdConsumivel =
-              tipo === 'tijolo_argila' || tipo === 'escada_madeira_amarrada'
-                ? contarItemNaMochila(inventario, tipo)
-                : null;
+            const tipo = barraLimpa[idx];
+            const ativo = modoConstrucao && !!tipo && inventario.construcaoAtivaIdx === idx;
+            const qtd = tipo ? contarItemNaMochila(inventario, tipo) : 0;
             return (
               <button
                 key={idx}
                 type="button"
-                onClick={() => onSelecionarConstrucao(idx, tipo)}
+                onClick={() => {
+                  if (tipo) onSelecionarConstrucao(idx, tipo);
+                }}
                 title={
-                  tipo === 'escada_madeira_amarrada'
-                    ? `${CATALOGO_ITENS[tipo].nome} (C ativa · 3 troca · Fixar em paredes)`
-                    : `${CATALOGO_ITENS[tipo].nome} (C ativa · 3 troca · T altura)`
+                  tipo
+                    ? `${CATALOGO_ITENS[tipo].nome} ×${qtd} (C abre o modo construção · ${idx + 1} escolhe no modo construção)`
+                    : `Atalho de construção ${idx + 1} vazio: equipe um tijolo, bancada ou item de construção no inventário`
                 }
                 className={`relative flex h-12 w-12 items-center justify-center rounded-lg border transition ${
                   ativo
@@ -236,15 +254,13 @@ export function BarraAcoes({
                     : 'border-white/15 bg-[#0b1219]/85 hover:border-white/30'
                 }`}
               >
-                <IconeItem itemId={tipo} className="h-7 w-7" />
-                {qtdConsumivel !== null && (
-                  <span
-                    className={`absolute right-1 top-0.5 text-[10px] font-bold ${
-                      qtdConsumivel > 0 ? 'text-[#f4c668]' : 'text-slate-500'
-                    }`}
-                  >
-                    {qtdConsumivel}
-                  </span>
+                {tipo ? (
+                  <>
+                    <IconeItem itemId={tipo} className="h-7 w-7" />
+                    <span className="absolute right-1 top-0.5 text-[10px] font-bold text-[#f4c668]">{qtd}</span>
+                  </>
+                ) : (
+                  <span className="text-[10px] text-slate-600">{idx + 1}</span>
                 )}
                 {idx === 0 && (
                   <span className="absolute bottom-0.5 left-1 text-[8px] font-semibold text-slate-400">
@@ -253,7 +269,7 @@ export function BarraAcoes({
                 )}
                 {ativo && (
                   <span className="absolute bottom-0.5 right-1 text-[8px] font-bold text-[#f4c668]">
-                    3
+                    {idx + 1}
                   </span>
                 )}
               </button>

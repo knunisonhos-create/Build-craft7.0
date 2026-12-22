@@ -13,6 +13,8 @@ import {
   type EstadoInventario,
   type ReceitaFabricacao,
   type SlotEquipamentoId,
+  ehItemPosicionavelConstrucao,
+  type IndiceConstrucao,
 } from '../jogo/inventarioLogica';
 import { IconeItem } from './IconeItem';
 import { PreviaPersonagem3D } from './PreviaPersonagem3D';
@@ -27,29 +29,15 @@ interface MenuInventarioProps {
   onDesequipar: (slotEquip: SlotEquipamentoId) => void;
   onDescartarSlot: (slotIdx: number) => void;
   onCriarItem: (receita: ReceitaFabricacao) => { ok: boolean; erro?: string };
-  onColocarFornoSlot: (slotIdx: number) => void;
-  onColocarForjaSlot?: (slotIdx: number, tipo: TipoForjaColocavel) => void;
+  /** "Equipar na construção": envia o item posicionável para um atalho do modo construção (tecla C). */
+  onEquiparConstrucaoSlot: (slotIdx: number) => void;
+  onDesequiparConstrucao?: (idx: IndiceConstrucao) => void;
   onEquiparConsumivelSlot?: (slotIdx: number) => void;
   onDesequiparConsumivel?: (idx: 0 | 1 | 2 | 3) => void;
   /** Tocha Improvisada na mão esquerda (slot próprio). */
   tochaMaoEsquerda?: { equipada: boolean; acesa: boolean; restanteSeg: number };
   onAlternarTocha?: () => void;
 }
-
-export type TipoForjaColocavel =
-  | 'forja_cobre'
-  | 'forja_ferro'
-  | 'mesa_artesanato'
-  | 'bancada_culinaria'
-  | 'forno_tijolos_profissional';
-
-const TIPOS_FORJA_COLOCAVEL: readonly string[] = [
-  'forja_cobre',
-  'forja_ferro',
-  'mesa_artesanato',
-  'bancada_culinaria',
-  'forno_tijolos_profissional',
-];
 
 interface SlotEquipProps {
   label: string;
@@ -99,8 +87,8 @@ export function MenuInventario({
   onDesequipar,
   onDescartarSlot,
   onCriarItem,
-  onColocarFornoSlot,
-  onColocarForjaSlot,
+  onEquiparConstrucaoSlot,
+  onDesequiparConstrucao,
   onEquiparConsumivelSlot,
   onDesequiparConsumivel,
   tochaMaoEsquerda,
@@ -125,7 +113,7 @@ export function MenuInventario({
         onFechar();
       }}
     >
-      <div data-janela-inventario="tamanho-maximo-fixo" className="flex h-[min(92vh,760px)] w-[min(96vw,1024px)] max-h-[92vh] flex-col overflow-hidden rounded-2xl border border-slate-200/15 bg-[#0e161e]/96 p-4 sm:p-6 text-slate-100 shadow-2xl">
+      <div data-janela-inventario="tamanho-maximo-fixo" className="flex h-[min(92vh,760px)] w-[min(97vw,1280px)] max-h-[92vh] flex-col overflow-hidden rounded-2xl border border-slate-200/15 bg-[#0e161e]/96 p-4 sm:p-6 text-slate-100 shadow-2xl">
         <div className="mb-4 flex items-center justify-between border-b border-white/10 pb-3">
           <div>
             <h2 className="font-display text-lg font-semibold tracking-wide text-[#f4c668]">
@@ -173,12 +161,17 @@ export function MenuInventario({
           </div>
         </div>
 
-        <div className="scroll-fino grid min-h-0 flex-1 grid-cols-1 gap-5 overflow-y-auto md:grid-cols-[1.08fr_1fr] md:grid-rows-[minmax(0,1fr)] md:overflow-hidden">
+        <div className="scroll-fino grid min-h-0 flex-1 grid-cols-1 gap-5 overflow-y-auto md:grid-cols-[1.3fr_1fr] md:grid-rows-[minmax(0,1fr)] md:overflow-hidden">
           {/* LADO ESQUERDO: Aba de equipamentos do personagem OU lista de fabricação manual */}
-          <div className="scroll-fino flex min-h-0 flex-col gap-3 overflow-y-auto rounded-lg border border-white/10 bg-[#121c26]/90 p-3.5">
+          <div
+            data-painel-esquerdo={abaEsquerda}
+            className={`flex min-h-0 flex-col gap-3 rounded-lg border border-white/10 bg-[#121c26]/90 p-3.5 ${
+              'overflow-hidden max-md:overflow-y-auto'
+            }`}
+          >
             {abaEsquerda === 'equipamentos' ? (
-            <>
-            <div className="relative flex flex-col items-center rounded-lg border border-white/10 bg-[radial-gradient(circle_at_50%_40%,#24374a_0%,#0f1821_75%)] px-3 py-3">
+            <div data-aba-equipamentos="sem-rolagem" className="grid h-full min-h-0 grid-cols-1 gap-3 md:grid-cols-[minmax(0,1.1fr)_minmax(250px,0.9fr)]">
+            <div className="relative flex min-h-0 flex-col items-center justify-center rounded-lg border border-white/10 bg-[radial-gradient(circle_at_50%_40%,#24374a_0%,#0f1821_75%)] px-3 py-3">
               {/* Topo: Elmo sobre a cabeça e Adorno ao lado */}
               <div className="mb-2 flex items-center gap-3 pl-16">
                 <SlotEquip
@@ -235,9 +228,11 @@ export function MenuInventario({
                   />
                 </div>
               </div>
+            </div>
 
+            <div className="flex min-h-0 flex-col gap-2">
               {/* 4 slots de consumíveis (botão Equipar em qualquer consumível) */}
-              <div className="mt-3 rounded-lg border border-emerald-300/20 bg-[#0b1219]/80 px-3 py-2">
+              <div className="rounded-lg border border-emerald-300/20 bg-[#0b1219]/80 px-3 py-2">
                 <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-200/80">
                   Consumíveis (Tecla 2 alterna · E usa)
                 </div>
@@ -319,7 +314,49 @@ export function MenuInventario({
                   )}
                 </div>
               </div>
-            </div>
+
+              {/* Atalhos do modo construção (tecla C): só itens equipados pelo jogador */}
+              <div className="mt-2 rounded-lg border border-amber-300/25 bg-[#0b1219]/80 px-3 py-2" data-atalhos-construcao-inventario="true">
+                <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-amber-200/85">
+                  Construção (Tecla C posiciona)
+                </div>
+                <div className="flex items-center gap-2">
+                  {([0, 1, 2, 3, 4] as const).map((ci) => {
+                    const cid = inventario.construcaoBarra[ci];
+                    const cdef = cid && contarItemNaMochila(inventario, cid) > 0 ? CATALOGO_ITENS[cid] : null;
+                    const cqtd = cid ? contarItemNaMochila(inventario, cid) : 0;
+                    return (
+                      <button
+                        key={ci}
+                        type="button"
+                        onClick={() => {
+                          if (cdef && onDesequiparConstrucao) onDesequiparConstrucao(ci);
+                        }}
+                        title={
+                          cdef
+                            ? `${cdef.nome} ×${cqtd} (clique para tirar do atalho de construção)`
+                            : `Atalho de construção ${ci + 1} vazio`
+                        }
+                        className={`relative flex h-11 w-11 items-center justify-center rounded-lg border transition ${
+                          cdef ? 'border-amber-300/40 bg-[#1f1a12] hover:border-amber-300/70' : 'border-white/15 bg-[#0b1219]/85'
+                        }`}
+                      >
+                        {cdef ? (
+                          <>
+                            <IconeItem itemId={cdef.id} className="h-7 w-7" />
+                            <span className="absolute right-0.5 top-0 text-[9px] font-bold text-[#f4c668]">{cqtd}</span>
+                          </>
+                        ) : (
+                          <span className="text-[9px] text-slate-500">{ci + 1}</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="mt-1 text-[10px] leading-snug text-slate-400">
+                  Selecione um tijolo, escada, bancada, forja ou forno na mochila e clique em "Equipar na construção".
+                </div>
+              </div>
 
             {/* Resumo dos atributos do jogador */}
             <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 rounded-lg border border-white/10 bg-[#0b1219]/90 px-3 py-2.5 text-[11px]">
@@ -372,7 +409,8 @@ export function MenuInventario({
                 </span>
               </div>
             </div>
-            </>
+            </div>
+            </div>
             ) : (
             <div className="flex h-full flex-col gap-2.5">
               <div className="flex items-center justify-between">
@@ -425,29 +463,29 @@ export function MenuInventario({
                 })}
               </div>
 
-              <div className="scroll-fino flex max-h-[340px] min-h-0 flex-col gap-2 overflow-y-auto pr-1 md:max-h-none md:flex-1">
+              <div data-lista-criacao="6-por-vez" className="scroll-fino grid min-h-0 auto-rows-min grid-cols-1 content-start gap-1 overflow-y-auto pr-1 md:flex-1 md:grid-cols-2">
                 {receitasCriacaoDaSubAba(subAbaCriacao).map((receita) => {
                   const def = CATALOGO_ITENS[receita.resultadoId];
                   const status = podeFabricarReceita(inventario, receita, 1);
                   return (
                     <div
                       key={receita.id}
-                      className="flex items-center justify-between gap-2.5 rounded-lg border border-white/10 bg-[#0b1219]/90 p-2.5"
+                      className="flex items-center justify-between gap-1.5 rounded-lg border border-white/10 bg-[#0b1219]/90 px-1.5 py-0.5"
                     >
-                      <div className="flex min-w-0 items-start gap-2.5">
-                        <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-[#16222e]">
-                          <IconeItem itemId={def.id} className="h-11 w-11" />
+                      <div className="flex min-w-0 items-center gap-2">
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-[#16222e]">
+                          <IconeItem itemId={def.id} className="h-7 w-7" />
                         </div>
                         <div className="min-w-0">
-                          <div className="truncate text-xs font-semibold text-slate-100">
+                          <div className="truncate text-[11px] leading-tight font-semibold text-slate-100">
                             {def.nome}
                           </div>
                           {receita.nota && (
-                            <div className="text-[10px] leading-snug text-slate-400">
+                            <div className="truncate text-[9px] leading-tight text-slate-400" title={receita.nota}>
                               {receita.nota}
                             </div>
                           )}
-                          <div className="mt-1 flex flex-wrap gap-1.5">
+                          <div className="mt-0.5 flex flex-wrap gap-0.5">
                             {receita.ingredientes.map((ing) => {
                               const ingDef = CATALOGO_ITENS[ing.itemId];
                               const tem = contarItemNaMochila(inventario, ing.itemId);
@@ -455,7 +493,7 @@ export function MenuInventario({
                               return (
                                 <span
                                   key={ing.itemId}
-                                  className={`rounded border px-1.5 py-0.5 text-[9px] font-medium ${
+                                  className={`rounded border px-1 py-0 text-[9px] leading-[13px] font-medium ${
                                     ok
                                       ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-200'
                                       : 'border-red-400/30 bg-red-500/10 text-red-200'
@@ -498,7 +536,7 @@ export function MenuInventario({
 
           {/* LADO DIREITO: Mochila simples com 10 slots (2 linhas × 5 colunas) */}
           <div className="flex min-h-0 flex-col justify-between gap-3 rounded-lg border border-white/10 bg-[#121c26]/90 p-3.5">
-            <div className="scroll-fino min-h-0 md:flex-1 md:overflow-y-auto">
+            <div className="min-h-0 md:flex-1 md:overflow-hidden">
               <div className="mb-2.5 flex items-center justify-between text-xs">
                 <span className="font-semibold uppercase tracking-wide text-slate-200">
                   Mochila simples
@@ -666,22 +704,16 @@ export function MenuInventario({
                         {defAtiva.id === 'tocha_improvisada' ? 'Equipar na mão esquerda' : 'Equipar'}
                       </button>
                     )}
-                    {defAtiva.id === 'forno_tijolos' && (
+                    {ehItemPosicionavelConstrucao(defAtiva.id) && (
                       <button
                         type="button"
-                        onClick={() => onColocarFornoSlot(idxDetalhe)}
+                        onClick={() => onEquiparConstrucaoSlot(idxDetalhe)}
+                        title="Equipar no atalho de construção. Depois aperte C para abrir o modo construção e posicionar no mundo."
                         className="rounded-md border border-amber-300/50 bg-amber-500/20 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/30"
                       >
-                        Colocar forno no chão
-                      </button>
-                    )}
-                    {TIPOS_FORJA_COLOCAVEL.includes(defAtiva.id) && onColocarForjaSlot && (
-                      <button
-                        type="button"
-                        onClick={() => onColocarForjaSlot(idxDetalhe, defAtiva.id as TipoForjaColocavel)}
-                        className="rounded-md border border-orange-300/50 bg-orange-500/20 px-3 py-1.5 text-xs font-semibold text-orange-200 transition hover:bg-orange-500/30"
-                      >
-                        Colocar {defAtiva.nome} no chão
+                        {inventario.construcaoBarra.includes(defAtiva.id)
+                          ? 'Equipado na construção ✓'
+                          : 'Equipar na construção'}
                       </button>
                     )}
                     <button

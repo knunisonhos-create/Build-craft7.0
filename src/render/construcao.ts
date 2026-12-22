@@ -144,6 +144,7 @@ export class SistemaConstrucao {
   private posePreviewEscada: PoseEscadaParede | null = null;
 
   ativo = false;
+  previewSuspenso = false;
   modo: ModoConstrucao = 'parede';
   alturaTijolos = 1;
   tipoAtual: TipoBlocoConstrucao = 'tijolo_argila';
@@ -329,6 +330,23 @@ export class SistemaConstrucao {
     }
   }
 
+  /**
+   * Suspende/retoma a pré-visualização e os cliques de blocos (usado quando o modo construção
+   * está sem item equipado ou com uma estação/bancada selecionada, que tem prévia própria).
+   */
+  definirPreviewSuspenso(suspenso: boolean): void {
+    this.previewSuspenso = suspenso;
+    if (suspenso) {
+      this.cancelarSelecao();
+      this.meshCursor.visible = false;
+      this.previewEscadaGrupo.visible = false;
+    }
+  }
+
+  get estaPreviewSuspenso(): boolean {
+    return this.previewSuspenso;
+  }
+
   definirTipo(tipo: TipoBlocoConstrucao): void {
     if (this.tipoAtual !== tipo) {
       this.cancelarSelecao();
@@ -400,7 +418,7 @@ export class SistemaConstrucao {
     metadeMapa: number,
     amostrarAltura: (sx: number, sz: number) => number,
   ): void {
-    if (!this.ativo || this.tipoAtual === 'escada_madeira_amarrada') {
+    if (!this.ativo || this.previewSuspenso || this.tipoAtual === 'escada_madeira_amarrada') {
       this.meshPreview.visible = false;
       this.meshCursor.visible = false;
       return;
@@ -586,12 +604,13 @@ export class SistemaConstrucao {
     amostrarAltura: (sx: number, sz: number) => number,
     podeConfirmar?: (qtdBlocos: number, tipo: TipoBlocoConstrucao) => boolean,
   ): {
-    acao: 'ancorado' | 'construido' | 'bloqueado';
+    acao: 'ancorado' | 'construido' | 'bloqueado' | 'ignorado';
     chaveColisao?: string;
     cilindros?: CilindroColisao3D[];
     quantidadeBlocos?: number;
     tipo?: TipoBlocoConstrucao;
   } {
+    if (this.previewSuspenso) return { acao: 'ignorado' };
     if (!this.ancora) {
       const sx = gx - metadeMapa + 0.5;
       const sz = gz - metadeMapa + 0.5;
@@ -685,7 +704,7 @@ export class SistemaConstrucao {
     this.meshPreview.visible = false;
     this.meshCursor.visible = false;
 
-    if (!this.ativo || this.tipoAtual !== 'escada_madeira_amarrada') {
+    if (!this.ativo || this.previewSuspenso || this.tipoAtual !== 'escada_madeira_amarrada') {
       this.previewEscadaGrupo.visible = false;
       this.posePreviewEscada = null;
       return null;
@@ -829,7 +848,7 @@ export class SistemaConstrucao {
     podeConfirmar?: () => boolean,
   ): { acao: 'construido' | 'bloqueado' | 'invalido'; escada?: EscadaParede } {
     const pose = this.posePreviewEscada;
-    if (!pose) return { acao: 'invalido' };
+    if (this.previewSuspenso || !pose) return { acao: 'invalido' };
 
     // Evita duplicar exatamente no mesmo espaço
     for (let i = 0; i < this.escadasParede.length; i++) {

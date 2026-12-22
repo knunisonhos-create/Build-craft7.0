@@ -161,6 +161,58 @@ export type TipoBlocoConstrucao =
   | 'tabua_madeira'
   | 'escada_madeira_amarrada';
 
+/** Estações/bancadas que precisam ser posicionadas no mundo pelo modo construção. */
+export type TipoEstacaoPosicionavel =
+  | 'forno_tijolos'
+  | 'forja_cobre'
+  | 'forja_ferro'
+  | 'mesa_artesanato'
+  | 'bancada_culinaria'
+  | 'forno_tijolos_profissional';
+
+/** Qualquer item que pode ser equipado no atalho de construção e posicionado pelo modo construção (tecla C). */
+export type TipoItemConstrucao = TipoBlocoConstrucao | TipoEstacaoPosicionavel;
+
+export const ITENS_POSICIONAVEIS_CONSTRUCAO: readonly TipoItemConstrucao[] = [
+  'tijolo_argila',
+  'tijolo_barro',
+  'bloco_pedra',
+  'tabua_madeira',
+  'escada_madeira_amarrada',
+  'forno_tijolos',
+  'forja_cobre',
+  'forja_ferro',
+  'mesa_artesanato',
+  'bancada_culinaria',
+  'forno_tijolos_profissional',
+];
+
+export const ESTACOES_POSICIONAVEIS_CONSTRUCAO: readonly TipoEstacaoPosicionavel[] = [
+  'forno_tijolos',
+  'forja_cobre',
+  'forja_ferro',
+  'mesa_artesanato',
+  'bancada_culinaria',
+  'forno_tijolos_profissional',
+];
+
+export function ehItemPosicionavelConstrucao(id: TipoItemId | null | undefined): id is TipoItemConstrucao {
+  return !!id && (ITENS_POSICIONAVEIS_CONSTRUCAO as readonly string[]).includes(id);
+}
+
+export function ehEstacaoPosicionavel(id: TipoItemId | null | undefined): id is TipoEstacaoPosicionavel {
+  return !!id && (ESTACOES_POSICIONAVEIS_CONSTRUCAO as readonly string[]).includes(id);
+}
+
+export type BarraConstrucao = [
+  TipoItemConstrucao | null,
+  TipoItemConstrucao | null,
+  TipoItemConstrucao | null,
+  TipoItemConstrucao | null,
+  TipoItemConstrucao | null,
+];
+export type IndiceConstrucao = 0 | 1 | 2 | 3 | 4;
+
 export interface DefinicaoItem {
   id: TipoItemId;
   nome: string;
@@ -206,14 +258,9 @@ export interface EstadoInventario {
   armaAtivaIdx: 0 | 1;
   consumiveisBarra: [TipoItemId | null, TipoItemId | null, TipoItemId | null, TipoItemId | null];
   consumivelAtivoIdx: 0 | 1 | 2 | 3;
-  construcaoBarra: [
-    TipoBlocoConstrucao,
-    TipoBlocoConstrucao,
-    TipoBlocoConstrucao,
-    TipoBlocoConstrucao,
-    TipoBlocoConstrucao,
-  ];
-  construcaoAtivaIdx: 0 | 1 | 2 | 3 | 4;
+  /** Atalhos do modo construção (tecla C): só itens equipados pelo jogador; começa vazio. */
+  construcaoBarra: BarraConstrucao;
+  construcaoAtivaIdx: IndiceConstrucao;
   fome: number;
   sono: number;
 }
@@ -1488,13 +1535,7 @@ export function criarEstadoInventarioInicial(): EstadoInventario {
     armaAtivaIdx: 0,
     consumiveisBarra: ['pao', null, null, null],
     consumivelAtivoIdx: 0,
-    construcaoBarra: [
-      'tijolo_argila',
-      'tijolo_barro',
-      'bloco_pedra',
-      'tabua_madeira',
-      'escada_madeira_amarrada',
-    ],
+    construcaoBarra: [null, null, null, null, null],
     construcaoAtivaIdx: 0,
     fome: 100,
     sono: 100,
@@ -1892,7 +1933,7 @@ export function descartarSlotMochila(inv: EstadoInventario, slotIdx: number): Es
   if (!inv.mochila[slotIdx]) return inv;
   const mochila = inv.mochila.slice();
   mochila[slotIdx] = null;
-  return { ...inv, mochila };
+  return limparAtalhosConstrucaoSemEstoque({ ...inv, mochila });
 }
 
 export function desgastarArmaAtiva(inv: EstadoInventario, pontos = 1): EstadoInventario {
@@ -2001,7 +2042,7 @@ export function transferirDaMochilaParaBau(
   mochila[mochilaIdx] = null;
 
   return {
-    inv: { ...inv, mochila },
+    inv: limparAtalhosConstrucaoSemEstoque({ ...inv, mochila }),
     bau: novoBau,
     transferiu: true,
   };
@@ -2091,7 +2132,7 @@ export function removerItemDaMochila(
     }
   }
 
-  return { inv: { ...inv, mochila }, ok: true };
+  return { inv: limparAtalhosConstrucaoSemEstoque({ ...inv, mochila }), ok: true };
 }
 
 export interface IngredienteReceita {
@@ -2164,13 +2205,6 @@ export const RECEITAS_MANUAIS: ReceitaFabricacao[] = [
     nota: 'Equipamento da mão esquerda: ilumina ao redor por 5 minutos. Equipe para acender.',
   },
   {
-    id: 'bolsa_couro',
-    resultadoId: 'bolsa_couro',
-    resultadoQtd: 1,
-    ingredientes: [{ itemId: 'couro', quantidade: 3 }],
-    nota: 'Bolsa de couro feita com 3 un. de couro animal: permite até 15 slots na mochila.',
-  },
-  {
     id: 'lanca_madeira',
     resultadoId: 'lanca_madeira',
     resultadoQtd: 1,
@@ -2227,6 +2261,27 @@ export const RECEITAS_MANUAIS: ReceitaFabricacao[] = [
       { itemId: 'fibra_grama', quantidade: 3 },
     ],
     nota: 'Fixada em paredes verticais e empilhável. Segure W para subir.',
+  },
+  {
+    id: 'tijolo_barro',
+    resultadoId: 'tijolo_barro',
+    resultadoQtd: 2,
+    ingredientes: [{ itemId: 'terra_seca', quantidade: 2 }],
+    nota: 'Bloco de alvenaria para paredes, pisos e escadas. Equipe no atalho de construção e posicione com a tecla C.',
+  },
+  {
+    id: 'bloco_pedra',
+    resultadoId: 'bloco_pedra',
+    resultadoQtd: 2,
+    ingredientes: [{ itemId: 'pedra', quantidade: 2 }],
+    nota: 'Bloco de pedra para paredes, pisos e escadas. Equipe no atalho de construção e posicione com a tecla C.',
+  },
+  {
+    id: 'tabua_madeira',
+    resultadoId: 'tabua_madeira',
+    resultadoQtd: 2,
+    ingredientes: [{ itemId: 'madeira', quantidade: 2 }],
+    nota: 'Tábuas para paredes, pisos e cercas. Equipe no atalho de construção e posicione com a tecla C.',
   },
   {
     id: 'picareta_pedra',
@@ -2498,3 +2553,115 @@ export function ehTileDeTerra(tileId: string): boolean {
 }
 
 
+
+// ---------------------------------------------------------------------------
+// Atalhos do modo construção (tecla C)
+// ---------------------------------------------------------------------------
+
+export interface ResultadoEquiparConstrucao {
+  inv: EstadoInventario;
+  ok: boolean;
+  erro?: string;
+  slot?: IndiceConstrucao;
+  jaEquipado?: boolean;
+}
+
+/**
+ * Remove dos atalhos de construção qualquer item cuja quantidade na mochila chegou a 0
+ * (após posicionar o último, descartar, usar em receita etc.). Itens com 0 nunca ficam no modo construção.
+ */
+export function limparAtalhosConstrucaoSemEstoque(inv: EstadoInventario): EstadoInventario {
+  let mudou = false;
+  const barra = inv.construcaoBarra.map((id) => {
+    if (id && contarItemNaMochila(inv, id) <= 0) {
+      mudou = true;
+      return null;
+    }
+    return id;
+  }) as BarraConstrucao;
+  if (!mudou) return inv;
+  let ativo = inv.construcaoAtivaIdx;
+  if (!barra[ativo]) {
+    const prox = barra.findIndex((id) => id !== null);
+    ativo = (prox >= 0 ? prox : 0) as IndiceConstrucao;
+  }
+  return { ...inv, construcaoBarra: barra, construcaoAtivaIdx: ativo };
+}
+
+/**
+ * Equipa um item posicionável (tijolo/bloco, escada, bancada, forja, forno) da mochila num atalho
+ * de construção. Se já estiver equipado, apenas o seleciona. Usa o primeiro atalho vazio; se todos
+ * estiverem ocupados, substitui o atalho ativo. O item continua na mochila (é consumido ao posicionar).
+ */
+export function equiparConstrucaoDaMochila(
+  inv: EstadoInventario,
+  slotMochilaIdx: number,
+  slotAlvo?: IndiceConstrucao,
+): ResultadoEquiparConstrucao {
+  const base = limparAtalhosConstrucaoSemEstoque(inv);
+  const slot = base.mochila[slotMochilaIdx];
+  if (!slot || slot.quantidade <= 0) return { inv: base, ok: false, erro: 'Slot vazio.' };
+  if (!ehItemPosicionavelConstrucao(slot.itemId)) {
+    return { inv: base, ok: false, erro: 'Este item não é posicionável no modo construção.' };
+  }
+  const barra = [...base.construcaoBarra] as BarraConstrucao;
+  const existente = barra.findIndex((id) => id === slot.itemId);
+  if (existente >= 0) {
+    return {
+      inv: { ...base, construcaoAtivaIdx: existente as IndiceConstrucao },
+      ok: true,
+      slot: existente as IndiceConstrucao,
+      jaEquipado: true,
+    };
+  }
+  let destino: number;
+  if (slotAlvo !== undefined) destino = slotAlvo;
+  else {
+    const vazio = barra.findIndex((id) => id === null);
+    destino = vazio >= 0 ? vazio : base.construcaoAtivaIdx;
+  }
+  barra[destino] = slot.itemId;
+  return {
+    inv: { ...base, construcaoBarra: barra, construcaoAtivaIdx: destino as IndiceConstrucao },
+    ok: true,
+    slot: destino as IndiceConstrucao,
+  };
+}
+
+/** Tira o item de um atalho de construção (o item continua na mochila). */
+export function desequiparConstrucao(inv: EstadoInventario, idx: IndiceConstrucao): EstadoInventario {
+  const base = limparAtalhosConstrucaoSemEstoque(inv);
+  if (base.construcaoBarra[idx] === null) return base;
+  const barra = [...base.construcaoBarra] as BarraConstrucao;
+  barra[idx] = null;
+  let ativo = base.construcaoAtivaIdx;
+  if (ativo === idx) {
+    const prox = barra.findIndex((id) => id !== null);
+    ativo = (prox >= 0 ? prox : 0) as IndiceConstrucao;
+  }
+  return { ...base, construcaoBarra: barra, construcaoAtivaIdx: ativo };
+}
+
+/** Seleciona um atalho de construção (só se estiver ocupado). */
+export function selecionarAtalhoConstrucao(inv: EstadoInventario, idx: IndiceConstrucao): EstadoInventario {
+  const base = limparAtalhosConstrucaoSemEstoque(inv);
+  if (!base.construcaoBarra[idx]) return base;
+  return { ...base, construcaoAtivaIdx: idx };
+}
+
+/** Avança para o próximo atalho ocupado (tecla 3 no modo construção). */
+export function proximoAtalhoConstrucao(inv: EstadoInventario): EstadoInventario {
+  const base = limparAtalhosConstrucaoSemEstoque(inv);
+  const n = base.construcaoBarra.length;
+  for (let passo = 1; passo <= n; passo++) {
+    const i = (base.construcaoAtivaIdx + passo) % n;
+    if (base.construcaoBarra[i]) return { ...base, construcaoAtivaIdx: i as IndiceConstrucao };
+  }
+  return base;
+}
+
+/** Item atualmente selecionado no modo construção (ou null se nada estiver equipado). */
+export function obterItemConstrucaoAtivo(inv: EstadoInventario): TipoItemConstrucao | null {
+  const base = limparAtalhosConstrucaoSemEstoque(inv);
+  return base.construcaoBarra[base.construcaoAtivaIdx] ?? null;
+}

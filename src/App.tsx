@@ -37,7 +37,14 @@ import {
   type ReceitaFabricacao,
   type SlotEquipamentoId,
   type SlotInventario,
-  type TipoBlocoConstrucao,
+  limparAtalhosConstrucaoSemEstoque,
+  obterItemConstrucaoAtivo,
+  equiparConstrucaoDaMochila,
+  desequiparConstrucao,
+  selecionarAtalhoConstrucao,
+  proximoAtalhoConstrucao,
+  ehEstacaoPosicionavel,
+  type IndiceConstrucao,
   type TipoItemId,
 } from './jogo/inventarioLogica';
 import {
@@ -931,49 +938,86 @@ export default function App() {
           setAlvoMira(alvo);
         },
         onVerificarDisponivelConstrucao: (tipo, qtdBlocos) => {
-          if (tipo === 'tijolo_argila') {
-            return contarItemNaMochila(inventarioRef.current, 'tijolo_argila') >= qtdBlocos;
-          }
-          if (tipo === 'escada_madeira_amarrada') {
-            return contarItemNaMochila(inventarioRef.current, 'escada_madeira_amarrada') >= qtdBlocos;
-          }
-          return true;
+          // Nenhum bloco é infinito: todo item de construção consome do inventário.
+          return contarItemNaMochila(inventarioRef.current, tipo) >= qtdBlocos;
         },
         onConfirmarConstrucao: (tipo, qtdBlocos) => {
-          if (tipo === 'escada_madeira_amarrada') {
-            const disponivel = contarItemNaMochila(inventarioRef.current, 'escada_madeira_amarrada');
-            const res = removerItemDaMochila(
-              inventarioRef.current,
-              'escada_madeira_amarrada',
-              qtdBlocos,
-            );
-            if (!res.ok) {
-              tocarSfxUi('denied');
-              mostrarAvisoHud(
-                `Escadas insuficientes: precisa de ${qtdBlocos}, você tem ${disponivel}`,
-              );
-              return false;
-            }
-            tocarSfxUi('craft');
-            inventarioRef.current = res.inv;
-            setInventario(res.inv);
-            mostrarAvisoHud('-1 escada de madeira amarrada');
-            return true;
-          }
-          if (tipo !== 'tijolo_argila') return true;
-          const disponivel = contarItemNaMochila(inventarioRef.current, 'tijolo_argila');
-          const res = removerItemDaMochila(inventarioRef.current, 'tijolo_argila', qtdBlocos);
+          const disponivel = contarItemNaMochila(inventarioRef.current, tipo);
+          const res = removerItemDaMochila(inventarioRef.current, tipo, qtdBlocos);
           if (!res.ok) {
             tocarSfxUi('denied');
             mostrarAvisoHud(
-              `Tijolos insuficientes: precisa de ${qtdBlocos}, você tem ${disponivel}`,
+              `${CATALOGO_ITENS[tipo].nome}: precisa de ${qtdBlocos}, você tem ${disponivel}`,
             );
             return false;
           }
           tocarSfxUi('craft');
-          inventarioRef.current = res.inv;
-          setInventario(res.inv);
-          mostrarAvisoHud(`-${qtdBlocos} tijolo${qtdBlocos > 1 ? 's' : ''} de argila usado${qtdBlocos > 1 ? 's' : ''}`);
+          const limpo = limparAtalhosConstrucaoSemEstoque(res.inv);
+          inventarioRef.current = limpo;
+          setInventario(limpo);
+          mostrarAvisoHud(`-${qtdBlocos} ${CATALOGO_ITENS[tipo].nome}`);
+          sincronizarItemModoConstrucao(limpo);
+          return true;
+        },
+        onColocarEstacaoConstrucao: (tipo, pos) => {
+          const engine = engineRef.current;
+          if (!engine) return false;
+          if (contarItemNaMochila(inventarioRef.current, tipo) < 1) {
+            tocarSfxUi('denied');
+            mostrarAvisoHud(`Você não tem ${CATALOGO_ITENS[tipo].nome} na mochila`);
+            return false;
+          }
+          let id: string;
+          if (tipo === 'forno_tijolos') {
+            id = `forno_${contadorFornoRef.current}`;
+            contadorFornoRef.current += 1;
+            engine.colocarEstacaoEm(tipo, id, pos.x, pos.y, pos.z, pos.yaw);
+            const proximoFornos = {
+              ...fornosRef.current,
+              [id]: { id, filaRestante: 0, progressoMs: 0, prontos: 0 },
+            };
+            fornosRef.current = proximoFornos;
+            setFornos(proximoFornos);
+          } else {
+            id = `forja_${contadorForjaRef.current}`;
+            contadorForjaRef.current += 1;
+            engine.colocarEstacaoEm(tipo, id, pos.x, pos.y, pos.z, pos.yaw);
+            const novaForja: EstadoForjaDados = { id, tipo, x: pos.x, y: pos.y, z: pos.z, yaw: pos.yaw };
+            setForjas((prev) => {
+              const next = { ...prev, [id]: novaForja };
+              forjasRef.current = next;
+              return next;
+            });
+          }
+          const rem = removerItemDaMochila(inventarioRef.current, tipo, 1);
+          const limpo = limparAtalhosConstrucaoSemEstoque(rem.ok ? rem.inv : inventarioRef.current);
+          inventarioRef.current = limpo;
+          setInventario(limpo);
+          tocarSfxUi('craft');
+          mostrarAvisoHud(`${CATALOGO_ITENS[tipo].nome} posicionada! (-1)`);
+          sincronizarItemModoConstrucao(limpo);
+          {
+            const atualM = missoesEventoRef.current;
+            const vPos = engine.obterPosicaoVilaMundo();
+            if (atualM && vPos && atualM.status === 'ativa') {
+              const posMundo = engine.cenaParaMundo(pos.x, pos.z);
+              const proxM = registrarEstacaoConstruidaMissao(
+                atualM,
+                tipo,
+                posMundo.mundoX,
+                posMundo.mundoZ,
+                vPos.mundoX,
+                vPos.mundoZ,
+              );
+              if (proxM !== atualM) {
+                missoesEventoRef.current = proxM;
+                setMissoesEvento(proxM);
+                if (proxM.status === 'pronta_entrega') {
+                  mostrarAvisoHud('Estação construída para a vila! Volte ao aldeão para receber suas moedas.');
+                }
+              }
+            }
+          }
           return true;
         },
         onAtaqueArma: () => {
@@ -1465,18 +1509,27 @@ export default function App() {
     }));
   }, []);
 
-  const selecionarConstrucao = useCallback((idx: 0 | 1 | 2 | 3 | 4, tipo: TipoBlocoConstrucao) => {
-    setInventario((prev) => ({ ...prev, construcaoAtivaIdx: idx }));
+  /** Envia ao motor 3D o item atualmente selecionado nos atalhos de construção (ou null se vazio). */
+  const sincronizarItemModoConstrucao = useCallback((inv: EstadoInventario) => {
+    if (!modoConstrucaoRef.current) return;
+    engineRef.current?.definirTipoConstrucao(obterItemConstrucaoAtivo(inv));
+  }, []);
+
+  const selecionarConstrucao = useCallback((idx: IndiceConstrucao, _tipo: TipoItemId) => {
+    const inv = selecionarAtalhoConstrucao(inventarioRef.current, idx);
+    inventarioRef.current = inv;
+    setInventario(inv);
     setModoConstrucao(true);
-    engineRef.current?.definirModoConstrucao(true, tipo);
+    engineRef.current?.definirModoConstrucao(true, obterItemConstrucaoAtivo(inv));
   }, []);
 
   const alternarModoConstrucao = useCallback(() => {
     const proximo = !modoConstrucaoRef.current;
-    const inv = inventarioRef.current;
-    const tipo = inv.construcaoBarra[inv.construcaoAtivaIdx];
+    const inv = limparAtalhosConstrucaoSemEstoque(inventarioRef.current);
+    inventarioRef.current = inv;
+    setInventario(inv);
     setModoConstrucao(proximo);
-    engineRef.current?.definirModoConstrucao(proximo, tipo);
+    engineRef.current?.definirModoConstrucao(proximo, obterItemConstrucaoAtivo(inv));
   }, []);
 
   const handleCriarItem = useCallback((receita: ReceitaFabricacao): { ok: boolean; erro?: string } => {
@@ -1491,65 +1544,32 @@ export default function App() {
     return { ok: true };
   }, []);
 
-  const handleColocarForjaSlot = useCallback((slotIdx: number, tipo: TipoForja) => {
-    const slot = inventarioRef.current.mochila[slotIdx];
-    if (!slot || slot.itemId !== tipo) return;
-    const engine = engineRef.current;
-    if (!engine) return;
-
-    const forjaId = `forja_${contadorForjaRef.current}`;
-    const pos = engine.colocarForjaNaFrente(forjaId, tipo);
-    if (!pos) {
+  /** "Equipar na construção": o item vai para um atalho de construção e é posicionado pelo modo construção (C). */
+  const handleEquiparConstrucaoSlot = useCallback((slotIdx: number) => {
+    const res = equiparConstrucaoDaMochila(inventarioRef.current, slotIdx);
+    if (!res.ok) {
       tocarSfxUi('denied');
-      mostrarAvisoHud('Coloque a forja em terra firme');
+      mostrarAvisoHud(res.erro ?? 'Não foi possível equipar na construção');
       return;
     }
-
-    tocarSfxUi('craft');
-    contadorForjaRef.current += 1;
-    const rem = removerItemDaMochila(inventarioRef.current, tipo, 1);
-    if (rem.ok) {
-      inventarioRef.current = rem.inv;
-      setInventario(rem.inv);
-    }
-    const novaForja: EstadoForjaDados = {
-      id: forjaId,
-      tipo,
-      x: pos.x,
-      y: pos.y,
-      z: pos.z,
-      yaw: pos.yaw,
-    };
-    setForjas((prev) => {
-      const next = { ...prev, [forjaId]: novaForja };
-      forjasRef.current = next;
-      return next;
-    });
-    setInventarioAberto(false);
-    mostrarAvisoHud(`${CATALOGO_ITENS[tipo].nome} posicionada!`);
-    {
-      const atualM = missoesEventoRef.current;
-      const vPos = engine.obterPosicaoVilaMundo();
-      if (atualM && vPos && atualM.status === 'ativa') {
-        const posMundo = engine.cenaParaMundo(pos.x, pos.z);
-        const proxM = registrarEstacaoConstruidaMissao(
-          atualM,
-          tipo,
-          posMundo.mundoX,
-          posMundo.mundoZ,
-          vPos.mundoX,
-          vPos.mundoZ,
-        );
-        if (proxM !== atualM) {
-          missoesEventoRef.current = proxM;
-          setMissoesEvento(proxM);
-          if (proxM.status === 'pronta_entrega') {
-            mostrarAvisoHud('Estação construída para a vila! Volte ao aldeão para receber suas moedas.');
-          }
-        }
-      }
-    }
+    tocarSfxUi('equip');
+    inventarioRef.current = res.inv;
+    setInventario(res.inv);
+    const id = res.slot !== undefined ? res.inv.construcaoBarra[res.slot] : null;
+    const nome = id ? CATALOGO_ITENS[id].nome : 'Item';
+    mostrarAvisoHud(
+      res.jaEquipado
+        ? `${nome} já está no atalho de construção. Aperte C para posicionar.`
+        : `${nome} equipado no atalho de construção ${(res.slot ?? 0) + 1}. Aperte C para posicionar.`,
+    );
   }, [mostrarAvisoHud]);
+
+  const handleDesequiparConstrucao = useCallback((idx: IndiceConstrucao) => {
+    const inv = desequiparConstrucao(inventarioRef.current, idx);
+    inventarioRef.current = inv;
+    setInventario(inv);
+    sincronizarItemModoConstrucao(inv);
+  }, [sincronizarItemModoConstrucao]);
 
   const handleForjarItem = useCallback((receita: ReceitaForja): { ok: boolean; erro?: string } => {
     const res = fabricarNaForja(inventarioRef.current, receita);
@@ -1562,63 +1582,6 @@ export default function App() {
     setInventario(res.inv);
     return { ok: true };
   }, []);
-
-  const handleColocarFornoSlot = useCallback((slotIdx: number) => {
-    const slot = inventarioRef.current.mochila[slotIdx];
-    if (!slot || slot.itemId !== 'forno_tijolos') return;
-    const engine = engineRef.current;
-    if (!engine) return;
-
-    const fornoId = `forno_${contadorFornoRef.current}`;
-    const colocou = engine.colocarFornoNaFrente(fornoId);
-    if (!colocou) {
-      tocarSfxUi('denied');
-      mostrarAvisoHud('Coloque o forno em terra firme');
-      return;
-    }
-
-    tocarSfxUi('craft');
-    contadorFornoRef.current += 1;
-    const res = removerItemDaMochila(inventarioRef.current, 'forno_tijolos', 1);
-    if (res.ok) {
-      inventarioRef.current = res.inv;
-      setInventario(res.inv);
-    }
-
-    const novoEstado: EstadoFornoDados = {
-      id: fornoId,
-      filaRestante: 0,
-      progressoMs: 0,
-      prontos: 0,
-    };
-    const proximoFornos = { ...fornosRef.current, [fornoId]: novoEstado };
-    fornosRef.current = proximoFornos;
-    setFornos(proximoFornos);
-    setInventarioAberto(false);
-    mostrarAvisoHud('Forno de tijolos simples posicionado');
-    {
-      const atualM = missoesEventoRef.current;
-      const vPos = engine.obterPosicaoVilaMundo();
-      if (atualM && vPos && atualM.status === 'ativa') {
-        const jPos = engine.obterPosicaoJogadorMundo();
-        const proxM = registrarEstacaoConstruidaMissao(
-          atualM,
-          'forno_tijolos',
-          jPos.mundoX,
-          jPos.mundoZ,
-          vPos.mundoX,
-          vPos.mundoZ,
-        );
-        if (proxM !== atualM) {
-          missoesEventoRef.current = proxM;
-          setMissoesEvento(proxM);
-          if (proxM.status === 'pronta_entrega') {
-            mostrarAvisoHud('Forno construído para a vila! Volte ao aldeão para receber suas moedas.');
-          }
-        }
-      }
-    }
-  }, [mostrarAvisoHud]);
 
   const handleIniciarFabricacaoForno = useCallback((fornoId: string, quantidade: number) => {
     const atualForno = fornosRef.current[fornoId];
@@ -1757,7 +1720,15 @@ export default function App() {
         return;
       }
 
-      if (ev.code === 'Digit1') {
+      const idxNumero = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].indexOf(ev.code);
+      if (modoConstrucaoRef.current && idxNumero >= 0 && ev.code !== 'Digit3') {
+        // No modo construção, 1–5 escolhem o atalho de construção correspondente.
+        ev.preventDefault();
+        const inv = selecionarAtalhoConstrucao(inventarioRef.current, idxNumero as IndiceConstrucao);
+        inventarioRef.current = inv;
+        setInventario(inv);
+        engineRef.current?.definirTipoConstrucao(obterItemConstrucaoAtivo(inv));
+      } else if (ev.code === 'Digit1') {
         ev.preventDefault();
         alternarArmaAB();
       } else if (ev.code === 'Digit2') {
@@ -1797,25 +1768,22 @@ export default function App() {
         if (!modoConstrucaoRef.current) return;
         ev.preventDefault();
         const inv = inventarioRef.current;
-        const proximoIdx = ((inv.construcaoAtivaIdx + 1) % inv.construcaoBarra.length) as
-          | 0
-          | 1
-          | 2
-          | 3
-          | 4;
-        const tipo = inv.construcaoBarra[proximoIdx];
-        setInventario((prev) => ({ ...prev, construcaoAtivaIdx: proximoIdx }));
-        engineRef.current?.definirTipoConstrucao(tipo);
+        const prox = proximoAtalhoConstrucao(inventarioRef.current);
+        inventarioRef.current = prox;
+        setInventario(prox);
+        engineRef.current?.definirTipoConstrucao(obterItemConstrucaoAtivo(prox));
       } else if (ev.code === 'KeyT') {
         if (!modoConstrucaoRef.current) return;
         const inv = inventarioRef.current;
-        if (inv.construcaoBarra[inv.construcaoAtivaIdx] === 'escada_madeira_amarrada') return;
+        const ativoC = obterItemConstrucaoAtivo(inv);
+        if (!ativoC || ativoC === 'escada_madeira_amarrada' || ehEstacaoPosicionavel(ativoC)) return;
         ev.preventDefault();
         engineRef.current?.elevarAlturaConstrucao();
       } else if (ev.code === 'KeyV') {
         if (!modoConstrucaoRef.current) return;
         const inv = inventarioRef.current;
-        if (inv.construcaoBarra[inv.construcaoAtivaIdx] === 'escada_madeira_amarrada') return;
+        const ativoC = obterItemConstrucaoAtivo(inv);
+        if (!ativoC || ativoC === 'escada_madeira_amarrada' || ehEstacaoPosicionavel(ativoC)) return;
         ev.preventDefault();
         const novoModo = engineRef.current?.alternarModoConstrucao();
         if (novoModo) {
@@ -2469,8 +2437,8 @@ export default function App() {
                 setInventario((prev) => descartarSlotMochila(prev, slotIdx));
               }}
               onCriarItem={handleCriarItem}
-              onColocarFornoSlot={handleColocarFornoSlot}
-              onColocarForjaSlot={handleColocarForjaSlot}
+              onEquiparConstrucaoSlot={handleEquiparConstrucaoSlot}
+              onDesequiparConstrucao={handleDesequiparConstrucao}
               onEquiparConsumivelSlot={(slotIdx) => {
                 const res = equiparConsumivelDaMochila(inventarioRef.current, slotIdx);
                 if (!res.ok) {

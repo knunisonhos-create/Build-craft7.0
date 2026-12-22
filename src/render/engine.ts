@@ -70,7 +70,10 @@ import {
 import {
   CATALOGO_ITENS,
   ehTileDeTerra,
+  ehEstacaoPosicionavel,
   type TipoBlocoConstrucao,
+  type TipoEstacaoPosicionavel,
+  type TipoItemConstrucao,
   type TipoItemId,
 } from '../jogo/inventarioLogica';
 import { MATERIAL_BLOCO_PADRAO } from './texturasBlocos';
@@ -188,6 +191,11 @@ export interface CallbacksEngine {
   onAcertoCriatura?: (resultados: ResultadoAtaque[]) => void;
   onAlvoMiraChange?: (alvo: AlvoMiraFP) => void;
   onConfirmarConstrucao?: (tipo: TipoBlocoConstrucao, qtdBlocos: number) => boolean;
+  /** Clique no modo construção com uma estação/bancada selecionada: posiciona no ponto mirado. */
+  onColocarEstacaoConstrucao?: (
+    tipo: TipoEstacaoPosicionavel,
+    pos: { x: number; y: number; z: number; yaw: number },
+  ) => boolean;
   onVerificarDisponivelConstrucao?: (tipo: TipoBlocoConstrucao, qtdBlocos: number) => boolean;
   onAtaqueArma?: () => void;
   onVerificarFlecha?: () => boolean;
@@ -1446,14 +1454,20 @@ export class EngineIlha {
     this.cameraFP.definirEstadoSonoAnim(frac);
   }
 
-  definirModoConstrucao(ativo: boolean, tipo?: TipoBlocoConstrucao): void {
+  /** Item selecionado no modo construção (null = nenhum item equipado nos atalhos). */
+  private itemModoConstrucao: TipoItemConstrucao | null = null;
+  private previewEstacaoGrupo: THREE.Group | null = null;
+  private previewEstacaoTipo: TipoEstacaoPosicionavel | null = null;
+  private previewEstacaoAlvo: { x: number; y: number; z: number; yaw: number; valido: boolean } | null = null;
+
+  definirModoConstrucao(ativo: boolean, tipo?: TipoItemConstrucao | null): void {
     this.construcao.definirAtivo(ativo);
-    if (tipo) this.construcao.definirTipo(tipo);
+    this.aplicarItemModoConstrucao(tipo ?? null);
     this.emitirEstadoConstrucao();
   }
 
-  definirTipoConstrucao(tipo: TipoBlocoConstrucao): void {
-    this.construcao.definirTipo(tipo);
+  definirTipoConstrucao(tipo: TipoItemConstrucao | null): void {
+    this.aplicarItemModoConstrucao(tipo);
     if (this.construcao.ativo && this.mapaAtual) {
       if (tipo === 'escada_madeira_amarrada') {
         this.atualizarPreviewEscadaNaTela(0, 0, true);
@@ -1493,6 +1507,137 @@ export class EngineIlha {
       (sx, sz) => this.amostrarMundoCriatura(sx, sz)?.altura ?? 0,
       temRecurso,
     );
+  }
+
+  private aplicarItemModoConstrucao(tipo: TipoItemConstrucao | null): void {
+    this.itemModoConstrucao = tipo;
+    const ehBloco = tipo !== null && !ehEstacaoPosicionavel(tipo);
+    this.construcao.definirPreviewSuspenso(!ehBloco);
+    if (ehBloco) this.construcao.definirTipo(tipo as TipoBlocoConstrucao);
+    this.atualizarPreviewEstacao();
+    if (this.construcao.ativo && this.mapaAtual && ehBloco) {
+      if (tipo === 'escada_madeira_amarrada') {
+        this.atualizarPreviewEscadaNaTela(0, 0, true);
+      } else {
+        const custo = this.construcao.obterCustoAtual();
+        const disp = this.callbacks.onVerificarDisponivelConstrucao
+          ? this.callbacks.onVerificarDisponivelConstrucao(this.construcao.tipoAtual, custo)
+          : true;
+        this.construcao.definirPreviewInsuficiente(!disp);
+      }
+    }
+  }
+
+  /** Ponto mirado para posicionar uma estação: tile sob a mira, limitado a ~7 tiles do jogador. */
+  private calcularAlvoEstacao(): { x: number; y: number; z: number; yaw: number; valido: boolean } | null {
+    if (!this.mapaAtual) return null;
+    const metade = this.mapaAtual.tamanho * 0.5;
+    const [gx, gz] = this.obterTileConstrucao(0, 0, true);
+    let x = gx - metade + 0.5;
+    let z = gz - metade + 0.5;
+    const px = this.cameraFP.posicao.x;
+    const pz = this.cameraFP.posicao.z;
+    const dx = x - px;
+    const dz = z - pz;
+    const dist = Math.hypot(dx, dz);
+    const maxDist = 7;
+    if (dist > maxDist) {
+      x = px + (dx / dist) * maxDist;
+      z = pz + (dz / dist) * maxDist;
+    } else if (dist < 1.3) {
+      this.cameraFP.obterFrenteHorizontal(this.frenteFPTemp);
+      x = px + this.frenteFPTemp.x * 2.2;
+      z = pz + this.frenteFPTemp.z * 2.2;
+    }
+    const am = this.amostrarMundoCriatura(x, z);
+    const yaw = Math.atan2(px - x, pz - z);
+    if (!am) return { x, y: 0, z, yaw, valido: false };
+    return { x, y: am.altura, z, yaw, valido: !am.ehAgua };
+  }
+
+  private atualizarPreviewEstacao(): void {
+    const tipo = this.itemModoConstrucao;
+    const mostrar = this.construcao.ativo && tipo !== null && ehEstacaoPosicionavel(tipo) && !!this.mapaAtual;
+    if (!mostrar) {
+      if (this.previewEstacaoGrupo) this.previewEstacaoGrupo.visible = false;
+      this.previewEstacaoAlvo = null;
+      return;
+    }
+    if (!this.previewEstacaoGrupo || this.previewEstacaoTipo !== tipo) {
+      if (this.previewEstacaoGrupo) this.scene.remove(this.previewEstacaoGrupo);
+      const g = new THREE.Group();
+      const dims: Record<TipoEstacaoPosicionavel, [number, number, number]> = {
+        mesa_artesanato: [1.6, 1.0, 0.95],
+        bancada_culinaria: [1.5, 1.0, 0.9],
+        forja_cobre: [1.5, 1.5, 1.5],
+        forja_ferro: [1.6, 1.6, 1.6],
+        forno_tijolos: [1.3, 1.4, 1.3],
+        forno_tijolos_profissional: [1.7, 1.8, 1.7],
+      };
+      const [w, h, d] = dims[tipo as TipoEstacaoPosicionavel];
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xf4c668,
+        transparent: true,
+        opacity: 0.32,
+        depthWrite: false,
+      });
+      const caixa = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      caixa.position.y = h * 0.5;
+      g.add(caixa);
+      const borda = new THREE.LineSegments(
+        new THREE.EdgesGeometry(new THREE.BoxGeometry(w, h, d)),
+        new THREE.LineBasicMaterial({ color: 0xf4c668 }),
+      );
+      borda.position.y = h * 0.5;
+      g.add(borda);
+      // Marca a frente da estação
+      const frente = new THREE.Mesh(
+        new THREE.BoxGeometry(w * 0.3, 0.06, 0.18),
+        new THREE.MeshBasicMaterial({ color: 0xfff1c2 }),
+      );
+      frente.position.set(0, 0.04, d * 0.5 + 0.12);
+      g.add(frente);
+      this.scene.add(g);
+      this.previewEstacaoGrupo = g;
+      this.previewEstacaoTipo = tipo as TipoEstacaoPosicionavel;
+    }
+    const alvo = this.calcularAlvoEstacao();
+    this.previewEstacaoAlvo = alvo;
+    const g = this.previewEstacaoGrupo!;
+    if (!alvo) {
+      g.visible = false;
+      return;
+    }
+    g.visible = true;
+    g.position.set(alvo.x, alvo.y, alvo.z);
+    g.rotation.y = alvo.yaw;
+    const cor = alvo.valido ? 0xf4c668 : 0xef4444;
+    g.traverse((o) => {
+      const m = (o as THREE.Mesh).material as THREE.MeshBasicMaterial | THREE.LineBasicMaterial | undefined;
+      if (m && 'color' in m) m.color.setHex(cor);
+    });
+  }
+
+  /** Posiciona uma estação exatamente no ponto indicado (mesma lógica 3D/colisor da colocação existente). */
+  colocarEstacaoEm(
+    tipo: TipoEstacaoPosicionavel,
+    id: string,
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+  ): void {
+    if (tipo === 'forno_tijolos') {
+      this.fornos.adicionarForno(id, x, y, z, yaw);
+      this.colisaoProps.registrarCilindros(`forno_${id}`, [
+        { x, z, yBase: y, altura: 1.5, raio: 0.72 },
+      ]);
+    } else {
+      this.forjas.adicionarForja(id, tipo, x, y, z, yaw);
+      this.colisaoProps.registrarCilindros(`forja_${id}`, [
+        { x, z, yBase: y, altura: 1.8, raio: 0.92 },
+      ]);
+    }
   }
 
   alternarModoConstrucao(): ModoConstrucao {
@@ -1685,6 +1830,24 @@ export class EngineIlha {
 
     // 1. Modo construção: escada vertical de parede OU estrutura linear (parede/plano/rampa)
     if (this.construcao.ativo) {
+      const itemSel = this.itemModoConstrucao;
+      if (itemSel === null) {
+        // Nenhum item equipado nos atalhos de construção: nada a posicionar.
+        return true;
+      }
+      if (ehEstacaoPosicionavel(itemSel)) {
+        this.atualizarPreviewEstacao();
+        const alvo = this.previewEstacaoAlvo;
+        if (!alvo || !alvo.valido) return true;
+        this.callbacks.onColocarEstacaoConstrucao?.(itemSel, {
+          x: alvo.x,
+          y: alvo.y,
+          z: alvo.z,
+          yaw: alvo.yaw,
+        });
+        this.emitirEstadoConstrucao();
+        return true;
+      }
       if (this.construcao.tipoAtual === 'escada_madeira_amarrada') {
         this.atualizarPreviewEscadaNaTela(clientX, clientY, usarCentro);
         this.construcao.colocarEscadaParede(() => {
@@ -3114,7 +3277,9 @@ export class EngineIlha {
       this.atualizarAlvoMira(agora);
     }
     if (emFP && this.construcao.ativo && this.mapaAtual) {
-      if (this.construcao.tipoAtual === 'escada_madeira_amarrada') {
+      if (this.itemModoConstrucao === null || ehEstacaoPosicionavel(this.itemModoConstrucao)) {
+        this.atualizarPreviewEstacao();
+      } else if (this.construcao.tipoAtual === 'escada_madeira_amarrada') {
         this.atualizarPreviewEscadaNaTela(0, 0, true);
       } else {
         const metade = this.mapaAtual.tamanho * 0.5;

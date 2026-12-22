@@ -5,6 +5,7 @@ import { gerarChunk } from '../gen/geracao';
 import { PARAMETROS_PADRAO, TAMANHO_CHUNK } from '../tipos';
 import { temSpritePixelArt } from '../ui/pixelArtSprites';
 import { comprarItemLoja } from './iaVilaLogica';
+import { fabricarNaForja, obterReceitasForja } from './recursosForjasLogica';
 import {
   CATALOGO_ITENS,
   RECEITAS_MANUAIS,
@@ -142,13 +143,18 @@ test('Tocha Improvisada: receita madeira + seiva + fibra em Equipamentos, mão e
 });
 
 test('Bolsa de Couro (3 couros) e Bolsa da Loja permitem até 15 slots no total, sem somar +15', () => {
-  const manual = RECEITAS_MANUAIS.find((r) => r.resultadoId === 'bolsa_couro');
-  assert.ok(manual, 'bolsa de couro fabricável manualmente');
-  assert.deepEqual(manual!.ingredientes, [{ itemId: 'couro', quantidade: 3 }]);
-  assert.ok(receitasCriacaoDaSubAba('equipamentos').some((r) => r.resultadoId === 'bolsa_couro'));
+  // A Bolsa de Couro NÃO fica no menu de criação simples: só é feita na Mesa de Artesanato.
+  assert.equal(RECEITAS_MANUAIS.some((r) => r.resultadoId === 'bolsa_couro'), false, 'bolsa_couro fora da criação manual');
+  assert.equal(RECEITAS_MANUAIS.some((r) => (r.resultadoId as string) === 'bolsa_simples'), false);
+  for (const sub of ['equipamentos', 'construcao', 'fabricacao'] as const) {
+    assert.equal(receitasCriacaoDaSubAba(sub).some((r) => r.resultadoId === 'bolsa_couro'), false, sub);
+  }
+  const mesa = obterReceitasForja('mesa_artesanato').find((r) => r.resultadoId === 'bolsa_couro');
+  assert.ok(mesa, 'bolsa de couro fabricável na mesa de artesanato');
+  assert.deepEqual(mesa!.ingredientes, [{ itemId: 'couro', quantidade: 3 }]);
   assert.equal(temSpritePixelArt('bolsa_couro'), true);
 
-  const feito = fabricarReceitaManual(invCom([['couro', 3]]), manual!);
+  const feito = fabricarNaForja(invCom([['couro', 3]]), mesa!);
   assert.equal(feito.ok, true);
   const idx = feito.inv.mochila.findIndex((s) => s?.itemId === 'bolsa_couro');
   const eqCouro = equiparItemDaMochila(feito.inv, idx);
@@ -185,7 +191,7 @@ test('Bolsa de Couro (3 couros) e Bolsa da Loja permitem até 15 slots no total,
 
 test('janela do inventário tem tamanho máximo fixo e o card de detalhes tem altura fixa com rolagem', () => {
   const src = readFileSync(new URL('../ui/MenuInventario.tsx', import.meta.url), 'utf8');
-  assert.ok(src.includes('h-[min(92vh,760px)] w-[min(96vw,1024px)]'));
+  assert.ok(src.includes('h-[min(92vh,760px)] w-[min(97vw,1280px)]'));
   assert.ok(!src.includes('max-w-5xl max-h-[92vh] overflow-y-auto'));
   assert.ok(src.includes('data-card-detalhes="altura-fixa"'));
   assert.ok(/data-card-detalhes="altura-fixa"[^>]*h-\[210px\][^>]*overflow-y-auto/.test(src));
