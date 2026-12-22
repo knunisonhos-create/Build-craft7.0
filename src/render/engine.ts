@@ -34,9 +34,18 @@ import {
   ModoVisualizacao,
   TAMANHO_CHUNK,
   type InfoTileInspecionado,
+  type LotePropInstancias,
   type QualidadeGrafica,
   type ResultadoGeracaoWorker,
 } from '../tipos';
+import {
+  filtrarLotesPropsForaChunks,
+  sincronizarChunksNoMapaInicial,
+} from '../gen/mundo/sincronizarMapaAplanamento';
+import {
+  escolherLocalAcampamento,
+  escolherLocalVila,
+} from '../jogo/escolhaLocalEstrutura';
 import { AcampamentoInicial } from './acampamento';
 import { ArmaPrimeiraPessoa } from './armaPrimeiraPessoa';
 import { criarMaterialAgua, criarOceanoInfinito, type UniformsAgua } from './agua';
@@ -1094,6 +1103,10 @@ export class EngineIlha {
           }
         : null,
     );
+
+    this.chunksTerrenoJanelaRemovidos.clear();
+    this.chunksAguaJanelaRemovidos.clear();
+    this.lotesCenaJanela = lotesCena;
 
     this.colisaoProps.limparTudo();
     this.colisaoProps.definirJanelaInicial(lotesCena);
@@ -2292,45 +2305,33 @@ export class EngineIlha {
     raioPlano: number;
     raioTransicao: number;
   }): void {
-    this.streaming.registrarZonaAplanamento(zona);
+    // 1. Regenera TODOS os chunks afetados no streaming (lajes, elevação, altitude, água, tiles e props)
+    const chunksRegenerados = this.streaming.registrarZonaAplanamento(zona);
 
     const m = this.mapaAtual;
     if (!m) return;
-    const tam = m.tamanho;
-    const metade = tam * 0.5;
-    const cenaX = zona.mundoX + this.offsetCenaX;
-    const cenaZ = zona.mundoZ + this.offsetCenaZ;
-    const raioTotal = zona.raioPlano + zona.raioTransicao;
 
-    // 1. Atualiza elevacao/tipoAgua do mapa inicial para que física e amostragem vejam o chão 100% plano e seco
-    const gxMin = Math.max(0, Math.floor(cenaX + metade - raioTotal - 1));
-    const gxMax = Math.min(tam - 1, Math.ceil(cenaX + metade + raioTotal + 1));
-    const gzMin = Math.max(0, Math.floor(cenaZ + metade - raioTotal - 1));
-    const gzMax = Math.min(tam - 1, Math.ceil(cenaZ + metade + raioTotal + 1));
-    for (let lz = gzMin; lz <= gzMax; lz++) {
-      const sz = lz - metade + 0.5;
-      const dz = sz - cenaZ;
-      for (let lx = gxMin; lx <= gxMax; lx++) {
-        const sx = lx - metade + 0.5;
-        const dx = sx - cenaX;
-        const dist = Math.hypot(dx, dz);
-        if (dist > raioTotal) continue;
-        const i = lz * tam + lx;
-        if (dist <= zona.raioPlano) {
-          m.elevacao[i] = zona.alturaAlvo;
-          m.tipoAgua[i] = 0;
-        } else {
-          const tt = (dist - zona.raioPlano) / Math.max(0.001, zona.raioTransicao);
-          const ss = tt * tt * (3 - 2 * tt);
-          m.elevacao[i] = zona.alturaAlvo * (1 - ss) + m.elevacao[i] * ss;
-        }
-      }
+    // 2. Copia bit-a-bit os chunks regenerados para dentro do mapa inicial (fonte única da verdade:
+    //    lajes, elevação, altitude, tipoAgua, tile, bioma, inclinação, clima e metaShaderRgba).
+    //    Assim a física do jogador, criaturas, raycast e colisões veem exatamente o mesmo terreno
+    //    plano que a malha visual renderizada.
+    sincronizarChunksNoMapaInicial(m, this.origemJanelaX, this.origemJanelaZ, chunksRegenerados);
+    if (this.mapaMetaTex) {
+      this.mapaMetaTex.needsUpdate = true;
     }
 
-    // 2. Remove chunks antigos da janela inicial que tocam a zona aplanada e LIBERA esses chunks
-    //    para o streaming, que desenha a versão plana regenerada (sem pilares/nascentes).
-    //    Antes, a caixa de exclusão da janela inicial impedia o streaming de redesenhá-los,
-    //    deixando o chão da vila/acampamento invisível (via-se o céu através do terreno).
+    // 3. Remove malhas antigas (terreno e água) da janela inicial para os chunks regenerados e
+    //    LIBERA esses chunks para o streaming desenhar a versão plana regenerada.
+    const chavesRegeneradas = new Set<string>();
+    for (let i = 0; i < chunksRegenerados.length; i++) {
+      const c = chunksRegenerados[i];
+      const chave = `${c.cx},${c.cz}`;
+      chavesRegeneradas.add(chave);
+      this.chunksTerrenoJanelaRemovidos.add(chave);
+      this.chunksAguaJanelaRemovidos.add(chave);
+      this.streaming.liberarChunkJanelaInicial(c.cx, c.cz);
+    }
+
     const grupos: Array<[THREE.Group, Set<string>]> = [
       [this.grupoTerreno, this.chunksTerrenoJanelaRemovidos],
       [this.grupoAgua, this.chunksAguaJanelaRemovidos],
@@ -2341,88 +2342,56 @@ export class EngineIlha {
         const centroCenaX = obj.userData.cx as number | undefined;
         const centroCenaZ = obj.userData.cz as number | undefined;
         if (centroCenaX === undefined || centroCenaZ === undefined) continue;
-        // userData guarda o centro do chunk em coordenadas de cena; streaming usa índices globais
-        // centro local da janela (cxLocal·16 + 8) -> centro global = origem da janela + centro local
-        // userData.cx/cz = centro GLOBAL do chunk + offsetCena, então basta tirar o offset.
-        // (Somar origemJanelaX/Z deslocava a busca ~200 tiles e nenhum chunk da janela inicial
-        // era removido/liberado: o chão antigo, não aplanado, continuava desenhado.)
         const centroGlobalX = centroGlobalChunkJanela(centroCenaX, this.offsetCenaX);
         const centroGlobalZ = centroGlobalChunkJanela(centroCenaZ, this.offsetCenaZ);
-        const meia = TAMANHO_CHUNK * 0.5;
-        const pertoX = Math.max(centroGlobalX - meia, Math.min(zona.mundoX, centroGlobalX + meia));
-        const pertoZ = Math.max(centroGlobalZ - meia, Math.min(zona.mundoZ, centroGlobalZ + meia));
-        const dx = pertoX - zona.mundoX;
-        const dz = pertoZ - zona.mundoZ;
-        if (dx * dx + dz * dz > raioTotal * raioTotal) continue;
+        const chave = `${Math.floor(centroGlobalX / TAMANHO_CHUNK)},${Math.floor(centroGlobalZ / TAMANHO_CHUNK)}`;
+        if (!chavesRegeneradas.has(chave)) continue;
         grp.remove(obj);
         if (obj instanceof THREE.Mesh) obj.geometry.dispose();
-        removidos.add(`${Math.floor(centroGlobalX / TAMANHO_CHUNK)},${Math.floor(centroGlobalZ / TAMANHO_CHUNK)}`);
+        removidos.add(chave);
       }
     }
-    for (const chave of this.chunksTerrenoJanelaRemovidos) {
-      const sep = chave.indexOf(',');
-      this.streaming.liberarChunkJanelaInicial(Number(chave.slice(0, sep)), Number(chave.slice(sep + 1)));
-    }
-    for (const chave of this.chunksAguaJanelaRemovidos) {
-      const sep = chave.indexOf(',');
-      this.streaming.liberarChunkJanelaInicial(Number(chave.slice(0, sep)), Number(chave.slice(sep + 1)));
-    }
+
+    // 4. Remove props, colisores, nodos de coleta, grama e recursos de chão pré-aplanamento da janela
+    //    inicial nos chunks liberados (agora o streaming assume 100% desses chunks já regenerados).
+    const usarSombras = !this.isSoftwareGl && this.qualidade !== 'baixa';
+    const lotesFiltrados = filtrarLotesPropsForaChunks(
+      this.lotesCenaJanela,
+      this.offsetCenaX,
+      this.offsetCenaZ,
+      this.chunksTerrenoJanelaRemovidos,
+    );
+    this.colisaoProps.definirJanelaInicial(lotesFiltrados);
+    this.props.carregarLotes(lotesFiltrados, usarSombras);
+    this.nodosColeta.removerChunk('inicial');
+    this.nodosColeta.registrarChunk('inicial', lotesFiltrados, this.props.grupo, this.horaTotalJogo);
+    this.coberturaGrama.carregarMapa(m, this.chunksTerrenoJanelaRemovidos);
+    this.recursosChao.carregarMapa(m, lotesFiltrados, this.chunksTerrenoJanelaRemovidos);
   }
 
   private readonly chunksTerrenoJanelaRemovidos = new Set<string>();
   private readonly chunksAguaJanelaRemovidos = new Set<string>();
+  private lotesCenaJanela: LotePropInstancias[] = [];
 
-  private posicionarVilaPertoSpawn(spawnGx: number, spawnGz: number): void {
+  private posicionarVilaPertoSpawn(
+    spawnGx: number,
+    spawnGz: number,
+    campGx = spawnGx,
+    campGz = spawnGz,
+  ): void {
     const m = this.mapaAtual;
     if (!m) return;
     const metade = m.tamanho * 0.5;
     const spawnSX = spawnGx - metade + 0.5;
     const spawnSZ = spawnGz - metade + 0.5;
 
-    let melhorX = spawnSX + 16;
-    let melhorZ = spawnSZ + 10;
-    let melhorCusto = Infinity;
-
-    for (let i = 0; i < 24; i++) {
-      const ang = (i / 24) * Math.PI * 2;
-      for (const r of [18, 24, 30, 36]) {
-        const cx = spawnSX + Math.cos(ang) * r;
-        const cz = spawnSZ + Math.sin(ang) * r;
-        const centro = this.amostrarMundoCriatura(cx, cz);
-        if (!centro || centro.ehAgua) continue;
-        let aguaCount = 0;
-        let varH = 0;
-        let maxDiff = 0;
-        for (const raioAmostra of [4.5, 9.5, 15.5]) {
-          for (let k = 0; k < 8; k++) {
-            const a2 = (k / 8) * Math.PI * 2;
-            const p = this.amostrarMundoCriatura(
-              cx + Math.cos(a2) * raioAmostra,
-              cz + Math.sin(a2) * raioAmostra,
-            );
-            if (!p || p.ehAgua) {
-              aguaCount++;
-            } else {
-              const d = Math.abs(p.altura - centro.altura);
-              varH += d;
-              if (d > maxDiff) maxDiff = d;
-            }
-          }
-        }
-        // Rejeita fortemente locais sobre nascentes/rios ou penhascos íngremes
-        const penalidadePenhasco = maxDiff > 1.8 ? (maxDiff - 1.8) * 18 : 0;
-        const custo = aguaCount * 40 + varH + penalidadePenhasco;
-        if (custo < melhorCusto) {
-          melhorCusto = custo;
-          melhorX = cx;
-          melhorZ = cz;
-        }
-      }
-    }
+    // Escolhe terreno 100% seco e suave em todo o raio da vila + horta (27 tiles), longe do acampamento
+    const localVila = escolherLocalVila(m, campGx, campGz);
+    const melhorX = localVila.cenaX;
+    const melhorZ = localVila.cenaZ;
+    const altVila = localVila.alturaBase;
 
     // Aplana o terreno da vila (casas, praça, loja e horta 4×7) no streaming E no mapa inicial
-    // Altura do poço central, encaixada na laje (0.25) usada pela malha do terreno
-    const altVila = alturaNaLaje(Math.max(0.5, this.amostrarMundoCriatura(melhorX, melhorZ)?.altura ?? 1.0));
     const zonaVila = {
       mundoX: melhorX - this.offsetCenaX,
       mundoZ: melhorZ - this.offsetCenaZ,
@@ -2434,12 +2403,14 @@ export class EngineIlha {
     this.aplicarZonaAplanamentoGlobal(zonaVila);
 
     const usarSombras = !this.isSoftwareGl && this.qualidade !== 'baixa';
+    // Todas as 5 casas (incl. Loja), o poço central e a horta 4×7 são gerados na mesma altura exata altVila
     this.vila.construir(
       melhorX,
       melhorZ,
-      (x, z) => this.amostrarMundoCriatura(x, z)?.altura ?? 0,
+      (x, z) => this.amostrarMundoCriatura(x, z)?.altura ?? altVila,
       usarSombras,
       (x, z) => Boolean(this.amostrarMundoCriatura(x, z)?.ehAgua),
+      altVila,
     );
     this.colisaoProps.registrarCilindros('vila_estruturas', this.vila.obterCilindrosColisao());
 
@@ -2495,49 +2466,22 @@ export class EngineIlha {
     }
   }
 
-  private posicionarAcampamentoNoSpawn(spawnGx: number, spawnGz: number): void {
+  private posicionarAcampamentoNoSpawn(spawnGx: number, spawnGz: number): [number, number] {
     const m = this.mapaAtual;
-    if (!m) return;
-    const metade = m.tamanho * 0.5;
-    const spawnSX = spawnGx - metade + 0.5;
-    const spawnSZ = spawnGz - metade + 0.5;
+    if (!m) return [spawnGx, spawnGz];
     const yaw = this.cameraFP.yaw;
-    const fx = -Math.sin(yaw);
-    const fz = -Math.cos(yaw);
 
-    // Procura o ponto seco mais próximo logo à frente de onde o jogador inicia
-    const candidatos: Array<[number, number]> = [
-      [3.8, 0],
-      [4.5, 0],
-      [3.2, 0],
-      [4.2, 0.35],
-      [4.2, -0.35],
-      [5.2, 0.5],
-      [5.2, -0.5],
-      [3.0, 0.6],
-      [3.0, -0.6],
-    ];
-    let campX = spawnSX + fx * 3.8;
-    let campZ = spawnSZ + fz * 3.8;
-    for (let i = 0; i < candidatos.length; i++) {
-      const [dist, desvio] = candidatos[i];
-      const ang = yaw + desvio;
-      const cx = spawnSX - Math.sin(ang) * dist;
-      const cz = spawnSZ - Math.cos(ang) * dist;
-      const am = this.amostrarMundoCriatura(cx, cz);
-      if (am && !am.ehAgua) {
-        campX = cx;
-        campZ = cz;
-        break;
-      }
-    }
+    // Escolhe local 100% seco e suave em todo o raio do acampamento (13 tiles) antes de aplanar
+    const localCamp = escolherLocalAcampamento(m, spawnGx, spawnGz, yaw);
+    const campX = localCamp.cenaX;
+    const campZ = localCamp.cenaZ;
+    const altCamp = Math.max(0.5, localCamp.alturaBase);
 
-    // Aplana o terreno do acampamento inicial (spawn + fogueira + baú) para nunca haver buraco sob a fogueira
-    const altCamp = alturaNaLaje(this.amostrarMundoCriatura(campX, campZ)?.altura ?? 1.0);
+    // Aplana o terreno do acampamento inicial (spawn + fogueira + baú) no streaming E no mapa inicial
     this.aplicarZonaAplanamentoGlobal({
       mundoX: campX - this.offsetCenaX,
       mundoZ: campZ - this.offsetCenaZ,
-      alturaAlvo: Math.max(0.5, altCamp),
+      alturaAlvo: altCamp,
       // Cobre fogueira, terra batida, baú, cama/saco de dormir e margem plana ao redor
       raioPlano: RAIO_PLANO_ACAMPAMENTO,
       raioTransicao: 5.0,
@@ -2547,25 +2491,34 @@ export class EngineIlha {
       campX,
       campZ,
       yaw,
-      (x, z) => this.amostrarMundoCriatura(x, z)?.altura ?? altCamp,
+      () => altCamp,
     );
     const posBau = this.acampamento.obterPosicaoBau();
-    const yFogueira = this.amostrarMundoCriatura(campX, campZ)?.altura ?? 0;
     this.colisaoProps.registrarCilindros('acampamento_bau', [
       { x: posBau.x, z: posBau.z, yBase: posBau.y, altura: 0.72, raio: 0.56 },
-      { x: campX, z: campZ, yBase: yFogueira - 0.1, altura: 0.85, raio: 0.52 },
+      { x: campX, z: campZ, yBase: altCamp - 0.1, altura: 0.85, raio: 0.52 },
     ]);
+    return [localCamp.gx, localCamp.gz];
   }
 
   sincronizarPosicaoPrimeiraPessoa(gx: number, gz: number, yawOpcional?: number): void {
     this.ultimoSpawnTile = [gx, gz];
     this.jogadorMorto = false;
     this.cameraFP.posicionarNoTile(gx, gz, yawOpcional);
-    if (this.modoJogo && !this.vila.ativa) {
-      this.posicionarVilaPertoSpawn(gx, gz);
-    }
+    let campGx = gx;
+    let campGz = gz;
+    let aplanou = false;
     if (this.modoJogo && !this.acampamento.ativo) {
-      this.posicionarAcampamentoNoSpawn(gx, gz);
+      [campGx, campGz] = this.posicionarAcampamentoNoSpawn(gx, gz);
+      aplanou = true;
+    }
+    if (this.modoJogo && !this.vila.ativa) {
+      this.posicionarVilaPertoSpawn(gx, gz, campGx, campGz);
+      aplanou = true;
+    }
+    // Re-sincroniza os pés do jogador após o aplanamento do acampamento/vila para a altura exata do platô
+    if (aplanou) {
+      this.cameraFP.posicionarNoTile(gx, gz, this.cameraFP.yaw);
     }
   }
 

@@ -114,6 +114,7 @@ export class VilaHexagonal {
   nivel = NIVEL_VILA_INICIAL;
   centroX = 0;
   centroZ = 0;
+  alturaBase = 0;
   raio = 13.5;
   ativa = false;
   casas: InfoCasaVila[] = [];
@@ -177,6 +178,7 @@ export class VilaHexagonal {
     avaliarAltura: (sx: number, sz: number) => number,
     usarSombras: boolean,
     avaliarBloqueio?: (sx: number, sz: number) => boolean,
+    alturaBaseFixa?: number,
   ): void {
     this.limpar();
     this.nivel = NIVEL_VILA_INICIAL;
@@ -189,8 +191,9 @@ export class VilaHexagonal {
       bloqueado: avaliarBloqueio ? avaliarBloqueio(x, z) : false,
     });
 
-    // 1. Poço / praça hexagonal central
-    const yCentro = avaliarAltura(centroX, centroZ);
+    // 1. Poço / praça hexagonal central — TODAS as casas, Loja, poço e horta usam exatamente esta alturaBase
+    const yCentro = alturaBaseFixa !== undefined ? alturaBaseFixa : avaliarAltura(centroX, centroZ);
+    this.alturaBase = yCentro;
     this.luzNoite.position.set(centroX, yCentro + 4.2, centroZ);
 
     const poco = new THREE.Group();
@@ -253,7 +256,7 @@ export class VilaHexagonal {
       const ang = (i / numCasas) * Math.PI * 2 + 0.35;
       const cx = centroX + Math.cos(ang) * raioAnel;
       const cz = centroZ + Math.sin(ang) * raioAnel;
-      const cy = avaliarAltura(cx, cz);
+      const cy = yCentro;
       const angPraca = Math.atan2(centroX - cx, centroZ - cz);
       // Garante que a porta da casa (e a frente da Loja) sempre fiquem voltadas para área livre
       const yawCasa = escolherOrientacaoPortaLivre(cx, cz, cy, angPraca, amostrarPorta, 2.6);
@@ -341,7 +344,7 @@ export class VilaHexagonal {
     const angHorta = ANGULO_HORTA_VILA; // entre a casa 0 (Loja) e a casa 1
     this.hortaCentroX = centroX + Math.cos(angHorta) * DIST_HORTA_CENTRO_VILA;
     this.hortaCentroZ = centroZ + Math.sin(angHorta) * DIST_HORTA_CENTRO_VILA;
-    this.construirHorta4x7(this.hortaCentroX, this.hortaCentroZ, avaliarAltura, usarSombras);
+    this.construirHorta4x7(this.hortaCentroX, this.hortaCentroZ, yCentro, usarSombras);
 
     // 4. 4 lampiões / tochas ao redor da praça
     const geoHaste = new THREE.CylinderGeometry(0.08, 0.12, 2.7, 6);
@@ -353,7 +356,7 @@ export class VilaHexagonal {
       const ang = (i / 4) * Math.PI * 2 + 0.78;
       const lx = centroX + Math.cos(ang) * 4.8;
       const lz = centroZ + Math.sin(ang) * 4.8;
-      const ly = avaliarAltura(lx, lz);
+      const ly = yCentro;
 
       const poste = new THREE.Group();
       poste.position.set(lx, ly, lz);
@@ -399,7 +402,7 @@ export class VilaHexagonal {
       const fx = centroX + Math.cos(ang) * 12.2;
       const fz = centroZ + Math.sin(ang) * 12.2;
       if (Math.hypot(fx - this.hortaCentroX, fz - this.hortaCentroZ) < 4.8) continue;
-      const fy = avaliarAltura(fx, fz);
+      const fy = yCentro;
       const estaca = new THREE.Mesh(geoEstaca, this.matMadeira);
       estaca.position.set(fx, fy + 0.42, fz);
       estaca.castShadow = usarSombras;
@@ -566,11 +569,10 @@ export class VilaHexagonal {
   private construirHorta4x7(
     hx: number,
     hz: number,
-    avaliarAltura: (sx: number, sz: number) => number,
+    yBase: number,
     usarSombras: boolean,
   ): void {
     this.celulasHorta = gerarCelulasHorta4x7(hx, hz, 1.0);
-    const yBase = avaliarAltura(hx, hz);
 
     const geoBaseHorta = new THREE.BoxGeometry(HORTA_COLUNAS + 0.35, 0.12, HORTA_LINHAS + 0.35);
     const baseHorta = new THREE.Mesh(geoBaseHorta, this.matTerraArada);

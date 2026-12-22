@@ -414,11 +414,17 @@ export class RecursosChao {
     this.itensPorChunk.delete(chave);
   }
 
-  carregarMapa(mapa: ResultadoGeracaoWorker, lotesCena: LotePropInstancias[]): void {
+  carregarMapa(
+    mapa: ResultadoGeracaoWorker,
+    lotesCena: LotePropInstancias[],
+    chunksIgnorados?: ReadonlySet<string>,
+  ): void {
     this.limpar();
 
     const tam = mapa.tamanho;
     const metade = tam * 0.5;
+    const origX = mapa.origemX ?? 0;
+    const origZ = mapa.origemZ ?? 0;
     const seedNum = hashSeed(mapa.parametros.seed) ^ 0x73b91a45;
     const dadosRelevo = extrairDadosRelevoMapa(mapa);
     const geoP = criarGeometriaTopTileVazia();
@@ -455,7 +461,12 @@ export class RecursosChao {
     const coresGraveto = ['#7c502b', '#8d5d35', '#6b4322', '#996a41', '#734b2b'];
 
     for (let tz = 0; tz < tam; tz++) {
+      const czGlobal = Math.floor((origZ + tz) / TAMANHO_CHUNK);
       for (let tx = 0; tx < tam; tx++) {
+        if (chunksIgnorados && chunksIgnorados.size > 0) {
+          const cxGlobal = Math.floor((origX + tx) / TAMANHO_CHUNK);
+          if (chunksIgnorados.has(`${cxGlobal},${czGlobal}`)) continue;
+        }
         const idx = tz * tam + tx;
         if (mapa.tipoAgua[idx] !== AGUA_NENHUMA) continue;
         if (ocupadoProp[idx] === 1) continue;

@@ -352,12 +352,14 @@ export class CoberturaGrama {
     return im;
   }
 
-  carregarMapa(mapa: ResultadoGeracaoWorker): void {
+  carregarMapa(mapa: ResultadoGeracaoWorker, chunksIgnorados?: ReadonlySet<string>): void {
     this.limpar();
 
     const tam = mapa.tamanho;
     const metade = tam * 0.5;
     const numChunks = Math.ceil(tam / TAMANHO_CHUNK);
+    const cxOrig = Math.round((mapa.origemX ?? 0) / TAMANHO_CHUNK);
+    const czOrig = Math.round((mapa.origemZ ?? 0) / TAMANHO_CHUNK);
     const seedNum = hashSeed(mapa.parametros.seed) ^ 0x51a7c3d1;
     const dadosRelevo = extrairDadosRelevoMapa(mapa);
     const geoP = criarGeometriaTopTileVazia();
@@ -365,6 +367,7 @@ export class CoberturaGrama {
 
     for (let cz = 0; cz < numChunks; cz++) {
       for (let cx = 0; cx < numChunks; cx++) {
+        if (chunksIgnorados && chunksIgnorados.has(`${cxOrig + cx},${czOrig + cz}`)) continue;
         const startX = cx * TAMANHO_CHUNK;
         const startZ = cz * TAMANHO_CHUNK;
         const endX = Math.min(tam, startX + TAMANHO_CHUNK);

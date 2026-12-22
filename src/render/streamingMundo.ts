@@ -375,18 +375,19 @@ export class StreamingMundo {
    * Registra uma zona de aplanamento (acampamento inicial, vila) nos parâmetros do mundo
    * e regenera imediatamente os chunks afetados para eliminar buracos/desníveis sob estruturas.
    */
-  registrarZonaAplanamento(zona: ZonaAplanamento): void {
-    if (!this.parametros) return;
+  registrarZonaAplanamento(zona: ZonaAplanamento): Array<{ cx: number; cz: number; dados: DadosChunkPuro }> {
+    if (!this.parametros) return [];
     const existentes = this.parametros.zonasAplanadas ? [...this.parametros.zonasAplanadas] : [];
     existentes.push(zona);
     this.parametros = { ...this.parametros, zonasAplanadas: existentes };
 
-    const raioTotal = zona.raioPlano + zona.raioTransicao + 2;
+    const raioTotal = zona.raioPlano + zona.raioTransicao + 3;
     const cxMin = Math.floor((zona.mundoX - raioTotal) / TAMANHO_CHUNK);
     const cxMax = Math.floor((zona.mundoX + raioTotal) / TAMANHO_CHUNK);
     const czMin = Math.floor((zona.mundoZ - raioTotal) / TAMANHO_CHUNK);
     const czMax = Math.floor((zona.mundoZ + raioTotal) / TAMANHO_CHUNK);
     const seedSnap = this.seedAtual;
+    const regenerados: Array<{ cx: number; cz: number; dados: DadosChunkPuro }> = [];
 
     for (let cz = czMin; cz <= czMax; cz++) {
       for (let cx = cxMin; cx <= cxMax; cx++) {
@@ -430,9 +431,11 @@ export class StreamingMundo {
         };
         this.chunks.set(chave, nova);
         this.inserirLru(chave, res.dados, bytes);
+        regenerados.push({ cx, cz, dados: res.dados });
       }
     }
     this.versaoChunks++;
+    return regenerados;
   }
 
   /**
