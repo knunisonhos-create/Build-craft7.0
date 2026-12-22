@@ -33,6 +33,8 @@ import type { VilaHexagonal } from './vila';
 import {
   avaliarRotinaMorador,
   criarMoradoresVilaNivel1,
+  escolherTufoCapinador,
+  gerarPontosPatrulhaCapinador,
   type PapelMoradorVila,
 } from '../jogo/iaVilaLogica';
 import {
@@ -86,6 +88,8 @@ export interface ContextoAtualizacaoCriaturas {
   buscarGramaNaVila?: (cx: number, cz: number, raio: number) => { id: number; x: number; z: number } | null;
   /** Remove um tufo de grama arrancado por um capinador da vila. */
   arrancarGramaNaVila?: (id: number) => boolean;
+  /** Lista os tufos vivos dentro da área da vila (cada capinador escolhe um alcançável e não reservado). */
+  listarGramaNaVila?: (cx: number, cz: number, raio: number) => Array<{ id: number; x: number; z: number }>;
   /** Emite partículas de sementes jogadas pelo cuidador de galinhas. */
   emitirParticulasSementes?: (x: number, y: number, z: number) => void;
 }
@@ -155,6 +159,12 @@ interface EntidadeAtiva {
   mestreUid?: number;
   cordaMesh?: THREE.Mesh;
   tufoAlvoId?: number;
+  /** Capinador: posição do tufo alvo (para detectar quando ele sumiu) e controle de travamento. */
+  capinadorTravadoPor: number;
+  capinadorUltX: number;
+  capinadorUltZ: number;
+  capinadorTempoSemMato: number;
+  capinadorIgnorados?: Map<number, number>;
   hortaCelulaIdx: number;
   tempoTrabalhoVila: number;
   anguloPasseioVila: number;
@@ -348,6 +358,10 @@ export class GerenciadorCriaturas {
       dormindoNaCasa: false,
       hortaCelulaIdx: 0,
       tempoTrabalhoVila: 0,
+      capinadorTravadoPor: 0,
+      capinadorUltX: x,
+      capinadorUltZ: z,
+      capinadorTempoSemMato: 0,
       anguloPasseioVila: yaw,
       seguindoMestre: false,
       ultXSeguidor: x,
@@ -1708,6 +1722,138 @@ export class GerenciadorCriaturas {
     return false;
   }
 
+  /**
+   * Capinadores da vila: escolhem um tufo ALCANÇÁVEL (fora do poço, das casas e da horta) e ainda
+   * não reservado pelo outro capinador, caminham até ele desviando de obstáculos, fazem a animação
+   * de capinar e arrancam o tufo. Se ficarem travados contra um obstáculo, colocam o alvo na lista
+   * negra temporária e escolhem outro. Sem mato, patrulham pontos livres ao redor da praça (nunca o poço).
+   */
+  private atualizarCapinador(e: EntidadeAtiva, ctx: ContextoAtualizacaoCriaturas, dt: number): void {
+    const vila = ctx.vila;
+    const agora = ctx.tempo;
+    const ignorados = (e.capinadorIgnorados ??= new Map<number, number>());
+    for (const [id, ate] of ignorados) if (ate <= agora) ignorados.delete(id);
+
+    if (e.tempoTrabalhoVila > 0) {
+      e.tempoTrabalhoVila -= dt;
+      e.modoAnim = 'capinar';
+      if (e.tempoTrabalhoVila <= 0 && e.tufoAlvoId !== undefined) {
+        ctx.arrancarGramaNaVila?.(e.tufoAlvoId);
+        e.tufoAlvoId = undefined;
+        e.tempoDecisao = 0;
+      }
+      return;
+    }
+
+    const listar = (): Array<{ id: number; x: number; z: number }> => {
+      if (ctx.listarGramaNaVila) return ctx.listarGramaNaVila(vila.centroX, vila.centroZ, vila.raio + 1.0);
+      const t = ctx.buscarGramaNaVila?.(vila.centroX, vila.centroZ, vila.raio + 1.0);
+      return t ? [t] : [];
+    };
+
+    // Alvo atual ainda existe? (o jogador ou o outro capinador pode ter arrancado)
+    let tufos: Array<{ id: number; x: number; z: number }> | null = null;
+    if (e.tufoAlvoId !== undefined) {
+      tufos = listar();
+      const alvo = tufos.find((t) => t.id === e.tufoAlvoId);
+      if (!alvo) {
+        e.tufoAlvoId = undefined;
+        e.tempoDecisao = 0;
+      } else {
+        e.alvoX = alvo.x;
+        e.alvoZ = alvo.z;
+      }
+    }
+
+    if (e.tufoAlvoId === undefined) {
+      e.tempoDecisao -= dt;
+      if (e.tempoDecisao <= 0) {
+        tufos ??= listar();
+        const reservados = new Set<number>();
+        for (const o of this.entidades) {
+          if (o !== e && o.papelVila === 'capinador' && o.tufoAlvoId !== undefined) reservados.add(o.tufoAlvoId);
+        }
+        const tufo = escolherTufoCapinador(vila, tufos, e.x, e.z, reservados, new Set(ignorados.keys()));
+        if (tufo) {
+          e.tufoAlvoId = tufo.id;
+          e.alvoX = tufo.x;
+          e.alvoZ = tufo.z;
+          e.capinadorTempoSemMato = 0;
+        } else {
+          // Sem mato alcançável: patrulha pontos livres ao redor da praça, longe do poço e das casas
+          const pontos = gerarPontosPatrulhaCapinador(vila);
+          if (pontos.length > 0) {
+            const pt = pontos[Math.floor(Math.random() * pontos.length)];
+            e.alvoX = pt.x;
+            e.alvoZ = pt.z;
+          } else {
+            const ang = Math.random() * Math.PI * 2;
+            e.alvoX = vila.centroX + Math.cos(ang) * 3.6;
+            e.alvoZ = vila.centroZ + Math.sin(ang) * 3.6;
+          }
+        }
+        e.tempoDecisao = 2.5 + Math.random() * 2.5;
+        e.capinadorTravadoPor = 0;
+        e.caminho.pontos = [];
+        e.caminho.indice = 0;
+        e.caminho.calculadoEm = -Infinity;
+      }
+    }
+
+    const dAlvo = Math.hypot(e.alvoX - e.x, e.alvoZ - e.z);
+    const alcance = e.tufoAlvoId !== undefined ? 0.75 : 0.6;
+    if (dAlvo > alcance) {
+      this.moverEmDirecao(e, e.alvoX, e.alvoZ, e.def.velocidade, dt, ctx);
+      e.modoAnim = 'walk';
+      // Mantém distância do poço: se o passo aproximou demais do poço central, desliza pela borda
+      // (componente tangencial) em vez de raspar/empurrar contra ele.
+      const raioSeguroPoco = 2.35;
+      const dpx = e.x - vila.centroX;
+      const dpz = e.z - vila.centroZ;
+      const dp = Math.hypot(dpx, dpz);
+      if (dp < raioSeguroPoco && dp > 1e-3) {
+        const nx = dpx / dp;
+        const nz = dpz / dp;
+        let tx = -nz;
+        let tz = nx;
+        const paraAlvoX = e.alvoX - e.x;
+        const paraAlvoZ = e.alvoZ - e.z;
+        if (tx * paraAlvoX + tz * paraAlvoZ < 0) {
+          tx = -tx;
+          tz = -tz;
+        }
+        const avanco = e.def.velocidade * dt * 0.9;
+        let sx = vila.centroX + nx * raioSeguroPoco + tx * avanco;
+        let sz = vila.centroZ + nz * raioSeguroPoco + tz * avanco;
+        if (ctx.resolverColisao) {
+          [sx, sz] = ctx.resolverColisao(sx, sz, e.ySoloCache, e.alturaCorpo, e.raioCorpo);
+        }
+        e.x = sx;
+        e.z = sz;
+      }
+      const andou = Math.hypot(e.x - e.capinadorUltX, e.z - e.capinadorUltZ);
+      if (andou < e.def.velocidade * dt * 0.25) e.capinadorTravadoPor += dt;
+      else e.capinadorTravadoPor = Math.max(0, e.capinadorTravadoPor - dt * 0.5);
+      if (e.capinadorTravadoPor > 1.8) {
+        // Travado contra poço/casa/cerca: abandona este alvo por um tempo e escolhe outro
+        if (e.tufoAlvoId !== undefined) ignorados.set(e.tufoAlvoId, agora + 45);
+        e.tufoAlvoId = undefined;
+        e.tempoDecisao = 0;
+        e.capinadorTravadoPor = 0;
+      }
+    } else if (e.tufoAlvoId !== undefined) {
+      e.tempoTrabalhoVila = 0.9;
+      e.modoAnim = 'capinar';
+      e.capinadorTravadoPor = 0;
+      e.yaw = Math.atan2(e.alvoX - e.x, e.alvoZ - e.z);
+    } else {
+      e.modoAnim = 'idle';
+      e.capinadorTravadoPor = 0;
+    }
+    e.capinadorUltX = e.x;
+    e.capinadorUltZ = e.z;
+  }
+
   private atualizarAldeao(e: EntidadeAtiva, ctx: ContextoAtualizacaoCriaturas, dt: number): void {
     if (this.gerenciarSonoNaCasa(e, ctx, dt)) return;
 
@@ -1726,41 +1872,7 @@ export class GerenciadorCriaturas {
     }
 
     if (e.papelVila === 'capinador') {
-      if (e.tempoTrabalhoVila > 0) {
-        e.tempoTrabalhoVila -= dt;
-        e.modoAnim = 'capinar';
-        if (e.tempoTrabalhoVila <= 0 && e.tufoAlvoId !== undefined) {
-          ctx.arrancarGramaNaVila?.(e.tufoAlvoId);
-          e.tufoAlvoId = undefined;
-        }
-        return;
-      }
-      if (e.tufoAlvoId === undefined) {
-        e.tempoDecisao -= dt;
-        if (e.tempoDecisao <= 0) {
-          const tufo = ctx.buscarGramaNaVila?.(ctx.vila.centroX, ctx.vila.centroZ, ctx.vila.raio);
-          if (tufo) {
-            e.tufoAlvoId = tufo.id;
-            e.alvoX = tufo.x;
-            e.alvoZ = tufo.z;
-          } else {
-            const ang = Math.random() * Math.PI * 2;
-            e.alvoX = ctx.vila.centroX + Math.cos(ang) * (3.5 + Math.random() * 7.5);
-            e.alvoZ = ctx.vila.centroZ + Math.sin(ang) * (3.5 + Math.random() * 7.5);
-          }
-          e.tempoDecisao = 2.5 + Math.random() * 2.5;
-        }
-      }
-      const dAlvo = Math.hypot(e.alvoX - e.x, e.alvoZ - e.z);
-      if (dAlvo > 0.65) {
-        this.moverEmDirecao(e, e.alvoX, e.alvoZ, e.def.velocidade, dt, ctx);
-        e.modoAnim = 'walk';
-      } else if (e.tufoAlvoId !== undefined) {
-        e.tempoTrabalhoVila = 0.9;
-        e.modoAnim = 'capinar';
-      } else {
-        e.modoAnim = 'idle';
-      }
+      this.atualizarCapinador(e, ctx, dt);
       return;
     }
 

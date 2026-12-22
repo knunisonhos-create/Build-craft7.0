@@ -2832,6 +2832,7 @@ export class EngineIlha {
         onDanoJogador: (d, f) => this.callbacks.onDanoJogador?.(d, f),
         buscarGramaNaVila: (cx, cz, raio) => this.coberturaGrama.buscarTufoProximo(cx, cz, raio),
         arrancarGramaNaVila: (id) => this.coberturaGrama.coletarGrama(id),
+        listarGramaNaVila: (cx, cz, raio) => this.coberturaGrama.listarTufosVivos(cx, cz, raio),
         emitirParticulasSementes: (x, y, z) => this.projeteis.emitirImpacto(x, y, z, 0xd8c36a, 8),
       });
       this.atualizarProjeteis(dt);

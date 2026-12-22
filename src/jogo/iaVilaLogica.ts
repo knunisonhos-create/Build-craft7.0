@@ -304,3 +304,92 @@ export function venderItemLoja(
     mensagem: `Vendeu ${qtdVenda}× ${nomeItem} por ${totalMoedas} moedas!`,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Capinadores da vila: escolha de tufos alcançáveis e pontos de patrulha livres
+// ---------------------------------------------------------------------------
+
+/** Raio do cilindro de colisão do poço central da vila. */
+export const RAIO_COLISAO_POCO_VILA = 1.15;
+/** Raio do corpo de um aldeão (calcularRaioCorpo para aldeao/aldea). */
+export const RAIO_CORPO_ALDEAO_VILA = 0.45;
+
+/**
+ * Distância mínima do centro do poço para um tufo ser alcançável pelo capinador:
+ * poço (1.15) + corpo do aldeão (~0.45) + alcance de arrancar (0.75) + folga.
+ */
+export const DIST_MIN_TUFO_POCO = RAIO_COLISAO_POCO_VILA + RAIO_CORPO_ALDEAO_VILA + 0.75 + 0.2;
+
+export interface LayoutCapinaVila {
+  centroX: number;
+  centroZ: number;
+  raio: number;
+  casas: ReadonlyArray<{ x: number; z: number; ehLoja: boolean }>;
+  celulasHorta: ReadonlyArray<{ x: number; z: number }>;
+}
+
+export interface PontoCapina {
+  x: number;
+  z: number;
+}
+
+/** Retorna true se um capinador consegue chegar perto o bastante do ponto (x, z) sem esbarrar em poço/casas/horta. */
+export function pontoCapinaAlcancavel(layout: LayoutCapinaVila, x: number, z: number, alcance = 0.75): boolean {
+  const dCentro = Math.hypot(x - layout.centroX, z - layout.centroZ);
+  if (dCentro > layout.raio + 1.0) return false;
+  if (dCentro < RAIO_COLISAO_POCO_VILA + RAIO_CORPO_ALDEAO_VILA + alcance + 0.2) return false;
+  for (const casa of layout.casas) {
+    const raioCasa = casa.ehLoja ? 2.2 : 2.38;
+    if (Math.hypot(x - casa.x, z - casa.z) < raioCasa + RAIO_CORPO_ALDEAO_VILA + alcance - 0.1) return false;
+  }
+  for (const c of layout.celulasHorta) {
+    if (Math.abs(x - c.x) <= 0.5 + 0.8 && Math.abs(z - c.z) <= 0.5 + 0.8) return false;
+  }
+  return true;
+}
+
+/**
+ * Escolhe o tufo alcançável mais próximo do capinador, ignorando tufos reservados pelo outro
+ * capinador e tufos temporariamente bloqueados (lista negra).
+ */
+export function escolherTufoCapinador<T extends { id: number; x: number; z: number }>(
+  layout: LayoutCapinaVila,
+  tufos: ReadonlyArray<T>,
+  deX: number,
+  deZ: number,
+  reservados: ReadonlySet<number>,
+  ignorados: ReadonlySet<number>,
+): T | null {
+  let melhor: T | null = null;
+  let melhorD = Infinity;
+  for (const t of tufos) {
+    if (reservados.has(t.id) || ignorados.has(t.id)) continue;
+    if (!pontoCapinaAlcancavel(layout, t.x, t.z)) continue;
+    const d = Math.hypot(t.x - deX, t.z - deZ);
+    if (d < melhorD) {
+      melhorD = d;
+      melhor = t;
+    }
+  }
+  return melhor;
+}
+
+/**
+ * Pontos de patrulha dos capinadores quando não há mato: anel livre entre o poço e as casas
+ * (raio ~4.3) e passagens entre as casas (raio ~5.6 nos vãos). Nunca o centro (poço).
+ */
+export function gerarPontosPatrulhaCapinador(layout: LayoutCapinaVila): PontoCapina[] {
+  const pontos: PontoCapina[] = [];
+  for (let i = 0; i < 12; i++) {
+    const ang = (i / 12) * Math.PI * 2 + 0.2;
+    for (const r of [3.6, 4.3, 5.6]) {
+      const x = layout.centroX + Math.cos(ang) * r;
+      const z = layout.centroZ + Math.sin(ang) * r;
+      if (pontoCapinaAlcancavel(layout, x, z, 0.5)) {
+        pontos.push({ x, z });
+        break;
+      }
+    }
+  }
+  return pontos;
+}

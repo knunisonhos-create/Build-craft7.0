@@ -533,6 +533,20 @@ export class CoberturaGrama {
     return melhor;
   }
 
+  /** Lista todos os tufos ainda vivos dentro de um raio horizontal (capinadores da vila escolhem entre eles). */
+  listarTufosVivos(cx: number, cz: number, raio: number): Array<{ id: number; x: number; z: number }> {
+    const lista: Array<{ id: number; x: number; z: number }> = [];
+    if (this.tufos.size === 0) return lista;
+    const rSq = raio * raio;
+    for (const t of this.tufos.values()) {
+      if (t.coletado) continue;
+      const dx = t.x - cx;
+      const dz = t.z - cz;
+      if (dx * dx + dz * dz <= rSq) lista.push({ id: t.id, x: t.x, z: t.z });
+    }
+    return lista;
+  }
+
   /** Remove visualmente um tufo de grama coletado do tile. */
   coletarGrama(id: number): boolean {
     const t = this.tufos.get(id);
