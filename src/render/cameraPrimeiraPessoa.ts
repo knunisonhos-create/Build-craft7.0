@@ -1353,6 +1353,18 @@ export class ControladorPrimeiraPessoa {
     }
   };
 
+  /**
+   * Soltar o botão esquerdo é escutado na JANELA (e não só no canvas): com o pointer lock
+   * ativo o alvo do evento pode variar entre navegadores, e soltar fora do canvas (sobre o
+   * HUD, por exemplo) também precisa disparar a flecha do arco. tratarSolturaArco é
+   * idempotente, então receber o evento duas vezes não dispara duas flechas.
+   */
+  private readonly onSolturaBotaoEsquerdoGlobal = (e: PointerEvent | MouseEvent) => {
+    if (!this.ativo) return;
+    if (e.button !== 0) return;
+    this.callbacks.onBotaoEsquerdoSolto?.();
+  };
+
   private readonly onPointerUp = (e: PointerEvent) => {
     if (!this.ativo) return;
     if (e.pointerType === 'touch' && this.toqueIdAtivo === e.pointerId) {
@@ -1398,6 +1410,9 @@ export class ControladorPrimeiraPessoa {
     this.dom.addEventListener('pointermove', this.onPointerMove);
     this.dom.addEventListener('pointerup', this.onPointerUp);
     this.dom.addEventListener('pointercancel', this.onPointerUp);
+    window.addEventListener('pointerup', this.onSolturaBotaoEsquerdoGlobal);
+    window.addEventListener('mouseup', this.onSolturaBotaoEsquerdoGlobal);
+    window.addEventListener('pointercancel', this.onSolturaBotaoEsquerdoGlobal);
   }
 
   dispose(): void {
@@ -1412,6 +1427,9 @@ export class ControladorPrimeiraPessoa {
     this.dom.removeEventListener('pointermove', this.onPointerMove);
     this.dom.removeEventListener('pointerup', this.onPointerUp);
     this.dom.removeEventListener('pointercancel', this.onPointerUp);
+    window.removeEventListener('pointerup', this.onSolturaBotaoEsquerdoGlobal);
+    window.removeEventListener('mouseup', this.onSolturaBotaoEsquerdoGlobal);
+    window.removeEventListener('pointercancel', this.onSolturaBotaoEsquerdoGlobal);
   }
 }
 
