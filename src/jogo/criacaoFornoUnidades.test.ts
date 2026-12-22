@@ -49,15 +49,17 @@ test('aba Criação: 3 sub-abas (Equipamentos, Construção, Fabricação), toda
   for (const id of ['machado_pedra', 'picareta_pedra', 'arco_simples', 'escudo_madeira', 'lanca_madeira']) {
     assert.ok(ids('equipamentos').includes(id as TipoItemId), id + ' deveria estar em Equipamentos');
   }
-  for (const id of ['forno_tijolos', 'mesa_artesanato', 'forja_cobre', 'forja_ferro', 'bancada_culinaria', 'escada_madeira_amarrada']) {
-    assert.ok(ids('construcao').includes(id as TipoItemId), id + ' deveria estar em Construção');
+  assert.ok(ids('construcao').includes('escada_madeira_amarrada'), 'escada_madeira_amarrada deveria estar em Construção');
+  // Construção: só itens posicionáveis que NÃO produzem outros itens
+  for (const id of ids('construcao')) {
+    assert.equal(CATALOGO_ITENS[id].categoria, 'construcao', id + ' em Construção sem ser item de construção');
   }
-  for (const id of ['tigela_madeira', 'odre_couro']) {
+  for (const id of ['forno_tijolos', 'mesa_artesanato', 'forja_cobre', 'forja_ferro', 'bancada_culinaria', 'forno_tijolos_profissional', 'tigela_madeira', 'odre_couro']) {
     assert.ok(ids('fabricacao').includes(id as TipoItemId), id + ' deveria estar em Fabricação');
   }
 });
 
-test('Forno de Tijolos Profissional: existe, custa 10 tijolos de argila + 10 pedras, fica em Construção e tem sprite 16x16', () => {
+test('Forno de Tijolos Profissional: existe, custa 10 tijolos de argila + 10 pedras, fica em Fabricação e tem sprite 16x16', () => {
   const def = CATALOGO_ITENS.forno_tijolos_profissional;
   assert.ok(def);
   assert.equal(def.nome, 'Forno de Tijolos Profissional');
@@ -74,7 +76,7 @@ test('Forno de Tijolos Profissional: existe, custa 10 tijolos de argila + 10 ped
     receita!.ingredientes.map((g) => [g.itemId, g.quantidade]).sort(),
     [['pedra', 10], ['tijolo_argila', 10]],
   );
-  assert.equal(classificarReceitaCriacao(receita!), 'construcao');
+  assert.equal(classificarReceitaCriacao(receita!), 'fabricacao');
 
   const ok = fabricarReceitaManual(invCom([['tijolo_argila', 10], ['pedra', 10]]), receita!);
   assert.equal(ok.ok, true, ok.erro);

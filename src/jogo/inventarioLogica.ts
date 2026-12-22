@@ -2179,14 +2179,31 @@ export const SUBABAS_CRIACAO: ReadonlyArray<{ id: SubAbaCriacao; label: string }
   { id: 'fabricacao', label: 'Fabricação' },
 ];
 
+/**
+ * Estações de produção/artesanato e componentes de fabricação: vão para a sub-aba Fabricação,
+ * mesmo quando são posicionáveis no mundo (servem para fazer outros itens).
+ */
+const ESTACOES_E_COMPONENTES_FABRICACAO = new Set<TipoItemId>([
+  'mesa_artesanato',
+  'bancada_culinaria',
+  'forja_cobre',
+  'forja_ferro',
+  'forno_tijolos',
+  'forno_tijolos_profissional',
+  'tigela_madeira',
+  'odre_couro',
+]);
+
 /** Itens de equipamento que não usam a categoria "equipamento" (ex.: munição). */
 const ITENS_EQUIPAMENTO_EXTRA = new Set<TipoItemId>(['flecha']);
 
 /**
  * Classifica uma receita da aba Criação em uma das 3 sub-abas:
  * - Equipamentos: ferramentas, armas, armaduras, escudos, mochilas, arcos, flechas.
- * - Construção: peças de construção, baús, fogueiras/camas, bancadas, forjas e fornos.
- * - Fabricação: materiais, recipientes e componentes fabricados (tigela, odre, tábuas, tijolos, barras...).
+ * - Construção: itens equipados na barra de construção e posicionados no mundo que NÃO produzem
+ *   outros itens (escadas, peças estruturais, baús, fogueiras/camas...).
+ * - Fabricação: estações de produção (mesa de artesanato, bancada culinária, forjas, fornos) e
+ *   componentes/recipientes usados para fazer outros itens (tigela, odre, tábuas, barras...).
  * Toda receita cai em exatamente uma sub-aba.
  */
 export function classificarReceitaCriacao(receita: Pick<ReceitaFabricacao, 'resultadoId'>): SubAbaCriacao {
@@ -2194,6 +2211,7 @@ export function classificarReceitaCriacao(receita: Pick<ReceitaFabricacao, 'resu
   if (def.categoria === 'equipamento' || ITENS_EQUIPAMENTO_EXTRA.has(def.id) || def.slotEquip) {
     return 'equipamentos';
   }
+  if (ESTACOES_E_COMPONENTES_FABRICACAO.has(def.id)) return 'fabricacao';
   if (def.categoria === 'construcao') return 'construcao';
   return 'fabricacao';
 }
