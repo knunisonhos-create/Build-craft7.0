@@ -13,6 +13,8 @@
  * - Telemetria agregada em tempo real (histograma Δ, contagens de filtros, tempos/etapa)
  */
 
+import { anexarAtributosTransicao } from './atributosTransicao';
+import { chunkDentroExclusaoJanela } from './exclusaoJanelaLogica';
 import * as THREE from 'three';
 import { LISTA_BIOMAS } from '../dados/biomas';
 import { LISTA_TILES } from '../dados/tiles';
@@ -46,6 +48,7 @@ import {
   type MensagemDoWorker,
   type MensagemParaWorker,
   type ParametrosGeracao,
+  type ZonaAplanamento,
   type ResultadoChunkWorker,
   type TemposEtapaChunk,
 } from '../tipos';
@@ -200,6 +203,11 @@ export class StreamingMundo {
 
   // Caixa de exclusão opcional (usada quando a janela inicial fixa já desenha os chunks centrais)
   private caixaExclusao: { cxMin: number; cxMax: number; czMin: number; czMax: number } | null = null;
+  /**
+   * Chunks da janela inicial cuja malha fixa foi removida (ex.: zona aplanada da vila/acampamento).
+   * Esses chunks passam a ser desenhados pelo streaming (versão regenerada/aplanada).
+   */
+  private readonly chunksLiberadosJanela = new Set<string>();
 
   // Telemetria rolante dos chunks carregados/gerados
   private amostrasTempo = 0;
@@ -235,6 +243,7 @@ export class StreamingMundo {
         offsetZ: number,
         nivelMar: number,
         tamanhoPlanicies: number,
+        lotesProps?: LotePropInstancias[],
       ) => THREE.InstancedMesh | null;
       criarRecursosChunk?: (
         chave: string,
@@ -246,7 +255,7 @@ export class StreamingMundo {
         nivelMar: number,
         tamanhoPlanicies: number,
       ) => THREE.Group | null;
-      aoCarregarPropsChunk?: (chave: string, lotes: LotePropInstancias[], offsetX: number, offsetZ: number) => void;
+      aoCarregarPropsChunk?: (chave: string, lotes: LotePropInstancias[], offsetX: number, offsetZ: number, grupoProps?: THREE.Group) => void;
       aoRemoverChunk?: (chave: string) => void;
     },
   ) {
@@ -351,6 +360,7 @@ export class StreamingMundo {
     this.offsetMundoX = offsetCenaX;
     this.offsetMundoZ = offsetCenaZ;
     this.caixaExclusao = caixaExclusao;
+    this.chunksLiberadosJanela.clear();
     this.grupo.position.set(offsetCenaX, 0, offsetCenaZ);
 
     if (mudouSeed) {
@@ -361,7 +371,91 @@ export class StreamingMundo {
     }
   }
 
-  definirParametrosStreaming(raioRenderChunks: number, uploadsPorFrame: number, usarSombras: boolean): void {
+  /**
+   * Registra uma zona de aplanamento (acampamento inicial, vila) nos parâmetros do mundo
+   * e regenera imediatamente os chunks afetados para eliminar buracos/desníveis sob estruturas.
+   */
+  registrarZonaAplanamento(zona: ZonaAplanamento): Array<{ cx: number; cz: number; dados: DadosChunkPuro }> {
+    if (!this.parametros) return [];
+    const existentes = this.parametros.zonasAplanadas ? [...this.parametros.zonasAplanadas] : [];
+    existentes.push(zona);
+    this.parametros = { ...this.parametros, zonasAplanadas: existentes };
+
+    const raioTotal = zona.raioPlano + zona.raioTransicao + 3;
+    const cxMin = Math.floor((zona.mundoX - raioTotal) / TAMANHO_CHUNK);
+    const cxMax = Math.floor((zona.mundoX + raioTotal) / TAMANHO_CHUNK);
+    const czMin = Math.floor((zona.mundoZ - raioTotal) / TAMANHO_CHUNK);
+    const czMax = Math.floor((zona.mundoZ + raioTotal) / TAMANHO_CHUNK);
+    const seedSnap = this.seedAtual;
+    const regenerados: Array<{ cx: number; cz: number; dados: DadosChunkPuro }> = [];
+
+    for (let cz = czMin; cz <= czMax; cz++) {
+      for (let cx = cxMin; cx <= cxMax; cx++) {
+        const chave = chaveChunk(cx, cz);
+        const lru = this.lruDados.get(chave);
+        if (lru) {
+          this.bytesLruTotal = Math.max(0, this.bytesLruTotal - lru.bytes);
+          this.lruDados.delete(chave);
+        }
+        const ent = this.chunks.get(chave);
+        if (ent) {
+          this.descartarMalhasEntrada(ent);
+          this.chunks.delete(chave);
+        }
+        const emVooId = this.emVooPorChave.get(chave);
+        if (emVooId !== undefined) {
+          this.emVoo.delete(emVooId);
+          this.emVooPorChave.delete(chave);
+        }
+        const res = gerarChunk(cx, cz, seedSnap, 1, this.parametros, this.ctxHorizonte ?? undefined);
+        const bytes = estimarBytesDados(res.dados);
+        const nova: EntradaChunk = {
+          cx,
+          cz,
+          chave,
+          estado: 'PRONTO_MALHA',
+          lodAtual: 1,
+          dados: res.dados,
+          bytesDados: bytes,
+          pendenteTerreno: res.malhaTerreno,
+          pendenteAgua: res.malhaAgua,
+          pendenteProps: res.lotesProps,
+          malhaTerreno: null,
+          malhaAgua: null,
+          malhaGrama: null,
+          grupoRecursos: null,
+          grupoProps: null,
+          propsDisposables: [],
+          ultimoAcessoMs: performance.now(),
+          falhas: 0,
+        };
+        this.chunks.set(chave, nova);
+        this.inserirLru(chave, res.dados, bytes);
+        regenerados.push({ cx, cz, dados: res.dados });
+      }
+    }
+    this.versaoChunks++;
+    return regenerados;
+  }
+
+  /**
+   * Libera um chunk da janela inicial fixa para o streaming: usado quando a malha original
+   * desse chunk foi removida (aplanamento da vila/acampamento). Sem isso o chunk ficava sem
+   * chão, pois a janela inicial não o desenha mais e a caixa de exclusão impedia o streaming.
+   */
+  liberarChunkJanelaInicial(cx: number, cz: number): void {
+    const chave = chaveChunk(cx, cz);
+    if (this.chunksLiberadosJanela.has(chave)) return;
+    this.chunksLiberadosJanela.add(chave);
+    this.versaoChunks++;
+  }
+
+  /** Indica se o streaming é responsável por desenhar o chunk (fora da janela inicial ou liberado). */
+  chunkDesenhadoPeloStreaming(cx: number, cz: number): boolean {
+    return !this.dentroExclusao(cx, cz);
+  }
+
+    definirParametrosStreaming(raioRenderChunks: number, uploadsPorFrame: number, usarSombras: boolean): void {
     this.raioRender = Math.max(4, Math.min(14, Math.round(raioRenderChunks)));
     this.uploadsPorFrame = Math.max(1, Math.min(8, Math.round(uploadsPorFrame)));
     this.usarSombras = usarSombras;
@@ -585,8 +679,7 @@ export class StreamingMundo {
 
   private dentroExclusao(cx: number, cz: number): boolean {
     const ex = this.caixaExclusao;
-    if (!ex) return false;
-    return cx >= ex.cxMin && cx <= ex.cxMax && cz >= ex.czMin && cz <= ex.czMax;
+    return chunkDentroExclusaoJanela(ex, cx, cz, this.chunksLiberadosJanela);
   }
 
   /**
@@ -874,6 +967,7 @@ export class StreamingMundo {
         geo.setAttribute('normal', new THREE.BufferAttribute(c.normals, 3));
         geo.setAttribute('uv', new THREE.BufferAttribute(c.uvs, 2));
         geo.setAttribute('color', new THREE.BufferAttribute(c.colors, 3));
+      anexarAtributosTransicao(geo, c);
         geo.setIndex(new THREE.BufferAttribute(c.indices, 1));
         const x0 = c.cx * TAMANHO_CHUNK;
         const z0 = c.cz * TAMANHO_CHUNK;
@@ -918,12 +1012,7 @@ export class StreamingMundo {
       const raioPropsUpload = Math.max(3, this.raioRender * 0.58);
       const raioGramaUpload = Math.max(2, this.raioRender * 0.42);
       if (entrada.pendenteProps && entrada.pendenteProps.length > 0) {
-        this.callbacksMundo?.aoCarregarPropsChunk?.(
-          entrada.chave,
-          entrada.pendenteProps,
-          this.offsetMundoX,
-          this.offsetMundoZ,
-        );
+        let grupoPropsCriado: THREE.Group | undefined;
         if (this.criarGrupoProps) {
           const resProps = this.criarGrupoProps(entrada.pendenteProps, this.usarSombras);
           resProps.grupo.visible = dist <= raioPropsUpload;
@@ -931,7 +1020,15 @@ export class StreamingMundo {
           entrada.propsDisposables = resProps.disposables;
           this.grupo.add(resProps.grupo);
           this.geometriasVivas += resProps.disposables.length;
+          grupoPropsCriado = resProps.grupo;
         }
+        this.callbacksMundo?.aoCarregarPropsChunk?.(
+          entrada.chave,
+          entrada.pendenteProps,
+          this.offsetMundoX,
+          this.offsetMundoZ,
+          grupoPropsCriado,
+        );
       } else {
         this.callbacksMundo?.aoRemoverChunk?.(entrada.chave);
       }

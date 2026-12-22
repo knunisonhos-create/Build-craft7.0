@@ -25,7 +25,7 @@ test('astros usam geometria hexagonal regular de 6 lados', () => {
   assert.equal(LADOS_HEXAGONO, 6);
 });
 
-test('luz da lua à noite ilumina suavemente sem parecer dia', () => {
+test('luz da lua à noite é escura e atmosférica, bem mais escura que o dia', () => {
   const fatoresNoite = calcularFatoresCicloHora(0.0);
   const luzNoite = calcularIntensidadesLuzHora(fatoresNoite);
 
@@ -33,34 +33,34 @@ test('luz da lua à noite ilumina suavemente sem parecer dia', () => {
   const luzDia = calcularIntensidadesLuzHora(fatoresDia);
 
   assert.ok(
-    luzNoite.intensidadeSol >= 0.55 && luzNoite.intensidadeSol <= 0.95,
-    `luar direcional deve ser suave entre 0.55 e 0.95 (atual: ${luzNoite.intensidadeSol})`,
+    luzNoite.intensidadeSol >= 0.30 && luzNoite.intensidadeSol <= 0.50,
+    `luar direcional deve ser fraco entre 0.30 e 0.50 (atual: ${luzNoite.intensidadeSol})`,
   );
   assert.ok(luzNoite.intensidadeSol < luzDia.intensidadeSol, 'luar deve permanecer bem mais suave que o sol do meio-dia');
   assert.ok(
-    luzNoite.intensidadeHemi >= 0.35 && luzNoite.intensidadeHemi < luzDia.intensidadeHemi,
-    'hemisfério noturno deve ser visível sem igualar o dia',
+    luzNoite.intensidadeHemi >= 0.15 && luzNoite.intensidadeHemi <= 0.28 && luzNoite.intensidadeHemi < luzDia.intensidadeHemi,
+    'hemisfério noturno deve ser escuro e menor que o do dia',
   );
   assert.ok(
-    luzNoite.intensidadeAmbiente >= 0.30 &&
-      luzNoite.intensidadeAmbiente <= 0.55 &&
+    luzNoite.intensidadeAmbiente >= 0.10 &&
+      luzNoite.intensidadeAmbiente <= 0.20 &&
       luzNoite.intensidadeAmbiente < luzNoite.intensidadeSol,
-    'ambiente noturno deve evitar sombras pretas sem lavar o relevo dos blocos',
+    'ambiente noturno deve ser escuro sem lavar o relevo dos blocos',
   );
   assert.ok(
     luzDia.intensidadeAmbiente >= 0.20 && luzDia.intensidadeAmbiente <= 0.40,
     'ambiente diurno deve equilibrar sombras sem perder o contraste do sol',
   );
   assert.ok(
-    luzNoite.intensidadeRim >= 0.10 && luzNoite.intensidadeRim < luzDia.intensidadeRim,
+    luzNoite.intensidadeRim >= 0.04 && luzNoite.intensidadeRim <= 0.10 && luzNoite.intensidadeRim < luzDia.intensidadeRim,
     'luz de recorte noturna deve ser discreta',
   );
   assert.ok(
-    luzNoite.intensidadeEnv >= 0.10 && luzNoite.intensidadeEnv < luzDia.intensidadeEnv,
+    luzNoite.intensidadeEnv >= 0.03 && luzNoite.intensidadeEnv <= 0.08 && luzNoite.intensidadeEnv < luzDia.intensidadeEnv,
     'ambiente PBR noturno deve ser menor que o diurno',
   );
   assert.ok(
-    luzNoite.exposicao >= 0.94 && luzNoite.exposicao < luzDia.exposicao,
+    luzNoite.exposicao >= 0.78 && luzNoite.exposicao <= 0.90 && luzNoite.exposicao < luzDia.exposicao,
     'exposição noturna deve manter boa legibilidade sem ultrapassar a diurna',
   );
   assert.equal(fatoresNoite.noite, 1.0);
@@ -108,4 +108,17 @@ test('ciclo completo dura 10 min de dia e 10 min de noite (20 min total)', () =>
   assert.equal(avancarHoraCiclo(23.5, Number.NaN), 23.5);
   const aposMeiaNoite = avancarHoraCiclo(23.9, 10);
   assert.ok(aposMeiaNoite >= 0 && aposMeiaNoite < 0.2, `deve dar a volta após 24h (atual: ${aposMeiaNoite})`);
+});
+
+test('noite ficou nitidamente mais escura que a versão anterior (metade ou menos da luz antiga)', () => {
+  const luzNoite = calcularIntensidadesLuzHora(calcularFatoresCicloHora(0.0));
+  assert.ok(luzNoite.intensidadeSol <= 0.80 * 0.55, 'luar noturno reduzido para ~metade');
+  assert.ok(luzNoite.intensidadeHemi <= 0.52 * 0.5, 'hemisfério noturno reduzido para metade ou menos');
+  assert.ok(luzNoite.intensidadeAmbiente <= 0.42 * 0.5, 'ambiente noturno reduzido para metade ou menos');
+  assert.ok(luzNoite.intensidadeEnv <= 0.14 * 0.5, 'reflexo de ambiente noturno reduzido');
+  assert.ok(luzNoite.brilhoAgua < 0.44, 'água mais escura à noite');
+  // o dia continua igual
+  const luzDia = calcularIntensidadesLuzHora(calcularFatoresCicloHora(12.0));
+  assert.ok(Math.abs(luzDia.intensidadeSol - 2.35) < 1e-6);
+  assert.ok(Math.abs(luzDia.intensidadeAmbiente - 0.26) < 1e-6);
 });

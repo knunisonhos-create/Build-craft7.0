@@ -48,39 +48,39 @@ const VEL_NUVENS_X = 4.2;
 const VEL_NUVENS_Z = 1.4;
 
 // Paleta de iluminação natural (sol/lua, hemisfério e solo)
-const COR_SOL_NOITE = new THREE.Color('#8fb6f5'); // luar prateado suave para iluminar levemente à noite
+const COR_SOL_NOITE = new THREE.Color('#6f95d8'); // luar prateado suave para iluminar levemente à noite
 const COR_SOL_ALBA = new THREE.Color('#d79cf0'); // leve roxo/lavanda ao nascer do sol
 const COR_SOL_DIA = new THREE.Color('#fff4d8');
 const COR_SOL_OCASO = new THREE.Color('#ff9442'); // laranja quente ao se pôr
 
-const COR_CEU_NOITE = new THREE.Color('#3a629e');
+const COR_CEU_NOITE = new THREE.Color('#1a2f55');
 const COR_CEU_ALBA = new THREE.Color('#9c7bd1');
 const COR_CEU_DIA = new THREE.Color('#78beff');
 const COR_CEU_OCASO = new THREE.Color('#6a69ad');
 
-const COR_SOLO_NOITE = new THREE.Color('#213454');
+const COR_SOLO_NOITE = new THREE.Color('#0c1426');
 const COR_SOLO_ALBA = new THREE.Color('#4d3b63');
 const COR_SOLO_DIA = new THREE.Color('#574c3c');
 const COR_SOLO_OCASO = new THREE.Color('#453340');
 
 // Preenchimento ambiente equilibrado (evita blocos pretos em sombra sem lavar a noite)
-const COR_AMB_NOITE = new THREE.Color('#6a8ec8');
+const COR_AMB_NOITE = new THREE.Color('#2c4270');
 const COR_AMB_ALBA = new THREE.Color('#a68ec8');
 const COR_AMB_DIA = new THREE.Color('#dbe8fa');
 const COR_AMB_OCASO = new THREE.Color('#ba98ab');
 
 // Gradiente do domo do céu (zênite, meio, horizonte)
-const COR_ZENITE_NOITE = new THREE.Color('#050d1e');
+const COR_ZENITE_NOITE = new THREE.Color('#01030a');
 const COR_ZENITE_ALBA = new THREE.Color('#3b2d7a');
 const COR_ZENITE_DIA = new THREE.Color('#0a4bc2');
 const COR_ZENITE_OCASO = new THREE.Color('#1c3478');
 
-const COR_MEIO_NOITE = new THREE.Color('#0c1b3a');
+const COR_MEIO_NOITE = new THREE.Color('#040a1a');
 const COR_MEIO_ALBA = new THREE.Color('#775cc4');
 const COR_MEIO_DIA = new THREE.Color('#1d7cf0');
 const COR_MEIO_OCASO = new THREE.Color('#7a548e');
 
-const COR_HORIZ_NOITE = new THREE.Color('#142a4f');
+const COR_HORIZ_NOITE = new THREE.Color('#07122a');
 const COR_HORIZ_ALBA = new THREE.Color('#c88ee0');
 const COR_HORIZ_DIA = new THREE.Color('#66c4ff');
 const COR_HORIZ_OCASO = new THREE.Color('#ff9242');
@@ -90,12 +90,12 @@ const COR_HALO_ALBA = new THREE.Color('#e0a6ff');
 const COR_HALO_DIA = new THREE.Color('#ffe066');
 const COR_HALO_OCASO = new THREE.Color('#ff7b24');
 
-const COR_NUVEM_LUZ_NOITE = new THREE.Color('#415a85');
+const COR_NUVEM_LUZ_NOITE = new THREE.Color('#1d2c4d');
 const COR_NUVEM_LUZ_ALBA = new THREE.Color('#f0dcff');
 const COR_NUVEM_LUZ_DIA = new THREE.Color('#ffffff');
 const COR_NUVEM_LUZ_OCASO = new THREE.Color('#ffc491');
 
-const COR_NUVEM_SOMBRA_NOITE = new THREE.Color('#14223b');
+const COR_NUVEM_SOMBRA_NOITE = new THREE.Color('#060b17');
 const COR_NUVEM_SOMBRA_ALBA = new THREE.Color('#7c62a8');
 const COR_NUVEM_SOMBRA_DIA = new THREE.Color('#8cb6ed');
 const COR_NUVEM_SOMBRA_OCASO = new THREE.Color('#6a5b8f');
@@ -104,7 +104,7 @@ const COR_NUVEM_SOMBRA_OCASO = new THREE.Color('#6a5b8f');
 const COR_FUNDO_ISO_DIA = new THREE.Color('#1a5596');
 const COR_FUNDO_ISO_ALBA = new THREE.Color('#4a3970');
 const COR_FUNDO_ISO_OCASO = new THREE.Color('#5a436e');
-const COR_FUNDO_ISO_NOITE = new THREE.Color('#0e1b33');
+const COR_FUNDO_ISO_NOITE = new THREE.Color('#050b1a');
 
 const VERTEX_DOMO_CEU = /* glsl */ `
   varying vec3 vDir;

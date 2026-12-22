@@ -93,13 +93,13 @@ export function calcularFatoresCicloHora(hora: number): FatoresCicloHora {
 export function calcularIntensidadesLuzHora(fatores: FatoresCicloHora): IntensidadesLuzHora {
   const { dia, alba, ocaso, crepusculo, noite } = fatores;
   return {
-    intensidadeSol: lerp(0.80, 2.35, dia) + alba * 0.20 + ocaso * 0.35,
-    intensidadeHemi: lerp(0.52, 0.78, dia) + crepusculo * 0.08,
-    intensidadeAmbiente: lerp(0.42, 0.26, dia) + crepusculo * 0.06,
-    intensidadeRim: lerp(0.16, 0.24, dia),
-    intensidadeEnv: lerp(0.14, 0.26, dia) + crepusculo * 0.04,
-    exposicao: lerp(0.98, 1.02, dia) + crepusculo * 0.01,
-    brilhoAgua: lerp(0.44, 0.98, dia) + crepusculo * 0.28,
+    intensidadeSol: lerp(0.40, 2.35, dia) + alba * 0.20 + ocaso * 0.35,
+    intensidadeHemi: lerp(0.22, 0.78, dia) + crepusculo * 0.08,
+    intensidadeAmbiente: lerp(0.15, 0.26, dia) + crepusculo * 0.06,
+    intensidadeRim: lerp(0.07, 0.24, dia),
+    intensidadeEnv: lerp(0.05, 0.26, dia) + crepusculo * 0.04,
+    exposicao: lerp(0.84, 1.02, dia) + crepusculo * 0.01,
+    brilhoAgua: lerp(0.24, 0.98, dia) + crepusculo * 0.28,
     fatorNoite: noite,
   };
 }

@@ -128,6 +128,40 @@ function tick(t){
     B.shinL.rotation.x=Math.max(0,Math.cos(a))*.9;B.shinR.rotation.x=Math.max(0,-Math.cos(a))*.9;
     B.shoulderL.rotation.x=.1+s*.55;B.shoulderR.rotation.x=.1-s*.55;
     head.rotation.z=Math.cos(a)*.05;B.braid1.rotation.set(.25+Math.abs(Math.sin(a))*.2,0,Math.sin(a)*.12);B.braid2.rotation.x=.1+Math.abs(Math.cos(a))*.25;
+  }else if(mode=='capinar'){
+    // Abaixar / arrancar mato: tronco inclina para frente, quadril desce, braços descem até o chão e puxam
+    const p=(t%1.4)/1.4;
+    const bend=key(p,[[0,0.15],[.3,0.85],[.62,0.95],[.8,0.35],[1,0.15]]);
+    const puxa=key(p,[[0,0],[.3,0],[.5,1],[.62,1],[.8,0],[1,0]]);
+    spine.rotation.x=bend*0.55;chest.rotation.x=0.05+bend*0.45;
+    hips.position.y=0.85-bend*0.2;
+    head.rotation.x=bend*0.35;
+    B.thighL.rotation.x=-bend*0.55;B.thighR.rotation.x=-bend*0.5;
+    B.shinL.rotation.x=bend*0.95;B.shinR.rotation.x=bend*0.9;
+    B.shoulderL.rotation.x=-0.25-bend*1.05+puxa*0.55;B.shoulderR.rotation.x=-0.25-bend*1.05+puxa*0.55;
+    B.elbowL.rotation.x=-0.35+bend*0.2-puxa*0.7;B.elbowR.rotation.x=-0.35+bend*0.2-puxa*0.7;
+  }else if(mode=='semear'){
+    // Jogar sementes: braço direito faz um arco lateral suave varrendo para frente, espalhando sementes
+    const p=(t%1.1)/1.1;
+    const arco=Math.sin(p*Math.PI*2);
+    chest.rotation.x=0.08;spine.rotation.y=-0.15+arco*0.25;
+    B.shoulderR.rotation.x=-0.9+arco*0.35;B.shoulderR.rotation.z=0.35+arco*0.75;
+    B.elbowR.rotation.x=-0.7+arco*0.3;
+    B.shoulderL.rotation.x=-0.55;B.elbowL.rotation.x=-1.1;
+    head.rotation.x=0.18;
+    hips.position.y=0.85;
+  }else if(mode=='enxada'){
+    // Capinar com enxada: inclina para frente, levanta a enxada com os dois braços e golpeia para baixo puxando a terra
+    const p=(t%1.5)/1.5;
+    const sobe=key(p,[[0,0],[.35,1],[.5,1],[.62,0],[1,0]]);
+    const puxa=key(p,[[0,0],[.62,0],[.8,1],[1,0]]);
+    spine.rotation.x=0.22+puxa*0.12;chest.rotation.x=0.18;
+    hips.position.y=0.84;
+    head.rotation.x=0.25;
+    B.shoulderL.rotation.x=-0.75-sobe*0.95+puxa*0.35;B.shoulderR.rotation.x=-0.75-sobe*0.95+puxa*0.35;
+    B.elbowL.rotation.x=-0.55+sobe*0.25;B.elbowR.rotation.x=-0.55+sobe*0.25;
+    B.thighL.rotation.x=-0.25;B.thighR.rotation.x=0.2;B.shinL.rotation.x=0.25;B.shinR.rotation.x=0.2;
+    if(B.tool){B.tool.rotation.x=1.57-sobe*1.2+puxa*0.4;}
   }else if(mode=='atk'){
     const p=(t%1.2)/1.2;
     B.shoulderR.rotation.x=key(p,[[0,-.9],[.12,-.9],[.22,-1.55],[.32,-1.55],[.45,-.9],[1,-.9]]);
@@ -256,6 +290,40 @@ function tick(t){
     B.shinL.rotation.x=Math.max(0,Math.cos(a))*.9;B.shinR.rotation.x=Math.max(0,-Math.cos(a))*.9;
     B.shoulderL.rotation.x=.1+s*.55;B.shoulderR.rotation.x=.1-s*.55;
     head.rotation.z=Math.cos(a)*.05;
+  }else if(mode=='capinar'){
+    // Abaixar / arrancar mato: tronco inclina para frente, quadril desce, braços descem até o chão e puxam
+    const p=(t%1.4)/1.4;
+    const bend=key(p,[[0,0.15],[.3,0.85],[.62,0.95],[.8,0.35],[1,0.15]]);
+    const puxa=key(p,[[0,0],[.3,0],[.5,1],[.62,1],[.8,0],[1,0]]);
+    spine.rotation.x=bend*0.55;chest.rotation.x=0.05+bend*0.45;
+    hips.position.y=0.85-bend*0.2;
+    head.rotation.x=bend*0.35;
+    B.thighL.rotation.x=-bend*0.55;B.thighR.rotation.x=-bend*0.5;
+    B.shinL.rotation.x=bend*0.95;B.shinR.rotation.x=bend*0.9;
+    B.shoulderL.rotation.x=-0.25-bend*1.05+puxa*0.55;B.shoulderR.rotation.x=-0.25-bend*1.05+puxa*0.55;
+    B.elbowL.rotation.x=-0.35+bend*0.2-puxa*0.7;B.elbowR.rotation.x=-0.35+bend*0.2-puxa*0.7;
+  }else if(mode=='semear'){
+    // Jogar sementes: braço direito faz um arco lateral suave varrendo para frente, espalhando sementes
+    const p=(t%1.1)/1.1;
+    const arco=Math.sin(p*Math.PI*2);
+    chest.rotation.x=0.08;spine.rotation.y=-0.15+arco*0.25;
+    B.shoulderR.rotation.x=-0.9+arco*0.35;B.shoulderR.rotation.z=0.35+arco*0.75;
+    B.elbowR.rotation.x=-0.7+arco*0.3;
+    B.shoulderL.rotation.x=-0.55;B.elbowL.rotation.x=-1.1;
+    head.rotation.x=0.18;
+    hips.position.y=0.85;
+  }else if(mode=='enxada'){
+    // Capinar com enxada: inclina para frente, levanta a enxada com os dois braços e golpeia para baixo puxando a terra
+    const p=(t%1.5)/1.5;
+    const sobe=key(p,[[0,0],[.35,1],[.5,1],[.62,0],[1,0]]);
+    const puxa=key(p,[[0,0],[.62,0],[.8,1],[1,0]]);
+    spine.rotation.x=0.22+puxa*0.12;chest.rotation.x=0.18;
+    hips.position.y=0.84;
+    head.rotation.x=0.25;
+    B.shoulderL.rotation.x=-0.75-sobe*0.95+puxa*0.35;B.shoulderR.rotation.x=-0.75-sobe*0.95+puxa*0.35;
+    B.elbowL.rotation.x=-0.55+sobe*0.25;B.elbowR.rotation.x=-0.55+sobe*0.25;
+    B.thighL.rotation.x=-0.25;B.thighR.rotation.x=0.2;B.shinL.rotation.x=0.25;B.shinR.rotation.x=0.2;
+    if(B.tool){B.tool.rotation.x=1.57-sobe*1.2+puxa*0.4;}
   }else if(mode=='atk'){
     const p=(t%1.2)/1.2;
     B.shoulderR.rotation.x=key(p,[[0,-.9],[.12,-.9],[.22,-1.55],[.32,-1.55],[.45,-.9],[1,-.9]]);

@@ -21,7 +21,9 @@ import {
   type AmostraBordaRelevo,
 } from '../gen/relevoSuperficie';
 import { clamp } from '../gen/ruido';
-import { ALTURA_AGUA_MAR, ALTURA_LAJE, type ResultadoGeracaoWorker } from '../tipos';
+import { PAUSA_RECUPERACAO_ATAQUE_SEG, atualizarRegenEnergia } from './combateLogica';
+import { avaliarImpactoQueda } from '../jogo/vidaLogica';
+import { ALTURA_AGUA_MAR, ALTURA_LAJE, ALTURA_LAJE as ALTURA_LAJE_QUEDA, type ResultadoGeracaoWorker } from '../tipos';
 
 export const FOV_PRIMEIRA_PESSOA = 70;
 /** Altura total do personagem: 7 tiles verticais (1.75 u). */
@@ -116,7 +118,10 @@ export interface CallbacksPrimeiraPessoa {
   onEnergiaChange?: (energia: number) => void;
   onBotaoDireito?: () => void;
   onCliqueEsquerdoEspecial?: (clientX: number, clientY: number, usarCentro: boolean) => boolean;
+  onBotaoEsquerdoSolto?: () => void;
   onAtingirLimiteMundo?: () => void;
+  /** Chamado ao aterrissar depois de uma queda com impacto (zera energia a partir de 8 tiles; tira vida a partir de 12 tiles). */
+  onQuedaComDano?: (alturaTiles: number, dano: number, zeraEnergia: boolean) => void;
 }
 
 export class ControladorPrimeiraPessoa {
@@ -152,6 +157,8 @@ export class ControladorPrimeiraPessoa {
   private velY = 0;
   private noChao = true;
   private naAguaAtual = false;
+  /** Maior altura dos pés desde que saiu do chão (para dano de queda). */
+  private alturaInicioQueda: number | null = null;
   private eyeYAtual = OLHO_ALTURA;
   private yawInicial = 0;
   private tempoAcum = 0;
@@ -159,6 +166,8 @@ export class ControladorPrimeiraPessoa {
   private pesoMovimento = 0;
   private pesoAgua = 0;
   private ultimaEnergiaEmitida = 100;
+  private energiaTravadaSobrevivencia = false;
+  private pausaRegenEnergiaSeg = 0;
 
   private escalando = false;
   private escaladaT = 0;
@@ -313,6 +322,52 @@ export class ControladorPrimeiraPessoa {
     }
   }
 
+  definirEnergiaTravadaSobrevivencia(travada: boolean): void {
+    this.energiaTravadaSobrevivencia = travada;
+    if (travada && this.energia > 0) {
+      this.energia = 0;
+      this.emitirEnergia(true);
+    }
+  }
+
+  obterEnergia(): number {
+    return this.energia;
+  }
+
+  consumirEnergia(custo: number, pausaRegenSeg = PAUSA_RECUPERACAO_ATAQUE_SEG): boolean {
+    if (this.energiaTravadaSobrevivencia) {
+      if (this.energia > 0) {
+        this.energia = 0;
+        this.emitirEnergia(true);
+      }
+      return false;
+    }
+    if (custo <= 0) return true;
+    if (this.energia < custo) return false;
+    this.energia = Math.max(0, this.energia - custo);
+    if (pausaRegenSeg > 0) {
+      this.pausaRegenEnergiaSeg = Math.max(this.pausaRegenEnergiaSeg, pausaRegenSeg);
+    }
+    this.emitirEnergia(true);
+    return true;
+  }
+
+  private avaliarDanoQueda(pisoFinal: number, naAgua: boolean): void {
+    const inicio = this.alturaInicioQueda;
+    this.alturaInicioQueda = null;
+    if (inicio === null) return;
+    const tiles = (inicio - pisoFinal) / ALTURA_LAJE_QUEDA;
+    const impacto = avaliarImpactoQueda(tiles, naAgua);
+    if (impacto.zeraEnergia) {
+      this.energia = 0;
+      this.pausaRegenEnergiaSeg = Math.max(this.pausaRegenEnergiaSeg, 1.0);
+      this.emitirEnergia(true);
+    }
+    if (impacto.danoVida > 0 || impacto.zeraEnergia) {
+      this.callbacks.onQuedaComDano?.(tiles, impacto.danoVida, impacto.zeraEnergia);
+    }
+  }
+
   private emitirEnergia(forcar = false): void {
     if (forcar || Math.abs(this.energia - this.ultimaEnergiaEmitida) >= 0.4 || (this.energia >= 99.9 && this.ultimaEnergiaEmitida < 100)) {
       this.ultimaEnergiaEmitida = this.energia;
@@ -336,6 +391,7 @@ export class ControladorPrimeiraPessoa {
     this.footY = naAgua ? Math.max(hSolo, ALTURA_AGUA_MAR - PROFUNDIDADE_AGUA_CORPO) : Math.max(ALTURA_AGUA_MAR, hSolo);
     this.velY = 0;
     this.noChao = true;
+    this.alturaInicioQueda = null;
     this.naAguaAtual = naAgua;
     this.pesoAgua = naAgua ? 1 : 0;
     this.escalando = false;
@@ -677,7 +733,7 @@ export class ControladorPrimeiraPessoa {
   }
 
   definirEnergiaMax(max: number): void {
-    this.energiaMax = clamp(max, 20, 100);
+    this.energiaMax = clamp(max, 0, 100);
     if (this.energia > this.energiaMax) {
       this.energia = this.energiaMax;
       this.emitirEnergia();
@@ -747,6 +803,7 @@ export class ControladorPrimeiraPessoa {
         this.posicao.y = this.eyeYAtual;
         this.velY = 0;
         this.noChao = true;
+        this.alturaInicioQueda = null;
         this.aplicarOrientacao();
       }
       return;
@@ -781,6 +838,7 @@ export class ControladorPrimeiraPessoa {
         this.posicao.y = this.eyeYAtual;
         this.velY = 0;
         this.noChao = true;
+        this.alturaInicioQueda = null;
       }
       return;
     }
@@ -975,9 +1033,20 @@ export class ControladorPrimeiraPessoa {
       gastandoEnergia = true;
     }
 
-    if (!gastandoEnergia) {
-      const regen = tentandoMover ? REGEN_ENERGIA_ANDANDO : REGEN_ENERGIA_PARADO;
-      this.energia = Math.min(this.energiaMax, this.energia + regen * dtLim);
+    if (this.energiaTravadaSobrevivencia) {
+      this.energia = 0;
+      this.pausaRegenEnergiaSeg = Math.max(0, this.pausaRegenEnergiaSeg - dtLim);
+    } else if (!gastandoEnergia) {
+      const prox = atualizarRegenEnergia(
+        this.energia,
+        this.energiaMax,
+        this.pausaRegenEnergiaSeg,
+        dtLim,
+        tentandoMover,
+        false,
+      );
+      this.energia = prox.energia;
+      this.pausaRegenEnergiaSeg = prox.pausaRestanteSeg;
     }
     this.emitirEnergia();
 
@@ -1104,8 +1173,16 @@ export class ControladorPrimeiraPessoa {
         this.footY = pisoFinal;
         this.velY = 0;
         this.noChao = true;
+        this.avaliarDanoQueda(pisoFinal, naAguaNova);
       } else {
         this.noChao = false;
+        if (this.alturaInicioQueda === null) {
+          this.alturaInicioQueda = this.footY;
+        } else if (this.footY > this.alturaInicioQueda) {
+          this.alturaInicioQueda = this.footY;
+        }
+        // Entrar na água no meio da queda já amortece o impacto
+        if (naAguaNova) this.alturaInicioQueda = this.footY;
       }
     }
 
@@ -1184,6 +1261,9 @@ export class ControladorPrimeiraPessoa {
   private readonly onPointerLockChange = () => {
     const travado = typeof document !== 'undefined' && document.pointerLockElement === this.dom;
     this.pointerLockAtivo = travado;
+    if (this.ativo) {
+      this.dom.style.cursor = travado ? 'none' : 'default';
+    }
     this.callbacks.onPointerLockChange(travado);
   };
 
@@ -1207,8 +1287,10 @@ export class ControladorPrimeiraPessoa {
         const tile = this.obterTileNaTela(0, 0, true);
         if (tile) this.callbacks.onCliqueTile(tile[0], tile[1]);
       } else if (e.button === 2) {
+        // Clique direito durante o controle de câmera libera o mouse e desliga o controle de câmera
         e.preventDefault();
-        this.callbacks.onBotaoDireito?.();
+        this.sairPointerLock();
+        this.dom.style.cursor = 'default';
       }
       return;
     }
@@ -1227,16 +1309,17 @@ export class ControladorPrimeiraPessoa {
       return;
     }
 
-    if (e.button === 0 || e.button === 2 || e.button === 1) {
-      if (e.button === 2 || e.button === 1) e.preventDefault();
-      this.arrastando = true;
-      this.moveuNoArraste = false;
-      this.inicioDragX = e.clientX;
-      this.inicioDragY = e.clientY;
-      this.ultimoPointerX = e.clientX;
-      this.ultimoPointerY = e.clientY;
-      this.dom.setPointerCapture(e.pointerId);
-      this.dom.style.cursor = 'grabbing';
+    // Com o mouse solto, clicar com botão esquerdo ou direito fora de qualquer botão (no canvas)
+    // retoma imediatamente o controle de câmera sem cursor (e entra em tela cheia se permitido)
+    if (e.button === 0 || e.button === 2) {
+      if (e.button === 2) e.preventDefault();
+      if (this.permitirPointerLock) {
+        if (typeof document !== 'undefined' && !document.fullscreenElement) {
+          document.documentElement.requestFullscreen?.().catch(() => {});
+        }
+        this.solicitarPointerLock();
+      }
+      return;
     }
   };
 
@@ -1268,6 +1351,18 @@ export class ControladorPrimeiraPessoa {
       if (tile) this.callbacks.onHoverTile(tile[0], tile[1]);
       else this.callbacks.onHoverTile(-1, -1);
     }
+  };
+
+  /**
+   * Soltar o botão esquerdo é escutado na JANELA (e não só no canvas): com o pointer lock
+   * ativo o alvo do evento pode variar entre navegadores, e soltar fora do canvas (sobre o
+   * HUD, por exemplo) também precisa disparar a flecha do arco. tratarSolturaArco é
+   * idempotente, então receber o evento duas vezes não dispara duas flechas.
+   */
+  private readonly onSolturaBotaoEsquerdoGlobal = (e: PointerEvent | MouseEvent) => {
+    if (!this.ativo) return;
+    if (e.button !== 0) return;
+    this.callbacks.onBotaoEsquerdoSolto?.();
   };
 
   private readonly onPointerUp = (e: PointerEvent) => {
@@ -1315,6 +1410,9 @@ export class ControladorPrimeiraPessoa {
     this.dom.addEventListener('pointermove', this.onPointerMove);
     this.dom.addEventListener('pointerup', this.onPointerUp);
     this.dom.addEventListener('pointercancel', this.onPointerUp);
+    window.addEventListener('pointerup', this.onSolturaBotaoEsquerdoGlobal);
+    window.addEventListener('mouseup', this.onSolturaBotaoEsquerdoGlobal);
+    window.addEventListener('pointercancel', this.onSolturaBotaoEsquerdoGlobal);
   }
 
   dispose(): void {
@@ -1329,6 +1427,9 @@ export class ControladorPrimeiraPessoa {
     this.dom.removeEventListener('pointermove', this.onPointerMove);
     this.dom.removeEventListener('pointerup', this.onPointerUp);
     this.dom.removeEventListener('pointercancel', this.onPointerUp);
+    window.removeEventListener('pointerup', this.onSolturaBotaoEsquerdoGlobal);
+    window.removeEventListener('mouseup', this.onSolturaBotaoEsquerdoGlobal);
+    window.removeEventListener('pointercancel', this.onSolturaBotaoEsquerdoGlobal);
   }
 }
 
