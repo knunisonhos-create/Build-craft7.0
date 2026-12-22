@@ -597,6 +597,8 @@ export class EngineIlha {
   private qualidade: QualidadeGrafica = 'media';
   private hora = HORA_INICIAL_JOGO;
   private horaTotalJogo = HORA_INICIAL_JOGO;
+  /** Horas de jogo decorridas desde o início do mundo (ciclo automático + sono + saltos de tempo). */
+  private horasDecorridasMundo = 0;
   private cicloAutomatico = false;
   private reduzMovimento = false;
   private ventoX = Math.cos((38 * Math.PI) / 180);
@@ -1278,6 +1280,20 @@ export class EngineIlha {
 
   definirHora(hora: number): void {
     this.hora = ((hora % 24) + 24) % 24;
+  }
+
+  /** Soma horas de jogo decorridas no mundo (ex.: tempo dormido). */
+  adicionarHorasDecorridasMundo(horas: number): void {
+    if (Number.isFinite(horas) && horas > 0) this.horasDecorridasMundo += horas;
+  }
+
+  /** Define as horas de jogo decorridas no mundo (ex.: ao carregar um save ou começar mundo novo). */
+  definirHorasDecorridasMundo(horas: number): void {
+    this.horasDecorridasMundo = Number.isFinite(horas) && horas > 0 ? horas : 0;
+  }
+
+  obterHorasDecorridasMundo(): number {
+    return this.horasDecorridasMundo;
   }
 
   definirCicloAutomatico(ativo: boolean): void {
@@ -2692,6 +2708,7 @@ export class EngineIlha {
       this.hora = avancarHoraCiclo(this.hora, dt);
       const deltaHoras = (this.hora - horaAntes + 24) % 24;
       this.horaTotalJogo += deltaHoras;
+      this.horasDecorridasMundo += deltaHoras;
       if (agora - this.ultimoSyncHoraMs > 1000) {
         this.ultimoSyncHoraMs = agora;
         this.callbacks.onHoraAuto?.(this.hora);
@@ -2853,6 +2870,7 @@ export class EngineIlha {
         dt,
         tempo: this.tempoAcumulado,
         hora: this.hora,
+        horasNoMundo: this.horasDecorridasMundo,
         jogadorX: this.cameraFP.posicao.x,
         jogadorY: this.cameraFP.posicao.y - 1.65,
         jogadorZ: this.cameraFP.posicao.z,

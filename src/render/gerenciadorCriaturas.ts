@@ -11,6 +11,10 @@
 import * as THREE from 'three';
 import { LISTA_BIOMAS } from '../dados/biomas';
 import {
+  obterParametrosEncontroInimigos,
+  type ParametrosEncontroInimigos,
+} from '../jogo/encontroInimigosLogica';
+import {
   CATALOGO_CRIATURAS,
   obterCandidatasParaBioma,
   type DefinicaoCriatura,
@@ -66,6 +70,8 @@ export interface ContextoAtualizacaoCriaturas {
   dt: number;
   tempo: number;
   hora: number;
+  /** Horas de jogo decorridas desde o início do mundo (Dia 1 = < 24 h). */
+  horasNoMundo?: number;
   jogadorX: number;
   jogadorY: number;
   jogadorZ: number;
@@ -195,10 +201,6 @@ const RAIO_SPAWN_HOSTIL_MAX = 100;
 const RAIO_DESPAWN = 125;
 const RAIO_SEGURO_ACAMPAMENTO = 24;
 const RAIO_SEGURO_VILA = 20;
-const MAX_HOSTIS_REGIAO = 10;
-const DIST_MIN_ENTRE_HOSTIS = 22;
-const DIST_MIN_ENTRE_HOSTIS_SQ = DIST_MIN_ENTRE_HOSTIS * DIST_MIN_ENTRE_HOSTIS;
-const CHANCE_PERMITIR_HOSTIL = 0.18;
 const DIST_ANIM_COMPLETA_SQ = 34 * 34;
 const COOLDOWN_DANO_JOGADOR = 0.85;
 const TEMPO_DESISTENCIA_PADRAO = 30;
@@ -670,13 +672,18 @@ export class GerenciadorCriaturas {
     }
   }
 
+  /** Parâmetros do spawner de hostis conforme as horas decorridas no mundo (Dia 1 x Dia 2+). */
+  private parametrosEncontro: ParametrosEncontroInimigos = obterParametrosEncontroInimigos(0);
+
   private estaLongeDeOutrosHostis(sx: number, sz: number): boolean {
+    const distMin = this.parametrosEncontro.distMinEntreHostis;
+    const distMinSq = distMin * distMin;
     for (let i = 0; i < this.entidades.length; i++) {
       const o = this.entidades[i];
       if (o.def.comportamento !== 'hostil') continue;
       const dx = o.x - sx;
       const dz = o.z - sz;
-      if (dx * dx + dz * dz < DIST_MIN_ENTRE_HOSTIS_SQ) return false;
+      if (dx * dx + dz * dz < distMinSq) return false;
     }
     return true;
   }
@@ -752,7 +759,9 @@ export class GerenciadorCriaturas {
       }
 
       if (atualizarCooldown) {
-        this.cooldownSpawnHostil = 22 + Math.random() * 20;
+        this.cooldownSpawnHostil =
+          this.parametrosEncontro.cooldownSpawnMin +
+          Math.random() * this.parametrosEncontro.cooldownSpawnVar;
       }
       const tamBando = obterTamanhoBandoCriatura(escolhida.id);
       const restantesPermitidos = Math.max(1, escolhida.maxAtivos - this.contarPorTipo(escolhida.id));
@@ -788,7 +797,7 @@ export class GerenciadorCriaturas {
     }
 
     if (modo === 'hostil') {
-      if (!permitirHostis || hostisAtivos >= MAX_HOSTIS_REGIAO) return false;
+      if (!permitirHostis || hostisAtivos >= this.parametrosEncontro.maxHostisRegiao) return false;
       return this.tentarSpawnHostilDistante(
         ctx,
         ehNoite,
@@ -801,9 +810,9 @@ export class GerenciadorCriaturas {
     if (
       modo === 'auto' &&
       permitirHostis &&
-      hostisAtivos < MAX_HOSTIS_REGIAO &&
+      hostisAtivos < this.parametrosEncontro.maxHostisRegiao &&
       this.cooldownSpawnHostil <= 0 &&
-      Math.random() < CHANCE_PERMITIR_HOSTIL
+      Math.random() < this.parametrosEncontro.chancePermitirHostil
     ) {
       if (
         this.tentarSpawnHostilDistante(
@@ -868,6 +877,7 @@ export class GerenciadorCriaturas {
 
   atualizar(ctx: ContextoAtualizacaoCriaturas): void {
     if (!ctx.modoAtivo) return;
+    this.parametrosEncontro = obterParametrosEncontroInimigos(ctx.horasNoMundo ?? 0);
 
     const dt = Math.min(0.08, ctx.dt);
     const ehNoite = ctx.hora < 5.5 || ctx.hora >= 18.5;
@@ -975,7 +985,11 @@ export class GerenciadorCriaturas {
       // Morte
       if (e.vida <= 0) {
         if (e.def.comportamento === 'hostil') {
-          this.cooldownSpawnHostil = Math.max(this.cooldownSpawnHostil, 32 + Math.random() * 26);
+          this.cooldownSpawnHostil = Math.max(
+            this.cooldownSpawnHostil,
+            this.parametrosEncontro.cooldownMorteMin +
+              Math.random() * this.parametrosEncontro.cooldownMorteVar,
+          );
         }
         this.removerEntidade(i);
         continue;

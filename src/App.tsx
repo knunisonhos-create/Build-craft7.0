@@ -132,6 +132,8 @@ interface SaveLimpo {
   posX: number;
   posZ: number;
   horaDia: number;
+  /** Horas de jogo decorridas desde o início do mundo (usado na taxa de inimigos após o Dia 1). */
+  horasDecorridas?: number;
   energia: number;
   atualizadoEm: number;
   forjas?: EstadoForjaDados[];
@@ -171,6 +173,10 @@ function carregarSaveLimpo(): SaveLimpo | null {
       posX: data.posX,
       posZ: data.posZ,
       horaDia: typeof data.horaDia === 'number' ? data.horaDia : HORA_INICIAL_JOGO,
+      horasDecorridas:
+        typeof data.horasDecorridas === 'number' && Number.isFinite(data.horasDecorridas) && data.horasDecorridas >= 0
+          ? data.horasDecorridas
+          : undefined,
       energia: typeof data.energia === 'number' ? data.energia : 100,
       atualizadoEm: typeof data.atualizadoEm === 'number' ? data.atualizadoEm : Date.now(),
       forjas: Array.isArray(data.forjas) ? data.forjas : [],
@@ -973,6 +979,10 @@ export default function App() {
         setHora(s.horaDia);
         horaRef.current = s.horaDia;
         engine.definirHora(s.horaDia);
+        // Saves antigos não guardam o tempo decorrido: estima pelas horas desde o início (05:00).
+        engine.definirHorasDecorridasMundo(
+          s.horasDecorridas ?? Math.max(0, s.horaDia - HORA_INICIAL_JOGO),
+        );
         setEnergiaFP(s.energia);
         setVida(criarEstadoVidaInicial());
         setFornos({});
@@ -1028,6 +1038,7 @@ export default function App() {
         setHora(HORA_INICIAL_JOGO);
         horaRef.current = HORA_INICIAL_JOGO;
         engine.definirHora(HORA_INICIAL_JOGO);
+        engine.definirHorasDecorridasMundo(0);
         setEnergiaFP(100);
         setVida(criarEstadoVidaInicial());
         setInventario(criarEstadoInventarioInicial());
@@ -1671,6 +1682,7 @@ export default function App() {
         horaRef.current = novaHora;
         setHora(novaHora);
         engineRef.current?.definirHora(novaHora);
+        engineRef.current?.adicionarHorasDecorridasMundo(horasDormidas);
         setVida((atual) => restaurarUmCoracao(atual));
         setInventario((prev) => {
           const posSono = aplicarSonoSobrevivencia(
@@ -1765,6 +1777,7 @@ export default function App() {
         posX: gx,
         posZ: gz,
         horaDia: horaRef.current,
+        horasDecorridas: engineRef.current?.obterHorasDecorridasMundo() ?? 0,
         energia: energiaRef.current,
         atualizadoEm: Date.now(),
         forjas: Object.values(forjasRef.current),
