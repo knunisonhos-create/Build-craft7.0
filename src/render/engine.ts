@@ -88,6 +88,8 @@ import { ColisaoProps3D } from './colisaoProps';
 import {
   atualizarPuxadaArco,
   cancelarPuxadaArco,
+  decidirAcaoCliquePrincipal,
+  estaEmCombateComInimigoProximo,
   criarEstadoTensaoArco,
   iniciarPuxadaArco,
   obterDropsCriatura,
@@ -1609,6 +1611,16 @@ export class EngineIlha {
     });
   }
 
+  /** Verdadeiro quando há monstro hostil vivo perto do jogador (ou perseguindo-o). */
+  estaEmCombateComInimigoProximo(): boolean {
+    if (!this.modoJogo || this.jogadorMorto) return false;
+    return estaEmCombateComInimigoProximo(
+      this.cameraFP.posicao.x,
+      this.cameraFP.posicao.z,
+      this.criaturas.listarHostisParaCombate(),
+    );
+  }
+
   private tratarCliqueEsquerdoEspecial(
     clientX: number,
     clientY: number,
@@ -1756,6 +1768,11 @@ export class EngineIlha {
       }
     }
 
+    // 2a-combate. Em combate com inimigo por perto, o clique ataca em vez de coletar
+    // (itens do chão, mato, árvores/rochas/arbustos e terra com pá).
+    const emCombateClique =
+      decidirAcaoCliquePrincipal(true, this.estaEmCombateComInimigoProximo()) === 'atacar';
+
     // 2b. Coleta manual de recursos simples no chão (pedregulho, graveto ou grama)
     if (usarCentro) {
       this.ndcInteracao.set(0, 0);
@@ -1770,7 +1787,7 @@ export class EngineIlha {
     const raioOrig = this.raycasterInteracao.ray.origin;
     const raioDir = this.raycasterInteracao.ray.direction;
 
-    const alvoDrop = this.recursosChao.buscarDropAlvo(raioOrig, raioDir, 4.2);
+    const alvoDrop = emCombateClique ? null : this.recursosChao.buscarDropAlvo(raioOrig, raioDir, 4.2);
     if (alvoDrop) {
       const aceito = this.callbacks.onColetarDrop
         ? this.callbacks.onColetarDrop(alvoDrop.itemId, alvoDrop.quantidade)
@@ -1790,9 +1807,9 @@ export class EngineIlha {
       defTool?.tipoFerramenta === 'machado' ||
       defTool?.tipoFerramenta === 'picareta' ||
       defTool?.tipoFerramenta === 'martelo';
-    const alvoNodo = this.nodosColeta.buscarNodoAlvo(raioOrig, raioDir, 4.3);
+    const alvoNodo = emCombateClique ? null : this.nodosColeta.buscarNodoAlvo(raioOrig, raioDir, 4.3);
 
-    if (!segurandoFerramentaPesada || !alvoNodo) {
+    if (!emCombateClique && (!segurandoFerramentaPesada || !alvoNodo)) {
       const alvoRec = this.recursosChao.buscarRecursoAlvo(raioOrig, raioDir, 4.2);
       if (alvoRec) {
         const aceito = this.callbacks.onColetarRecursoChao
@@ -1888,7 +1905,7 @@ export class EngineIlha {
     }
 
     // 3. Coleta de terra seca com a pá de madeira apontando para um chão de terra
-    if (this.armaEquipadaAtual === 'pa_madeira') {
+    if (!emCombateClique && this.armaEquipadaAtual === 'pa_madeira') {
       const tileTerra = this.obterTileTerraAlcancavel(clientX, clientY, usarCentro);
       if (tileTerra) {
         const agoraMs = performance.now();
@@ -2201,7 +2218,10 @@ export class EngineIlha {
     const raioOrig = this.raycasterInteracao.ray.origin;
     const raioDir = this.raycasterInteracao.ray.direction;
 
-    const alvoDrop = this.recursosChao.buscarDropAlvo(raioOrig, raioDir, 4.2);
+    // Em combate com inimigo por perto o clique ataca, então não mostra dica de coleta.
+    const emCombateMira =
+      decidirAcaoCliquePrincipal(true, this.estaEmCombateComInimigoProximo()) === 'atacar';
+    const alvoDrop = emCombateMira ? null : this.recursosChao.buscarDropAlvo(raioOrig, raioDir, 4.2);
     if (alvoDrop) {
       const chave = `drop:${alvoDrop.id}`;
       if (this.ultimoAlvoMiraChave !== chave) {
@@ -2216,7 +2236,7 @@ export class EngineIlha {
       return;
     }
 
-    const alvoRec = this.recursosChao.buscarRecursoAlvo(raioOrig, raioDir, 4.2);
+    const alvoRec = emCombateMira ? null : this.recursosChao.buscarRecursoAlvo(raioOrig, raioDir, 4.2);
     if (alvoRec) {
       const chave = `recurso_chao:${alvoRec.id}`;
       if (this.ultimoAlvoMiraChave !== chave) {
@@ -2230,7 +2250,7 @@ export class EngineIlha {
       return;
     }
 
-    const alvoGrama = this.coberturaGrama.buscarGramaAlvo(raioOrig, raioDir, 3.8);
+    const alvoGrama = emCombateMira ? null : this.coberturaGrama.buscarGramaAlvo(raioOrig, raioDir, 3.8);
     if (alvoGrama) {
       const chave = `grama:${alvoGrama.id}`;
       if (this.ultimoAlvoMiraChave !== chave) {
@@ -2240,7 +2260,7 @@ export class EngineIlha {
       return;
     }
 
-    const alvoNodoMira = this.nodosColeta.buscarNodoAlvo(raioOrig, raioDir, 3.9);
+    const alvoNodoMira = emCombateMira ? null : this.nodosColeta.buscarNodoAlvo(raioOrig, raioDir, 3.9);
     if (alvoNodoMira) {
       const infoN = obterInfoNodoColeta(alvoNodoMira.tipo);
       if (infoN) {
@@ -2259,7 +2279,7 @@ export class EngineIlha {
       }
     }
 
-        if (this.armaEquipadaAtual === 'pa_madeira') {
+    if (!emCombateMira && this.armaEquipadaAtual === 'pa_madeira') {
       const tileTerra = this.obterTileTerraAlcancavel(0, 0, true);
       if (tileTerra) {
         const chave = `terra:${tileTerra[0]},${tileTerra[1]}`;

@@ -484,3 +484,50 @@ export function avaliarColisaoArmaMonstro(params: {
 
   return { emJanelaAtiva: true, acertou, pontoArma };
 }
+
+/**
+ * Combate com inimigo por perto: enquanto houver monstro hostil vivo perto do jogador,
+ * o clique/ação de ataque NÃO coleta itens do chão nem colhe recursos — ele ataca.
+ */
+export const RAIO_COMBATE_INIMIGO_PROXIMO = 8;
+/** Inimigo que está perseguindo o jogador conta como "em combate" até um pouco mais longe. */
+export const RAIO_COMBATE_INIMIGO_PERSEGUINDO = 12;
+
+export interface InimigoCombateInfo {
+  x: number;
+  z: number;
+  vivo: boolean;
+  hostil: boolean;
+  perseguindo?: boolean;
+}
+
+export function estaEmCombateComInimigoProximo(
+  jogadorX: number,
+  jogadorZ: number,
+  inimigos: ReadonlyArray<InimigoCombateInfo>,
+  raio: number = RAIO_COMBATE_INIMIGO_PROXIMO,
+  raioPerseguindo: number = RAIO_COMBATE_INIMIGO_PERSEGUINDO,
+): boolean {
+  for (let i = 0; i < inimigos.length; i++) {
+    const e = inimigos[i];
+    if (!e.vivo || !e.hostil) continue;
+    const d = Math.hypot(e.x - jogadorX, e.z - jogadorZ);
+    if (d <= raio) return true;
+    if (e.perseguindo && d <= raioPerseguindo) return true;
+  }
+  return false;
+}
+
+export type AcaoCliquePrincipal = 'coletar' | 'atacar';
+
+/**
+ * Decide o que o clique principal faz quando há algo coletável na mira:
+ * em combate com inimigo próximo, sempre ataca; fora de combate, coleta normalmente.
+ */
+export function decidirAcaoCliquePrincipal(
+  temColetavelNaMira: boolean,
+  emCombateComInimigoProximo: boolean,
+): AcaoCliquePrincipal {
+  if (temColetavelNaMira && !emCombateComInimigoProximo) return 'coletar';
+  return 'atacar';
+}

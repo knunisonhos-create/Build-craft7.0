@@ -1162,7 +1162,7 @@ export default function App() {
     };
   }, [sessao3DAtiva, tentativaEngine, mostrarAvisoHud, solicitarGeracao]);
 
-  // Regenera +1 pixel por segundo em corações vivos danificados (1..9)
+  // Regenera +1 pixel a cada 4 s em corações vivos danificados (1..9), após 6 s sem levar dano
   useEffect(() => {
     if (tela !== 'jogando' || vida.morto) return;
     const id = window.setInterval(() => {

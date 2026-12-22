@@ -4,7 +4,8 @@
  * - Dano < 10: remove pixels da direita para a esquerda no coração ativo (mais à direita vivo).
  * - Se um coração chegar a 0: explode permanentemente e não regenera mais.
  * - Dano > 10 em um único golpe: explode imediatamente o coração vivo mais à direita.
- * - Regeneração automática: corações vivos danificados (1..9) recuperam +1 pixel por segundo.
+ * - Regeneração automática (lenta): corações vivos danificados (1..9) recuperam +1 pixel a cada
+ *   INTERVALO_REGEN_VIDA_SEG segundos, e só depois de ATRASO_REGEN_VIDA_APOS_DANO_SEG segundos sem levar dano.
  * - Perder os 4 corações mata o jogador.
  */
 
@@ -25,7 +26,16 @@ export interface EstadoVida {
   seqDano: number;
   ultimoDanoValor: number;
   ultimoDanoFonte: string;
+  /** Segundos desde o último dano recebido (conta o atraso antes de voltar a regenerar). */
+  segundosSemDano: number;
+  /** Segundos acumulados rumo ao próximo pixel de regeneração. */
+  acumuloRegenSeg: number;
 }
+
+/** Regeneração passiva: +1 pixel por coração vivo danificado a cada 4 s (antes era +1 pixel por segundo). */
+export const INTERVALO_REGEN_VIDA_SEG = 4;
+/** Depois de levar dano, a regeneração passiva fica pausada por 6 s. */
+export const ATRASO_REGEN_VIDA_APOS_DANO_SEG = 6;
 
 export function criarEstadoVidaInicial(): EstadoVida {
   return {
@@ -37,6 +47,8 @@ export function criarEstadoVidaInicial(): EstadoVida {
     seqDano: 0,
     ultimoDanoValor: 0,
     ultimoDanoFonte: '',
+    segundosSemDano: ATRASO_REGEN_VIDA_APOS_DANO_SEG,
+    acumuloRegenSeg: 0,
   };
 }
 
@@ -110,29 +122,58 @@ export function aplicarDanoVida(estado: EstadoVida, dano: number, fonte = ''): E
     seqDano: estado.seqDano + 1,
     ultimoDanoValor: valor,
     ultimoDanoFonte: fonte,
+    // Levar dano reinicia o atraso e o progresso da regeneração
+    segundosSemDano: 0,
+    acumuloRegenSeg: 0,
   };
 }
 
 /**
- * Regenera automaticamente +1 pixel por segundo em corações vivos danificados (1..9).
- * Corações explodidos nunca regeneram.
+ * Passo de 1 segundo da regeneração automática (lenta):
+ * - Espera ATRASO_REGEN_VIDA_APOS_DANO_SEG segundos após o último dano.
+ * - Depois disso, corações vivos danificados (1..9) recuperam +1 pixel a cada INTERVALO_REGEN_VIDA_SEG s.
+ * - Corações explodidos nunca regeneram.
  */
 export function regenerarVidaSegundo(estado: EstadoVida): EstadoVida {
   if (estado.morto) return estado;
 
-  let mudou = false;
+  const semDanoAntes = estado.segundosSemDano ?? ATRASO_REGEN_VIDA_APOS_DANO_SEG;
+  const segundosSemDano = Math.min(ATRASO_REGEN_VIDA_APOS_DANO_SEG, semDanoAntes + 1);
+
+  let precisaRegen = false;
+  for (let i = 0; i < TOTAL_CORACOES; i++) {
+    if (!estado.explodido[i] && estado.coracoes[i] > 0 && estado.coracoes[i] < VIDA_POR_CORACAO) {
+      precisaRegen = true;
+      break;
+    }
+  }
+
+  if (!precisaRegen) {
+    if (segundosSemDano === semDanoAntes && (estado.acumuloRegenSeg ?? 0) === 0) return estado;
+    return { ...estado, segundosSemDano, acumuloRegenSeg: 0 };
+  }
+
+  if (segundosSemDano < ATRASO_REGEN_VIDA_APOS_DANO_SEG) {
+    return { ...estado, segundosSemDano, acumuloRegenSeg: 0 };
+  }
+
+  const acumulo = (estado.acumuloRegenSeg ?? 0) + 1;
+  if (acumulo < INTERVALO_REGEN_VIDA_SEG) {
+    return { ...estado, segundosSemDano, acumuloRegenSeg: acumulo };
+  }
+
   const coracoes: [number, number, number, number] = [...estado.coracoes];
   for (let i = 0; i < TOTAL_CORACOES; i++) {
     if (!estado.explodido[i] && coracoes[i] > 0 && coracoes[i] < VIDA_POR_CORACAO) {
       coracoes[i] = Math.min(VIDA_POR_CORACAO, coracoes[i] + 1);
-      mudou = true;
     }
   }
 
-  if (!mudou) return estado;
   return {
     ...estado,
     coracoes,
+    segundosSemDano,
+    acumuloRegenSeg: 0,
     explosoes: [],
   };
 }

@@ -412,6 +412,22 @@ export class GerenciadorCriaturas {
     });
   }
 
+  /** Lista resumida dos monstros hostis (vivos ou não) para decidir se o jogador está em combate. */
+  listarHostisParaCombate(): Array<{ x: number; z: number; vivo: boolean; hostil: boolean; perseguindo: boolean }> {
+    const lista: Array<{ x: number; z: number; vivo: boolean; hostil: boolean; perseguindo: boolean }> = [];
+    for (const e of this.entidades) {
+      if (e.def.comportamento !== 'hostil' || e.ehAldeia) continue;
+      lista.push({
+        x: e.x,
+        z: e.z,
+        vivo: e.vida > 0,
+        hostil: true,
+        perseguindo: e.estadoHostil === 'perseguindo',
+      });
+    }
+    return lista;
+  }
+
   /**
    * Aplica dano corpo a corpo às criaturas hostis ou passivas dentro de um cone frontal.
    * Aldeões e guardas nunca são atingidos pelo jogador.

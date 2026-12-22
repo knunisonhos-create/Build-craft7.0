@@ -1653,9 +1653,103 @@ export function consumirItemAtivo(
   };
 }
 
+/**
+ * Arco e escudo não podem ficar equipados juntos (os dois ocupam as duas mãos).
+ * - Equipar um arco na mão ativa guarda o escudo na mochila.
+ * - Equipar o escudo guarda na mochila qualquer arco que esteja nas mãos A/B.
+ * Se a mochila não tiver espaço para guardar o item conflitante, a ação é recusada
+ * (nada muda), para nunca perder itens nem deixar arco + escudo equipados.
+ */
+export function ehArco(itemId: TipoItemId | null | undefined): boolean {
+  return itemId === 'arco_simples' || itemId === 'arco_ferro';
+}
+
+export function temArcoEquipado(inv: Pick<EstadoInventario, 'armasAB' | 'equipados'>): boolean {
+  return ehArco(inv.armasAB[0]) || ehArco(inv.armasAB[1]) || ehArco(inv.equipados.arma);
+}
+
+export function arcoEEscudoConflitam(inv: Pick<EstadoInventario, 'armasAB' | 'equipados'>): boolean {
+  return inv.equipados.escudo !== null && temArcoEquipado(inv);
+}
+
+function guardarNaMochila(
+  mochila: Array<SlotInventario | null>,
+  itemId: TipoItemId,
+  durabilidade: number | null | undefined,
+): boolean {
+  const vazio = mochila.findIndex((s) => s === null);
+  if (vazio < 0) return false;
+  mochila[vazio] = {
+    itemId,
+    quantidade: 1,
+    durabilidade: durabilidade ?? CATALOGO_ITENS[itemId].durabilidadeMax,
+  };
+  return true;
+}
+
+/**
+ * Remove o conflito arco × escudo. 'prioridade' diz qual dos dois acabou de ser equipado
+ * e portanto fica; o outro volta para a mochila. Retorna null se não houver espaço.
+ */
+export function resolverConflitoArcoEscudo(
+  inv: EstadoInventario,
+  prioridade: 'arco' | 'escudo',
+): EstadoInventario | null {
+  if (!arcoEEscudoConflitam(inv)) return inv;
+  const mochila = inv.mochila.slice();
+  const equipados = { ...inv.equipados };
+  const durabilidadesEquip = { ...inv.durabilidadesEquip };
+  const armasAB: [TipoItemId | null, TipoItemId | null] = [...inv.armasAB];
+  const armasABDur: [number | null, number | null] = [...inv.armasABDur];
+
+  if (prioridade === 'arco') {
+    const escudo = equipados.escudo!;
+    if (!guardarNaMochila(mochila, escudo, durabilidadesEquip.escudo)) return null;
+    equipados.escudo = null;
+    durabilidadesEquip.escudo = null;
+  } else {
+    const armaEquipAntes = equipados.arma;
+    const estavaNasMaosAB = armasAB.includes(armaEquipAntes);
+    for (const i of [0, 1] as const) {
+      const a = armasAB[i];
+      if (a && ehArco(a)) {
+        if (!guardarNaMochila(mochila, a, armasABDur[i])) return null;
+        armasAB[i] = null;
+        armasABDur[i] = null;
+      }
+    }
+    // Arco guardado só em equipados.arma (estado antigo sem A/B)
+    if (ehArco(armaEquipAntes) && !estavaNasMaosAB) {
+      if (!guardarNaMochila(mochila, armaEquipAntes!, durabilidadesEquip.arma)) return null;
+    }
+    equipados.arma = armasAB[inv.armaAtivaIdx];
+    durabilidadesEquip.arma = armasAB[inv.armaAtivaIdx] !== null ? armasABDur[inv.armaAtivaIdx] : null;
+  }
+
+  return redimensionarMochilaParaEquipados({
+    ...inv,
+    mochila,
+    equipados,
+    durabilidadesEquip,
+    armasAB,
+    armasABDur,
+  });
+}
+
+/** Normaliza um estado garantindo que arco e escudo nunca fiquem equipados juntos. */
+export function normalizarArcoEscudo(inv: EstadoInventario): EstadoInventario {
+  if (!arcoEEscudoConflitam(inv)) return inv;
+  const ativoEhArco = ehArco(inv.armasAB[inv.armaAtivaIdx] ?? inv.equipados.arma);
+  return (
+    resolverConflitoArcoEscudo(inv, ativoEhArco ? 'arco' : 'escudo') ??
+    resolverConflitoArcoEscudo(inv, ativoEhArco ? 'escudo' : 'arco') ??
+    inv
+  );
+}
+
 export function alternarArmaAB(inv: EstadoInventario): EstadoInventario {
   const proximoIdx: 0 | 1 = inv.armaAtivaIdx === 0 ? 1 : 0;
-  return {
+  const proximo: EstadoInventario = {
     ...inv,
     armaAtivaIdx: proximoIdx,
     equipados: {
@@ -1667,6 +1761,15 @@ export function alternarArmaAB(inv: EstadoInventario): EstadoInventario {
       arma: inv.armasABDur[proximoIdx],
     },
   };
+  // Trocar para o arco com escudo equipado guarda o escudo (se couber na mochila)
+  if (arcoEEscudoConflitam(proximo)) {
+    if (ehArco(proximo.armasAB[proximoIdx])) {
+      // Sem espaço para guardar o escudo: não troca (mantém arco e escudo separados)
+      return resolverConflitoArcoEscudo(proximo, 'arco') ?? inv;
+    }
+    return normalizarArcoEscudo(proximo);
+  }
+  return proximo;
 }
 
 export function equiparItemDaMochila(inv: EstadoInventario, slotIdx: number): EstadoInventario {
@@ -1723,7 +1826,7 @@ export function equiparItemDaMochila(inv: EstadoInventario, slotIdx: number): Es
       : null;
   }
 
-  return redimensionarMochilaParaEquipados({
+  const resultado = redimensionarMochilaParaEquipados({
     ...inv,
     mochila,
     equipados,
@@ -1732,6 +1835,14 @@ export function equiparItemDaMochila(inv: EstadoInventario, slotIdx: number): Es
     armasABDur,
     armaAtivaIdx,
   });
+
+  if (def.slotEquip === 'arma' && ehArco(slot.itemId)) {
+    return resolverConflitoArcoEscudo(resultado, 'arco') ?? inv;
+  }
+  if (def.slotEquip === 'escudo') {
+    return resolverConflitoArcoEscudo(resultado, 'escudo') ?? inv;
+  }
+  return resultado;
 }
 
 export function desequiparSlot(inv: EstadoInventario, slotEquip: SlotEquipamentoId): EstadoInventario {
