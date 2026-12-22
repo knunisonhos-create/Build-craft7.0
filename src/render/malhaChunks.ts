@@ -14,6 +14,13 @@ import {
   propInstanciaVisivel,
 } from '../dados/tiles';
 import {
+  AtributosTransicao,
+  LOCAIS_QUAD_PLANO,
+  calcularTransicaoTile,
+  locaisSubQuad,
+  type TransicaoTile,
+} from './transicaoTerreno';
+import {
   avaliarAlturaNaSuperficie,
   avaliarBilinear,
   calcularGeometriaTopTile,
@@ -80,6 +87,41 @@ function codigoAguaShader(camada?: string): number {
     default:
       return 0;
   }
+}
+
+
+const _vizTransicao = [0, 0, 0, 0];
+const _trTransicao: TransicaoTile = { lados: 0, vizinhos: new Float32Array(16) };
+
+/** Transição do tile (gx, gz) de um mapa finito `tamanho`×`tamanho`. */
+function transicaoMapaFinito(tile: Uint16Array, tamanho: number, gx: number, gz: number): TransicaoTile {
+  const i = gz * tamanho + gx;
+  _vizTransicao[0] = gz > 0 ? tile[i - tamanho] : -1;
+  _vizTransicao[1] = gx < tamanho - 1 ? tile[i + 1] : -1;
+  _vizTransicao[2] = gz < tamanho - 1 ? tile[i + tamanho] : -1;
+  _vizTransicao[3] = gx > 0 ? tile[i - 1] : -1;
+  return calcularTransicaoTile(tile[i], _vizTransicao, _trTransicao);
+}
+
+/** Transição do tile do halo (hx, hz) de um chunk (halo de 1 tile garante vizinhos fora do chunk). */
+function transicaoHalo(haloTile: Uint16Array, dimHalo: number, hx: number, hz: number): TransicaoTile {
+  const i = hz * dimHalo + hx;
+  _vizTransicao[0] = hz > 0 ? haloTile[i - dimHalo] : -1;
+  _vizTransicao[1] = hx < dimHalo - 1 ? haloTile[i + 1] : -1;
+  _vizTransicao[2] = hz < dimHalo - 1 ? haloTile[i + dimHalo] : -1;
+  _vizTransicao[3] = hx > 0 ? haloTile[i - 1] : -1;
+  return calcularTransicaoTile(haloTile[i], _vizTransicao, _trTransicao);
+}
+
+
+/** Transição para LOD 2/4 usando os tiles internos do chunk (vizinho a `passo` tiles). */
+function transicaoLod(tile: Uint16Array, lx: number, lz: number, passo: number): TransicaoTile {
+  const i = lz * TAMANHO_CHUNK + lx;
+  _vizTransicao[0] = lz - passo >= 0 ? tile[i - passo * TAMANHO_CHUNK] : -1;
+  _vizTransicao[1] = lx + passo < TAMANHO_CHUNK ? tile[i + passo] : -1;
+  _vizTransicao[2] = lz + passo < TAMANHO_CHUNK ? tile[i + passo * TAMANHO_CHUNK] : -1;
+  _vizTransicao[3] = lx - passo >= 0 ? tile[i - passo] : -1;
+  return calcularTransicaoTile(tile[i], _vizTransicao, _trTransicao);
 }
 
 export interface ResultadoMalhas {
@@ -278,6 +320,7 @@ export function construirMalhasEProps(
       let vCount = 0;
       let minY = 999;
       let maxY = -999;
+      const attrTrans = new AtributosTransicao();
 
       const wPos: number[] = [];
       const wTipo: number[] = [];
@@ -459,7 +502,7 @@ export function construirMalhasEProps(
         uvLado: [number, number, number, number],
         variacaoTopo: number,
       ) => {
-        const eps = 0.008;
+        const eps = 0.001;
         const dA = ay - baseYA;
         const dB = by - baseYB;
         if (dA <= eps && dB <= eps) return;
@@ -615,6 +658,8 @@ export function construirMalhasEProps(
           };
 
           if (plano) {
+            attrTrans.sincronizar(vCount);
+            const vIniTopo = vCount;
             pos.push(x0, yNW, z0, x0, ySW, z1, x1, ySE, z1, x1, yNE, z0);
             norm.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
             uv.push(u0, v1, u0, v0, u1, v0, u1, v1);
@@ -625,6 +670,7 @@ export function construirMalhasEProps(
               idxArr.push(vCount, vCount + 1, vCount + 2, vCount, vCount + 2, vCount + 3);
             }
             vCount += 4;
+            attrTrans.marcarTopo(vIniTopo, vCount, transicaoMapaFinito(tile, tamanho, gx, gz), LOCAIS_QUAD_PLANO);
             if (yNW < minY) minY = yNW;
             if (yNW > maxY) maxY = yNW;
           } else {
@@ -660,6 +706,8 @@ export function construirMalhasEProps(
                 const a11 = avaliarBilinear(su1, sv1, ao0, ao3, ao1, ao2);
                 const a01 = avaliarBilinear(su0, sv1, ao0, ao3, ao1, ao2);
 
+                attrTrans.sincronizar(vCount);
+                const vIniSub = vCount;
                 pos.push(xa, p00y, za, xa, p01y, zb, xb, p11y, zb, xb, p10y, za);
                 norm.push(
                   n00[0], n00[1], n00[2],
@@ -676,6 +724,7 @@ export function construirMalhasEProps(
                 );
                 idxArr.push(vCount, vCount + 1, vCount + 2, vCount, vCount + 2, vCount + 3);
                 vCount += 4;
+                attrTrans.marcarTopo(vIniSub, vCount, transicaoMapaFinito(tile, tamanho, gx, gz), locaisSubQuad(su0, sv0, su1, sv1));
 
                 const lo = Math.min(p00y, p01y, p11y, p10y);
                 const hi = Math.max(p00y, p01y, p11y, p10y);
@@ -853,6 +902,7 @@ export function construirMalhasEProps(
           uvs: new Float32Array(uv),
           colors: new Float32Array(col),
           indices: new Uint32Array(idxArr),
+          ...attrTrans.paraBuffers(vCount),
           minY,
           maxY,
         });
@@ -923,6 +973,7 @@ export function construirMalhaChunk(
   let vCount = 0;
   let minY = 999;
   let maxY = -999;
+  const attrTrans = new AtributosTransicao();
 
   const wPos: number[] = [];
   const wTipo: number[] = [];
@@ -1046,7 +1097,7 @@ export function construirMalhaChunk(
     uvLado: [number, number, number, number],
     variacaoTopo: number,
   ) => {
-    const eps = 0.008;
+    const eps = 0.001;
     const dA = ay - baseYA;
     const dB = by - baseYB;
     if (dA <= eps && dB <= eps) return;
@@ -1673,6 +1724,8 @@ export function construirMalhaChunk(
           Math.abs(yNW - yNE) < 1e-4;
 
         if (plano) {
+          attrTrans.sincronizar(vCount);
+          const vIniTopo = vCount;
           pos.push(x0, yNW, z0, x0, ySW, z1, x1, ySE, z1, x1, yNE, z0);
           norm.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
           uv.push(u0, v1, u0, v0, u1, v0, u1, v1);
@@ -1688,6 +1741,7 @@ export function construirMalhaChunk(
             idxArr.push(vCount, vCount + 1, vCount + 2, vCount, vCount + 2, vCount + 3);
           }
           vCount += 4;
+          attrTrans.marcarTopo(vIniTopo, vCount, transicaoHalo(haloTile, dimHalo1, hx, hz), LOCAIS_QUAD_PLANO);
           if (yNW < minY) minY = yNW;
           if (yNW > maxY) maxY = yNW;
         } else {
@@ -1719,6 +1773,8 @@ export function construirMalhaChunk(
               const a10 = avaliarBilinear(su1, sv0, ao0, ao3, ao1, ao2);
               const a11 = avaliarBilinear(su1, sv1, ao0, ao3, ao1, ao2);
               const a01 = avaliarBilinear(su0, sv1, ao0, ao3, ao1, ao2);
+              attrTrans.sincronizar(vCount);
+              const vIniSub = vCount;
               pos.push(xa, p00y, za, xa, p01y, zb, xb, p11y, zb, xb, p10y, za);
               norm.push(n00[0], n00[1], n00[2], n01[0], n01[1], n01[2], n11[0], n11[1], n11[2], n10[0], n10[1], n10[2]);
               uv.push(tu0, tv0, tu0, tv1, tu1, tv1, tu1, tv0);
@@ -1730,6 +1786,7 @@ export function construirMalhaChunk(
               );
               idxArr.push(vCount, vCount + 1, vCount + 2, vCount, vCount + 2, vCount + 3);
               vCount += 4;
+              attrTrans.marcarTopo(vIniSub, vCount, transicaoHalo(haloTile, dimHalo1, hx, hz), locaisSubQuad(su0, sv0, su1, sv1));
               const lo = Math.min(p00y, p01y, p11y, p10y);
               const hi = Math.max(p00y, p01y, p11y, p10y);
               if (lo < minY) minY = lo;
@@ -1746,10 +1803,38 @@ export function construirMalhaChunk(
         const lb = lerp(TILE_LATERAL_LIN[tl + 2], BIOMA_LATERAL_LIN[bl + 2], 0.45) * variacao;
         const uvLado = uvLados[tIdx];
 
-        emitirParedeBorda(x0, ySW, z1, x1, ySE, z1, 0, 0, 1, getCantoH(hx, hz + 1, 0), getCantoH(hx, hz + 1, 3), lr, lg, lb, 0.98, uvLado, variacao);
-        emitirParedeBorda(x1, ySE, z1, x1, yNE, z0, 1, 0, 0, getCantoH(hx + 1, hz, 1), getCantoH(hx + 1, hz, 0), lr, lg, lb, 0.84, uvLado, variacao);
-        emitirParedeBorda(x1, yNE, z0, x0, yNW, z0, 0, 0, -1, getCantoH(hx, hz - 1, 2), getCantoH(hx, hz - 1, 1), lr, lg, lb, 0.78, uvLado, variacao);
-        emitirParedeBorda(x0, yNW, z0, x0, ySW, z1, -1, 0, 0, getCantoH(hx - 1, hz, 3), getCantoH(hx - 1, hz, 2), lr, lg, lb, 0.88, uvLado, variacao);
+        // Nas bordas externas do chunk (lx=0|15, lz=0|15), aplica saia de segurança conservadora (-1.25 bloco)
+        // para vedar qualquer diferença de arredondamento de canto entre halo18 de chunks vizinhos ou transição LOD 1↔2.
+        const saiaBorda = 1.25;
+        const baseSulA = lz === TAMANHO_CHUNK - 1
+          ? Math.min(getCantoH(hx, hz + 1, 0), ySW - saiaBorda)
+          : getCantoH(hx, hz + 1, 0);
+        const baseSulB = lz === TAMANHO_CHUNK - 1
+          ? Math.min(getCantoH(hx, hz + 1, 3), ySE - saiaBorda)
+          : getCantoH(hx, hz + 1, 3);
+        const baseLesteA = lx === TAMANHO_CHUNK - 1
+          ? Math.min(getCantoH(hx + 1, hz, 1), ySE - saiaBorda)
+          : getCantoH(hx + 1, hz, 1);
+        const baseLesteB = lx === TAMANHO_CHUNK - 1
+          ? Math.min(getCantoH(hx + 1, hz, 0), yNE - saiaBorda)
+          : getCantoH(hx + 1, hz, 0);
+        const baseNorteA = lz === 0
+          ? Math.min(getCantoH(hx, hz - 1, 2), yNE - saiaBorda)
+          : getCantoH(hx, hz - 1, 2);
+        const baseNorteB = lz === 0
+          ? Math.min(getCantoH(hx, hz - 1, 1), yNW - saiaBorda)
+          : getCantoH(hx, hz - 1, 1);
+        const baseOesteA = lx === 0
+          ? Math.min(getCantoH(hx - 1, hz, 3), yNW - saiaBorda)
+          : getCantoH(hx - 1, hz, 3);
+        const baseOesteB = lx === 0
+          ? Math.min(getCantoH(hx - 1, hz, 2), ySW - saiaBorda)
+          : getCantoH(hx - 1, hz, 2);
+
+        emitirParedeBorda(x0, ySW, z1, x1, ySE, z1, 0, 0, 1, baseSulA, baseSulB, lr, lg, lb, 0.98, uvLado, variacao);
+        emitirParedeBorda(x1, ySE, z1, x1, yNE, z0, 1, 0, 0, baseLesteA, baseLesteB, lr, lg, lb, 0.84, uvLado, variacao);
+        emitirParedeBorda(x1, yNE, z0, x0, yNW, z0, 0, 0, -1, baseNorteA, baseNorteB, lr, lg, lb, 0.78, uvLado, variacao);
+        emitirParedeBorda(x0, yNW, z0, x0, ySW, z1, -1, 0, 0, baseOesteA, baseOesteB, lr, lg, lb, 0.88, uvLado, variacao);
 
         // Superfície de água com cantos compartilhados (planos no mesmo nível, rampas até 2 lajes, cachoeiras acima de 2 lajes)
         if (temAguaH[hi]) {
@@ -1835,8 +1920,12 @@ export function construirMalhaChunk(
     }
 
     const lotesProps = gerarProps
-      ? gerarPropsChunk(dados, seedNum, parametros.espacamentoFloresta, (lx, lz, cIdx) =>
-          getCantoH(lx + 1, lz + 1, cIdx),
+      ? gerarPropsChunk(
+          dados,
+          seedNum,
+          parametros.espacamentoFloresta,
+          (lx, lz, cIdx) => getCantoH(lx + 1, lz + 1, cIdx),
+          parametros.zonasAplanadas,
         )
       : [];
 
@@ -1850,6 +1939,7 @@ export function construirMalhaChunk(
           uvs: new Float32Array(uv),
           colors: new Float32Array(col),
           indices: new Uint32Array(idxArr),
+          ...attrTrans.paraBuffers(vCount),
           minY,
           maxY,
         }
@@ -1942,12 +2032,15 @@ export function construirMalhaChunk(
       const lg = lerp(TILE_LATERAL_LIN[tl + 1], BIOMA_LATERAL_LIN[bl + 1], 0.45);
       const lb = lerp(TILE_LATERAL_LIN[tl + 2], BIOMA_LATERAL_LIN[bl + 2], 0.45);
 
+      attrTrans.sincronizar(vCount);
+      const vIniLod = vCount;
       pos.push(x0, y, z0, x0, y, z1, x1, y, z1, x1, y, z0);
       norm.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
       uv.push(u0, v1, u0, v0, u1, v0, u1, v1);
       col.push(0.95, 0.95, 0.95, 0.95, 0.95, 0.95, 0.95, 0.95, 0.95, 0.95, 0.95, 0.95);
       idxArr.push(vCount, vCount + 1, vCount + 2, vCount, vCount + 2, vCount + 3);
       vCount += 4;
+      attrTrans.marcarTopo(vIniLod, vCount, transicaoLod(dados.tile, lx, lz, passo), LOCAIS_QUAD_PLANO);
       if (y < minY) minY = y;
       if (y > maxY) maxY = y;
 
@@ -2048,6 +2141,7 @@ export function construirMalhaChunk(
           uvs: new Float32Array(uv),
           colors: new Float32Array(col),
           indices: new Uint32Array(idxArr),
+          ...attrTrans.paraBuffers(vCount),
           minY, maxY,
         }
       : null,

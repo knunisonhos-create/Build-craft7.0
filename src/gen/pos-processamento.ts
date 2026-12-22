@@ -377,6 +377,9 @@ export function posProcessarMapa(
     }
     tile.set(buf);
   }
+
+  // 7. Limpa pedregulhos/pedras soltas isoladas espalhadas pelo chão
+  limparRochasSoltasDoChao(tamanho, tile, tipoAgua, 1);
 }
 
 /**
@@ -527,5 +530,80 @@ export function posProcessarChunk(
     }
     tile.set(buf);
   }
+
+  // 6. Limpa pedregulhos/pedras soltas isoladas espalhadas pelo chão
+  limparRochasSoltasDoChao(dim, tile, tipoAgua, 1);
 }
 
+
+/**
+ * Limpeza dos tiles de rocha espalhados pelo chão (pedregulhos, pedras soltas, cascalho...).
+ * Tiles de "pedregulho solto" isolados ou em pequenos grupos aleatórios deixam o chão poluído;
+ * quando um deles tem poucos vizinhos iguais, ele assume o tile de chão dominante ao redor
+ * (grama, terra, areia...), deixando a superfície mais limpa. Grandes áreas rochosas
+ * (montanhas, costões) permanecem intactas porque seus vizinhos também são rocha.
+ */
+const IDS_ROCHA_SOLTA_CHAO = new Set([
+  'pedregulhos_no_chao',
+  'pedra_isolada',
+  'pedras_soltas',
+  'pedregulhos_pequenos',
+  'pedregulhos_de_praia',
+  'cascalho',
+  'encosta_de_pedra_solta',
+]);
+
+let cacheRochaSolta: Uint8Array | null = null;
+function obterCacheRochaSolta(): Uint8Array {
+  if (cacheRochaSolta) return cacheRochaSolta;
+  cacheRochaSolta = new Uint8Array(LISTA_TILES.length);
+  for (const t of LISTA_TILES) {
+    if (IDS_ROCHA_SOLTA_CHAO.has(t.id)) cacheRochaSolta[t.indice] = 1;
+  }
+  return cacheRochaSolta;
+}
+
+export function limparRochasSoltasDoChao(
+  dim: number,
+  tile: Uint16Array,
+  tipoAgua: Uint8Array,
+  margem = 1,
+): number {
+  const rocha = obterCacheRochaSolta();
+  const copia = new Uint16Array(tile);
+  const contagem = new Map<number, number>();
+  let alterados = 0;
+  for (let y = margem; y < dim - margem; y++) {
+    for (let x = margem; x < dim - margem; x++) {
+      const idx = y * dim + x;
+      const atual = tile[idx];
+      if (!rocha[atual] || tipoAgua[idx] !== AGUA_NENHUMA) continue;
+      let iguais = 0;
+      contagem.clear();
+      let melhor = -1;
+      let melhorC = 0;
+      for (let d = 0; d < 8; d++) {
+        const nIdx = (y + DY8[d]) * dim + (x + DX8[d]);
+        const vt = tile[nIdx];
+        if (vt === atual) {
+          iguais++;
+          continue;
+        }
+        if (rocha[vt] || tipoAgua[nIdx] !== AGUA_NENHUMA || LISTA_TILES[vt].ehAgua) continue;
+        const c = (contagem.get(vt) ?? 0) + (d < 4 ? 2 : 1);
+        contagem.set(vt, c);
+        if (c > melhorC) {
+          melhorC = c;
+          melhor = vt;
+        }
+      }
+      // Isolado ou quase isolado (<= 2 vizinhos iguais) cercado por outro chão: limpa
+      if (iguais <= 2 && melhor >= 0 && melhorC >= 4) {
+        copia[idx] = melhor;
+        alterados++;
+      }
+    }
+  }
+  if (alterados > 0) tile.set(copia);
+  return alterados;
+}

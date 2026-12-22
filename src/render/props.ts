@@ -8,6 +8,8 @@
  */
 
 import * as THREE from 'three';
+import { TILES } from '../dados/tiles';
+import { gerarFacesBlocoTile } from './texturasBlocos';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { LotePropInstancias, TipoProp } from '../tipos';
 import {
@@ -18,6 +20,82 @@ import {
   criarTexturaJuncoSprite,
   type UniformsVentoSprite,
 } from './spritesVegetacao';
+
+
+const TIPOS_PROP_ROCHA: ReadonlySet<string> = new Set([
+  'pedra',
+  'pedra_grande',
+  'rocha_grande',
+  'mesa_rocha',
+  'veio_minerio',
+  'veio_carvao',
+  'veio_cobre',
+  'veio_ferro',
+  'veio_prata',
+  'veio_ouro',
+]);
+
+/**
+ * Textura rica de rocha (a mesma textura "stone"/veios usada nos tiles de rocha do chão),
+ * em tons claros para ser tingida pela cor de instância de cada bioma.
+ */
+function criarTexturaRochaProps(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const base = TILES['afloramento_rochoso'] ?? TILES['rocha_com_veios'];
+  if (!base) return null;
+  const { topo } = gerarFacesBlocoTile({ ...base, cor: '#f2f2f2', corLateralFinal: '#eeeeee' } as typeof base, 64);
+  const tex = new THREE.CanvasTexture(topo);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestMipmapLinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** Material de rocha com projeção triplanar (a textura cobre bem todas as faces da pedra 3D). */
+function criarMaterialRochaTexturizada(tex: THREE.CanvasTexture | null): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({
+    color: '#ffffff',
+    map: tex ?? undefined,
+    vertexColors: true,
+    roughness: 1.0,
+    metalness: 0.0,
+    envMapIntensity: 0.55,
+    flatShading: true,
+  });
+  if (!tex) return mat;
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vPosRocha;\nvarying vec3 vNormRocha;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPosRocha = position;\nvNormRocha = normal;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vPosRocha;\nvarying vec3 vNormRocha;')
+      .replace(
+        '#include <map_fragment>',
+        /* glsl */ `
+        #ifdef USE_MAP
+          vec3 nRocha = abs(normalize(vNormRocha));
+          nRocha = pow(nRocha, vec3(4.0));
+          nRocha /= max(0.0001, nRocha.x + nRocha.y + nRocha.z);
+          float escRocha = 1.15;
+          vec4 cx = texture2D(map, vPosRocha.zy * escRocha);
+          vec4 cy = texture2D(map, vPosRocha.xz * escRocha);
+          vec4 cz = texture2D(map, vPosRocha.xy * escRocha);
+          vec4 sampledDiffuseColor = cx * nRocha.x + cy * nRocha.y + cz * nRocha.z;
+          // Clareia a textura: usa só o detalhe (contraste suave) em torno de branco, para a rocha
+          // manter sua cor natural (cinza/marrom/arenito/minério) sem ficar quase preta.
+          float lumRocha = dot(sampledDiffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+          float detalheRocha = clamp(1.0 + (lumRocha - 0.62) * 0.45, 0.86, 1.06);
+          diffuseColor.rgb *= detalheRocha;
+        #endif
+        `,
+      );
+  };
+  mat.customProgramCacheKey = () => 'prop-rocha-triplanar-v2';
+  return mat;
+}
 
 interface ModeloProp {
   /** Geometria rígida (tronco, pedra, ruína, haste) com cor fixa em vertex colors. */
@@ -51,6 +129,9 @@ const TIPOS_ARVORE_EXATA = new Set<TipoProp>([
   'baoba',
   'cipreste',
   'arvore_morta',
+  'arvore_nobre',
+  'arvore_outonal',
+  'arvore_salgueiro',
 ]);
 
 const _tmpCor = new THREE.Color();
@@ -65,7 +146,15 @@ function prepararPeca(
   aoBase = 1.0,
 ): THREE.BufferGeometry {
   const g = geoBase.index ? geoBase.toNonIndexed() : geoBase.clone();
-  if (g.hasAttribute('uv')) g.deleteAttribute('uv');
+  if (!g.hasAttribute('uv')) {
+    const pAttr = g.getAttribute('position');
+    const uvs = new Float32Array(pAttr.count * 2);
+    for (let i = 0; i < pAttr.count; i++) {
+      uvs[i * 2] = pAttr.getX(i) * 0.5 + 0.5;
+      uvs[i * 2 + 1] = pAttr.getY(i) * 0.5 + 0.5;
+    }
+    g.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  }
   if (g.hasAttribute('tangent')) g.deleteAttribute('tangent');
 
   g.scale(esc[0], esc[1], esc[2]);
@@ -475,6 +564,138 @@ function criarBibliotecaModelos(): Record<TipoProp, ModeloProp> {
         prepararPeca(ico0, '#b8c3d4', [0.26, 0.24, -0.12], [0.1, 1.4, 0.3], [0.090, 0.080, 0.085], 0.90),
       ]),
     },
+    arvore_nobre: {
+      ehPequeno: false,
+      rigido: unir([
+        // Tronco grosso hexagonal escuro de madeira nobre com raízes largas
+        prepararPeca(cylHex, '#4d2c19', [0, 3.8, 0], [0, 0, 0], [1.26, 7.8, 1.26], 0.80),
+        prepararPeca(cylHex, '#3d2112', [0, 0.55, 0], [0, 0.5, 0], [1.55, 1.2, 1.55], 0.72),
+        prepararPeca(cyl6, '#59331d', [0.75, 5.2, 0.3], [0.25, 0.4, -0.58], [0.34, 2.2, 0.34], 0.85),
+        prepararPeca(cyl6, '#59331d', [-0.72, 5.5, -0.35], [-0.22, -0.3, 0.55], [0.32, 2.1, 0.32], 0.85),
+      ]),
+      folhagem: unir([
+        prepararPeca(ico1, '#ffffff', [0, 7.4, 0], [0, 0.3, 0], [2.45, 1.65, 2.45], 0.96),
+        prepararPeca(ico1, '#ffffff', [1.35, 6.6, 0.75], [0.1, 1.1, 0], [1.65, 1.25, 1.65], 0.92),
+        prepararPeca(ico1, '#ffffff', [-1.30, 6.8, -0.65], [-0.1, 2.0, 0], [1.60, 1.22, 1.60], 0.90),
+        prepararPeca(ico1, '#ffffff', [0.25, 8.75, -0.2], [0, 0.7, 0], [1.75, 1.20, 1.75], 1.00),
+      ]),
+    },
+    arvore_outonal: {
+      ehPequeno: false,
+      rigido: unir([
+        prepararPeca(cylHex, '#633c22', [0, 3.1, 0], [0, 0, 0], [0.95, 6.4, 0.95], 0.82),
+        prepararPeca(cyl6, '#704528', [0.45, 4.3, 0.25], [0.2, 0.5, -0.45], [0.22, 1.5, 0.22], 0.86),
+      ]),
+      folhagem: unir([
+        prepararPeca(ico1, '#ffffff', [0, 5.9, 0], [0, 0.4, 0], [1.85, 1.30, 1.85], 0.98),
+        prepararPeca(ico1, '#ffffff', [0.95, 5.3, -0.45], [0.1, 1.2, 0], [1.28, 1.02, 1.28], 0.93),
+        prepararPeca(ico1, '#ffffff', [-0.85, 5.5, 0.55], [-0.1, 2.4, 0], [1.25, 0.98, 1.25], 0.95),
+      ]),
+    },
+    arvore_salgueiro: {
+      ehPequeno: false,
+      rigido: unir([
+        prepararPeca(cylHex, '#594a38', [0, 2.9, 0], [0.06, 0, -0.05], [1.05, 6.0, 1.05], 0.80),
+        prepararPeca(cyl6, '#665643', [0.55, 4.2, 0.2], [0.3, 0.2, -0.55], [0.24, 1.6, 0.24], 0.84),
+        prepararPeca(cyl6, '#665643', [-0.52, 4.0, -0.25], [-0.28, -0.2, 0.52], [0.24, 1.5, 0.24], 0.84),
+      ]),
+      folhagem: unir([
+        prepararPeca(ico1, '#ffffff', [0, 5.6, 0], [0, 0.2, 0], [2.10, 1.05, 2.10], 0.96),
+        prepararPeca(cone6, '#ffffff', [1.25, 3.85, 0.55], [Math.PI, 0.4, 0], [0.68, 2.45, 0.68], 0.88),
+        prepararPeca(cone6, '#ffffff', [-1.20, 3.75, -0.55], [Math.PI, 1.9, 0], [0.65, 2.35, 0.65], 0.86),
+        prepararPeca(cone6, '#ffffff', [0.35, 3.95, -1.20], [Math.PI, 3.1, 0], [0.62, 2.25, 0.62], 0.88),
+        prepararPeca(cone6, '#ffffff', [-0.40, 3.90, 1.18], [Math.PI, 4.5, 0], [0.62, 2.25, 0.62], 0.88),
+      ]),
+    },
+    rocha_grande: {
+      ehPequeno: false,
+      tingirRigido: true,
+      rigido: unir([
+        prepararPeca(dode, '#ffffff', [0, 0.46, 0], [0.15, 0.5, -0.1], [0.76, 0.58, 0.72], 0.88),
+        prepararPeca(dode, '#ffffff', [-0.44, 0.28, 0.26], [-0.2, 1.6, 0.15], [0.46, 0.36, 0.42], 0.78),
+        prepararPeca(dode, '#ffffff', [0.42, 0.26, -0.22], [0.1, 2.4, -0.2], [0.44, 0.34, 0.40], 0.74),
+      ]),
+    },
+    veio_carvao: {
+      ehPequeno: false,
+      rigido: unir([
+        prepararPeca(dode, '#616770', [0, 0.36, 0], [0.12, 0.4, -0.1], [0.62, 0.46, 0.58], 0.80),
+        prepararPeca(dode, '#4f545c', [-0.32, 0.22, 0.20], [-0.1, 1.3, 0.2], [0.36, 0.28, 0.34], 0.72),
+        // Veios escuros brilhantes de carvão mineral
+        prepararPeca(ico0, '#1e2128', [0.18, 0.44, 0.24], [0.2, 0.6, 0.1], [0.19, 0.16, 0.18], 0.92),
+        prepararPeca(ico0, '#272c36', [-0.20, 0.38, -0.16], [0.4, 1.8, 0.3], [0.18, 0.15, 0.17], 0.90),
+        prepararPeca(ico0, '#1a1d24', [0.05, 0.56, -0.05], [0.1, 2.5, 0.2], [0.16, 0.14, 0.16], 0.95),
+      ]),
+    },
+    veio_cobre: {
+      ehPequeno: false,
+      rigido: unir([
+        prepararPeca(dode, '#6e6a65', [0, 0.38, 0], [0.15, 0.8, -0.1], [0.64, 0.48, 0.60], 0.82),
+        prepararPeca(dode, '#5c5854', [0.30, 0.22, -0.18], [-0.1, 1.9, 0.2], [0.36, 0.28, 0.34], 0.74),
+        // Cristais e veios de cobre alaranjado com pátina verde
+        prepararPeca(ico0, '#e67e36', [0.18, 0.46, 0.24], [0.3, 0.7, 0.2], [0.18, 0.16, 0.17], 0.96),
+        prepararPeca(ico0, '#cf6729', [-0.24, 0.36, 0.14], [0.2, 1.6, 0.4], [0.17, 0.15, 0.16], 0.94),
+        prepararPeca(ico0, '#52a384', [-0.04, 0.56, -0.08], [0.4, 0.4, 0.1], [0.14, 0.12, 0.14], 0.90),
+        prepararPeca(ico0, '#f29b4b', [0.26, 0.32, -0.14], [0.1, 1.2, 0.3], [0.15, 0.13, 0.14], 0.95),
+      ]),
+    },
+    veio_ferro: {
+      ehPequeno: false,
+      rigido: unir([
+        prepararPeca(dode, '#5a606b', [0, 0.44, 0], [0.18, 0.3, -0.12], [0.68, 0.54, 0.64], 0.82),
+        prepararPeca(dode, '#494e57', [-0.34, 0.24, 0.22], [-0.2, 1.4, 0.1], [0.38, 0.30, 0.36], 0.74),
+        // Veios metálicos aço-prata e ferrugem de ferro
+        prepararPeca(ico0, '#c2cfde', [0.16, 0.52, 0.26], [0.3, 0.9, 0.2], [0.20, 0.17, 0.19], 0.98),
+        prepararPeca(ico0, '#9fb0c4', [-0.24, 0.42, 0.10], [0.2, 1.8, 0.3], [0.18, 0.15, 0.17], 0.95),
+        prepararPeca(ico0, '#d8e3f0', [-0.06, 0.64, -0.08], [0.5, 0.2, 0.1], [0.18, 0.15, 0.16], 1.00),
+        prepararPeca(ico0, '#8f5236', [0.28, 0.32, -0.15], [0.1, 1.5, 0.2], [0.15, 0.13, 0.14], 0.88),
+      ]),
+    },
+    veio_prata: {
+      ehPequeno: false,
+      rigido: unir([
+        prepararPeca(dode, '#4c5460', [0, 0.44, 0], [0.14, 0.6, -0.1], [0.68, 0.54, 0.64], 0.80),
+        prepararPeca(dode, '#3c434e', [0.32, 0.24, -0.20], [-0.15, 1.9, 0.12], [0.38, 0.30, 0.36], 0.72),
+        // Cristais e veios metálicos brilhantes de prata pura
+        prepararPeca(ico0, '#eef5ff', [0.16, 0.52, 0.26], [0.2, 0.7, 0.15], [0.21, 0.18, 0.20], 1.00),
+        prepararPeca(ico0, '#d2dff0', [-0.24, 0.42, 0.12], [0.3, 1.6, 0.25], [0.19, 0.16, 0.18], 0.98),
+        prepararPeca(ico0, '#ffffff', [-0.04, 0.64, -0.06], [0.4, 0.3, 0.1], [0.18, 0.16, 0.17], 1.00),
+        prepararPeca(ico0, '#b6c7de', [0.26, 0.34, -0.14], [0.1, 1.2, 0.2], [0.16, 0.14, 0.15], 0.96),
+      ]),
+    },
+    veio_ouro: {
+      ehPequeno: false,
+      rigido: unir([
+        prepararPeca(dode, '#544e48', [0, 0.46, 0], [0.16, 0.5, -0.12], [0.70, 0.56, 0.66], 0.82),
+        prepararPeca(dode, '#433e39', [-0.34, 0.24, 0.20], [-0.18, 1.4, 0.1], [0.38, 0.30, 0.36], 0.74),
+        // Pepitas e veios dourados reluzentes de ouro
+        prepararPeca(ico0, '#ffd84d', [0.18, 0.54, 0.26], [0.3, 0.8, 0.2], [0.21, 0.18, 0.20], 1.00),
+        prepararPeca(ico0, '#e6a817', [-0.24, 0.44, 0.10], [0.2, 1.7, 0.3], [0.19, 0.16, 0.18], 0.98),
+        prepararPeca(ico0, '#fff099', [-0.05, 0.66, -0.06], [0.5, 0.2, 0.1], [0.18, 0.16, 0.17], 1.00),
+        prepararPeca(ico0, '#d49012', [0.28, 0.34, -0.15], [0.1, 1.4, 0.2], [0.16, 0.14, 0.15], 0.96),
+      ]),
+    },
+    arbusto_espinhos: {
+      ehPequeno: true,
+      rigido: unir([
+        // Ramos escuros entrelaçados com espinhos visíveis e pequenas bagas rubras
+        prepararPeca(ico1, '#263b22', [0, 0.36, 0], [0.1, 0.4, 0], [0.58, 0.42, 0.58], 0.88),
+        prepararPeca(ico1, '#1e301b', [0.30, 0.26, 0.22], [0.2, 1.5, 0], [0.38, 0.30, 0.38], 0.82),
+        prepararPeca(ico1, '#1e301b', [-0.28, 0.28, -0.20], [-0.1, 2.3, 0], [0.36, 0.28, 0.36], 0.82),
+        // Espinhos claros pontiagudos saindo da moita
+        prepararPeca(cone6, '#c7b88b', [0.36, 0.52, 0.18], [0.6, 0.2, -0.8], [0.06, 0.30, 0.06], 0.95),
+        prepararPeca(cone6, '#c7b88b', [-0.34, 0.50, 0.22], [0.5, 1.1, 0.7], [0.06, 0.28, 0.06], 0.95),
+        prepararPeca(cone6, '#c7b88b', [0.12, 0.62, -0.32], [-0.7, 0.4, -0.2], [0.06, 0.28, 0.06], 0.95),
+        prepararPeca(cone6, '#c7b88b', [-0.18, 0.58, -0.28], [-0.6, -0.5, 0.6], [0.06, 0.28, 0.06], 0.95),
+        // Amoras roxas (frutas silvestres) penduradas na moita de espinhos
+        prepararPeca(ico0, '#6f2fa8', [0.18, 0.46, 0.34], [0, 0, 0], [0.085, 0.10, 0.085], 0.98),
+        prepararPeca(ico0, '#8a3fd0', [-0.22, 0.42, 0.28], [0, 0, 0], [0.080, 0.095, 0.080], 0.98),
+        prepararPeca(ico0, '#9b52e0', [0.26, 0.40, -0.22], [0, 0, 0], [0.075, 0.09, 0.075], 0.98),
+        prepararPeca(ico0, '#7d36bd', [-0.10, 0.56, 0.30], [0, 0, 0], [0.075, 0.09, 0.075], 0.98),
+        prepararPeca(ico0, '#b77af0', [0.02, 0.50, -0.34], [0, 0, 0], [0.070, 0.085, 0.070], 0.98),
+        prepararPeca(ico0, '#8a3fd0', [-0.30, 0.36, -0.06], [0, 0, 0], [0.070, 0.085, 0.070], 0.98),
+      ]),
+    },
   };
 
   ico0.dispose();
@@ -497,9 +718,94 @@ interface UniformsVento {
   uVentoAtivo: { value: number };
 }
 
-function criarMaterialFolhagemComVento(uniformsVento: UniformsVento): THREE.MeshStandardMaterial {
+/** Textura procedural de casca de árvore com fibras e sulcos verticais (64×64). */
+function criarTexturaCascaVertical(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  const img = ctx.createImageData(64, 64);
+  let s = 7331;
+  const rnd = () => {
+    s = (s * 16807) % 2147483647;
+    return s / 2147483647;
+  };
+  // Perfil vertical de sulcos por coluna X
+  const colSulco = new Float32Array(64);
+  for (let x = 0; x < 64; x++) {
+    colSulco[x] = (x % 4 === 0 ? -26 : x % 4 === 2 ? 16 : 0) + (rnd() - 0.5) * 18;
+  }
+  for (let y = 0; y < 64; y++) {
+    for (let x = 0; x < 64; x++) {
+      const onda = Math.sin(y * 0.35 + x * 0.7) * 8;
+      const micro = (rnd() - 0.5) * 14;
+      const no = (x > 26 && x < 34 && y > 22 && y < 36) ? -22 : 0;
+      const v = Math.max(155, Math.min(255, Math.round(220 + colSulco[x] + onda + micro + no)));
+      const k = (y * 64 + x) * 4;
+      img.data[k] = v;
+      img.data[k + 1] = Math.max(145, v - 6);
+      img.data[k + 2] = Math.max(135, v - 14);
+      img.data[k + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 3);
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Textura procedural de folhagem em tufos de folhas para copas de árvores (64×64). */
+function criarTexturaFolhas(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  ctx.fillStyle = '#cfcfcf';
+  ctx.fillRect(0, 0, 64, 64);
+  let s = 9187;
+  const rnd = () => {
+    s = (s * 16807) % 2147483647;
+    return s / 2147483647;
+  };
+  for (let i = 0; i < 160; i++) {
+    const x = rnd() * 64;
+    const y = rnd() * 64;
+    const rx = 2.2 + rnd() * 3.5;
+    const ry = 1.6 + rnd() * 2.6;
+    const ang = rnd() * Math.PI;
+    const lum = Math.round(178 + rnd() * 75);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(ang);
+    ctx.fillStyle = `rgb(${lum},${Math.min(255, lum + 8)},${Math.max(150, lum - 8)})`;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function criarMaterialFolhagemComVento(uniformsVento: UniformsVento, mapaFolhas: THREE.CanvasTexture | null): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     color: '#ffffff',
+    map: mapaFolhas ?? undefined,
     vertexColors: true,
     roughness: 1.0,
     metalness: 0.0,
@@ -553,6 +859,11 @@ export class GerenciadorProps {
   readonly grupo = new THREE.Group();
   private readonly modelos: Record<TipoProp, ModeloProp>;
   private readonly matRigido: THREE.MeshStandardMaterial;
+  private readonly matRocha: THREE.MeshStandardMaterial;
+  private readonly texRocha: THREE.CanvasTexture | null;
+  private readonly matRigidoArvore: THREE.MeshStandardMaterial;
+  private readonly texCasca: THREE.CanvasTexture | null;
+  private readonly texFolhas: THREE.CanvasTexture | null;
   private readonly matCristal: THREE.MeshStandardMaterial;
   private readonly matFruta: THREE.MeshStandardMaterial;
   private readonly matFolhagem: THREE.MeshStandardMaterial;
@@ -618,7 +929,20 @@ export class GerenciadorProps {
       emissiveIntensity: 0.26,
       flatShading: true,
     });
-    this.matFolhagem = criarMaterialFolhagemComVento(this.uniformsVento);
+    this.texRocha = criarTexturaRochaProps();
+    this.matRocha = criarMaterialRochaTexturizada(this.texRocha);
+    this.texCasca = criarTexturaCascaVertical();
+    this.texFolhas = criarTexturaFolhas();
+    this.matRigidoArvore = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      map: this.texCasca ?? undefined,
+      vertexColors: true,
+      roughness: 0.96,
+      metalness: 0.0,
+      envMapIntensity: 0.52,
+      flatShading: true,
+    });
+    this.matFolhagem = criarMaterialFolhagemComVento(this.uniformsVento, this.texFolhas);
   }
 
   limpar(): void {
@@ -657,6 +981,7 @@ export class GerenciadorProps {
         }
 
         const im = new THREE.InstancedMesh(geo, mat, qtd);
+        im.userData.propTipo = lote.tipo;
         for (let i = 0; i < qtd; i++) {
           const o = i * 9;
           _dummy.position.set(dados[o], dados[o + 1], dados[o + 2]);
@@ -693,7 +1018,7 @@ export class GerenciadorProps {
       if (mod.rigido) {
         criarInst(
           mod.rigido,
-          mod.ehCristal ? this.matCristal : mod.ehFruta ? this.matFruta : this.matRigido,
+          mod.ehCristal ? this.matCristal : mod.ehFruta ? this.matFruta : ehArvore ? this.matRigidoArvore : TIPOS_PROP_ROCHA.has(lote.tipo) ? this.matRocha : this.matRigido,
           Boolean(mod.tingirRigido),
           false,
         );
@@ -779,6 +1104,7 @@ export class GerenciadorProps {
           geo.setAttribute('aVento', new THREE.InstancedBufferAttribute(ventos, 1));
         }
         const im = new THREE.InstancedMesh(geo, mat, qtd);
+        im.userData.propTipo = lote.tipo;
         for (let i = 0; i < qtd; i++) {
           const o = i * 9;
           _dummy.position.set(dados[o], dados[o + 1], dados[o + 2]);
@@ -806,7 +1132,7 @@ export class GerenciadorProps {
       if (mod.rigido) {
         criarInst(
           mod.rigido,
-          mod.ehCristal ? this.matCristal : mod.ehFruta ? this.matFruta : this.matRigido,
+          mod.ehCristal ? this.matCristal : mod.ehFruta ? this.matFruta : ehArvore ? this.matRigidoArvore : TIPOS_PROP_ROCHA.has(lote.tipo) ? this.matRocha : this.matRigido,
           Boolean(mod.tingirRigido),
           false,
         );
@@ -831,6 +1157,11 @@ export class GerenciadorProps {
     for (const m of this.spriteMats) m.dispose();
     for (const t of this.spriteTexs) t.dispose();
     this.matRigido.dispose();
+    this.matRocha.dispose();
+    this.texRocha?.dispose();
+    this.matRigidoArvore.dispose();
+    this.texCasca?.dispose();
+    this.texFolhas?.dispose();
     this.matCristal.dispose();
     this.matFruta.dispose();
     this.matFolhagem.dispose();

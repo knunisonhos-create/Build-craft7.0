@@ -90,16 +90,21 @@ export function calcularFatoresCicloHora(hora: number): FatoresCicloHora {
  * evitando que sombras diurnas fiquem escuras demais ou que a noite fique mais
  * clara que a sombra do meio-dia.
  */
+/** Reforço da iluminação noturna (+10%) pedido pelo jogador; aplicado proporcionalmente ao fator de noite. */
+export const REFORCO_LUZ_NOITE = 0.10;
+
 export function calcularIntensidadesLuzHora(fatores: FatoresCicloHora): IntensidadesLuzHora {
   const { dia, alba, ocaso, crepusculo, noite } = fatores;
+  // À noite plena multiplica por 1.10; de dia (noite = 0) nada muda; no crepúsculo a transição é gradual.
+  const reforcoNoite = 1 + REFORCO_LUZ_NOITE * noite;
   return {
-    intensidadeSol: lerp(0.80, 2.35, dia) + alba * 0.20 + ocaso * 0.35,
-    intensidadeHemi: lerp(0.52, 0.78, dia) + crepusculo * 0.08,
-    intensidadeAmbiente: lerp(0.42, 0.26, dia) + crepusculo * 0.06,
-    intensidadeRim: lerp(0.16, 0.24, dia),
-    intensidadeEnv: lerp(0.14, 0.26, dia) + crepusculo * 0.04,
-    exposicao: lerp(0.98, 1.02, dia) + crepusculo * 0.01,
-    brilhoAgua: lerp(0.44, 0.98, dia) + crepusculo * 0.28,
+    intensidadeSol: (lerp(0.40, 2.35, dia) + alba * 0.20 + ocaso * 0.35) * reforcoNoite,
+    intensidadeHemi: (lerp(0.22, 0.78, dia) + crepusculo * 0.08) * reforcoNoite,
+    intensidadeAmbiente: (lerp(0.15, 0.26, dia) + crepusculo * 0.06) * reforcoNoite,
+    intensidadeRim: lerp(0.07, 0.24, dia) * reforcoNoite,
+    intensidadeEnv: (lerp(0.05, 0.26, dia) + crepusculo * 0.04) * reforcoNoite,
+    exposicao: lerp(0.84, 1.02, dia) + crepusculo * 0.01,
+    brilhoAgua: lerp(0.24, 0.98, dia) + crepusculo * 0.28,
     fatorNoite: noite,
   };
 }

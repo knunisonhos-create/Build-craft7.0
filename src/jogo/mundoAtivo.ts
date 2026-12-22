@@ -12,6 +12,11 @@ import {
   calcularDegrauAltitude,
   type ResultadoGeracaoWorker,
 } from '../tipos';
+import {
+  RAIO_CHECAGEM_ACAMPAMENTO,
+  avaliarAreaEstruturaNoMapa,
+  ehTileAguaMapa,
+} from './escolhaLocalEstrutura';
 
 export interface CoordTile {
   x: number;
@@ -155,57 +160,91 @@ export function escolherSpawnJogador(
   const nivelMar = mapa.parametros.nivelMar;
   const pPlan = mapa.parametros.tamanhoPlanicies;
 
-  const candidatosBioma: Array<{ x: number; y: number; nota: number }> = [];
-  const candidatosGeral: Array<{ x: number; y: number; nota: number }> = [];
-  const passo = tam >= 512 ? 3 : tam >= 256 ? 2 : 1;
+  const candidatosBiomaSeco: Array<{ x: number; y: number; nota: number }> = [];
+  const candidatosGeralSeco: Array<{ x: number; y: number; nota: number }> = [];
+  const candidatosBiomaFallback: Array<{ x: number; y: number; nota: number }> = [];
+  const candidatosGeralFallback: Array<{ x: number; y: number; nota: number }> = [];
+  const passo = tam >= 512 ? 4 : tam >= 256 ? 3 : 2;
+  const raioCheck = Math.min(RAIO_CHECAGEM_ACAMPAMENTO, Math.max(8, Math.floor(tam * 0.14)));
+  const margem = Math.min(raioCheck + 1, Math.floor(tam * 0.18));
 
-  for (let y = 4; y < tam - 4; y += passo) {
-    for (let x = 4; x < tam - 4; x += passo) {
+  for (let y = margem; y < tam - margem; y += passo) {
+    for (let x = margem; x < tam - margem; x += passo) {
       if (!ehTileTerraAndavel(mapa, x, y)) continue;
       const i = y * tam + x;
+      if (ehTileAguaMapa(mapa, i)) continue;
       const def = LISTA_TILES[mapa.tile[i]];
       const dAtual = mapa.lajes ? mapa.lajes[i] : calcularDegrauAltitude(mapa.altitude[i], nivelMar, pPlan);
 
-      // Evita nascer com água colada ou dentro de barranco fechado
-      let vizinhosSecos = 0;
-      let vizinhosPlanos = 0;
-      let mesmoBiomaViz = 0;
-      for (let dy = -2; dy <= 2; dy++) {
-        for (let dx = -2; dx <= 2; dx++) {
-          if (dx === 0 && dy === 0) continue;
-          const nx = x + dx;
-          const ny = y + dy;
-          if (!ehTileTerraAndavel(mapa, nx, ny)) continue;
-          const ni = ny * tam + nx;
-          vizinhosSecos++;
-          const dViz = mapa.lajes ? mapa.lajes[ni] : calcularDegrauAltitude(mapa.altitude[ni], nivelMar, pPlan);
-          if (Math.abs(dViz - dAtual) <= LIMITE_RAMPA) vizinhosPlanos++;
-          if (biomaAlvo !== undefined && mapa.bioma[ni] === biomaAlvo) mesmoBiomaViz++;
+      // Pré-checagem rápida em 8 direções no raio do acampamento antes da varredura completa
+      let aguaRapida = 0;
+      for (const rr of [4, Math.floor(raioCheck * 0.65), raioCheck]) {
+        for (let k = 0; k < 8; k++) {
+          const ang = (k / 8) * Math.PI * 2;
+          const tx = Math.round(x + Math.cos(ang) * rr);
+          const tz = Math.round(y + Math.sin(ang) * rr);
+          if (tx < 0 || tz < 0 || tx >= tam || tz >= tam || ehTileAguaMapa(mapa, tz * tam + tx)) {
+            aguaRapida++;
+          }
         }
       }
 
-      if (vizinhosSecos < 12) continue;
+      const av =
+        aguaRapida === 0 || (candidatosGeralSeco.length === 0 && candidatosBiomaSeco.length === 0)
+          ? avaliarAreaEstruturaNoMapa(mapa, x, y, raioCheck)
+          : null;
+      if (!av) continue;
+
+      let mesmoBiomaViz = 0;
+      if (biomaAlvo !== undefined) {
+        for (let dy = -2; dy <= 2; dy++) {
+          for (let dx = -2; dx <= 2; dx++) {
+            const ni = (y + dy) * tam + (x + dx);
+            if (mapa.bioma[ni] === biomaAlvo) mesmoBiomaViz++;
+          }
+        }
+      }
 
       const temProp = tileTemProp3D(def, x, y, tam, seedNum, mapa.parametros.espacamentoFloresta);
       const distCentro = Math.hypot(x - cx, y - cz);
       const nota =
-        vizinhosPlanos * 1.4 +
-        (temProp ? -10 : 12) +
+        -av.aguaCount * 500 -
+        av.degrausIngremes * 25 -
+        av.spanLajes * 4.5 -
+        av.mediaDesvioLajes * 8.0 +
+        (av.dentroDoMapa ? 25 : -40) +
+        (temProp ? -8 : 10) +
         (def.prop ? -2 : 4) +
-        Math.max(0, 30 - distCentro * 0.25) +
-        rng() * 5;
+        Math.max(0, 26 - distCentro * 0.22) +
+        (dAtual > 0 ? 4 : -20) +
+        rng() * 3;
 
-      if (biomaAlvo !== undefined && mapa.bioma[i] === biomaAlvo) {
-        candidatosBioma.push({ x, y, nota: nota + mesmoBiomaViz * 1.5 });
+      const ehSeco = av.aguaCount === 0 && av.dentroDoMapa && av.degrausIngremes === 0;
+      const mesmoBioma = biomaAlvo !== undefined && mapa.bioma[i] === biomaAlvo;
+      if (ehSeco) {
+        if (mesmoBioma) candidatosBiomaSeco.push({ x, y, nota: nota + mesmoBiomaViz * 1.2 });
+        candidatosGeralSeco.push({ x, y, nota });
+      } else {
+        if (mesmoBioma) candidatosBiomaFallback.push({ x, y, nota: nota + mesmoBiomaViz * 1.2 });
+        candidatosGeralFallback.push({ x, y, nota });
       }
-      candidatosGeral.push({ x, y, nota });
     }
   }
 
-  candidatosBioma.sort((a, b) => b.nota - a.nota);
-  candidatosGeral.sort((a, b) => b.nota - a.nota);
+  candidatosBiomaSeco.sort((a, b) => b.nota - a.nota);
+  candidatosGeralSeco.sort((a, b) => b.nota - a.nota);
+  candidatosBiomaFallback.sort((a, b) => b.nota - a.nota);
+  candidatosGeralFallback.sort((a, b) => b.nota - a.nota);
 
-  const listaEscolhida = candidatosBioma.length > 0 ? candidatosBioma : candidatosGeral;
+  // Prioriza sempre 0 água em todo o raio do acampamento (no bioma alvo primeiro, depois geral)
+  const listaEscolhida =
+    candidatosBiomaSeco.length > 0
+      ? candidatosBiomaSeco
+      : candidatosGeralSeco.length > 0
+        ? candidatosGeralSeco
+        : candidatosBiomaFallback.length > 0
+          ? candidatosBiomaFallback
+          : candidatosGeralFallback;
   let spawn: CoordTile = {
     x: Math.max(2, Math.min(tam - 3, Math.floor(cx))),
     y: Math.max(2, Math.min(tam - 3, Math.floor(cz))),

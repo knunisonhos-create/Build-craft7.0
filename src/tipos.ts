@@ -107,7 +107,17 @@ export type TipoProp =
   | 'conchas'
   | 'banco_argila'
   | 'erva_medicinal'
-  | 'veio_minerio';
+  | 'veio_minerio'
+  | 'arvore_nobre'
+  | 'arvore_outonal'
+  | 'arvore_salgueiro'
+  | 'rocha_grande'
+  | 'veio_carvao'
+  | 'veio_cobre'
+  | 'veio_ferro'
+  | 'veio_prata'
+  | 'veio_ouro'
+  | 'arbusto_espinhos';
 
 export type CamadaAgua =
   | 'mar_profundo'
@@ -187,6 +197,14 @@ export interface DefinicaoBioma {
   tiles: RegraTile[];
 }
 
+export interface ZonaAplanamento {
+  mundoX: number;
+  mundoZ: number;
+  alturaAlvo: number;
+  raioPlano: number;
+  raioTransicao: number;
+}
+
 export interface ParametrosGeracao {
   seed: string;
   tamanho: TamanhoMapa;
@@ -202,6 +220,7 @@ export interface ParametrosGeracao {
   biomaInicial?: number;       // Índice do bioma inicial escolhido (0..8)
   raioRenderChunks?: number;   // Padrão 10 chunks
   uploadsPorFrame?: number;    // Padrão 2 uploads de malha por frame
+  zonasAplanadas?: ZonaAplanamento[]; // Zonas planas (acampamento inicial, vilas)
 }
 
 /** Limite máximo de densidade de floresta: 1 árvore a cada 4×4 tiles. */
@@ -428,6 +447,14 @@ export interface BufferChunkTerreno {
   uvs: Float32Array;
   colors: Float32Array;
   indices: Uint32Array;
+  /** Transições suaves entre terrenos: coordenada local (0..1) do vértice no tile. */
+  transLocal?: Float32Array;
+  /** 1 quando o vértice pertence a uma face superior do terreno. */
+  transTopo?: Float32Array;
+  /** Máscara de lados com vizinho de outra família de terreno. */
+  transLados?: Float32Array;
+  /** Retângulos UV (4 lados × 4) da textura do vizinho de cada lado. */
+  transViz?: Float32Array;
   minY: number;
   maxY: number;
 }

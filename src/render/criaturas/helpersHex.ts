@@ -12,7 +12,10 @@ export type ModoAnimacaoCriatura =
   | 'fly'
   | 'swoop'
   | 'run'
-  | 'howl';
+  | 'howl'
+  | 'capinar'
+  | 'semear'
+  | 'enxada';
 
 export interface InstanciaCriaturaHex {
   root: THREE.Group;

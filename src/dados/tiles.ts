@@ -306,6 +306,18 @@ export interface InfoClusterEspecial {
   espaco: number;
 }
 
+/**
+ * Biomas áridos onde cactos podem existir: deserto (3), chapada (16),
+ * cânion vermelho (17) e deserto salgado (18). Em qualquer outro bioma
+ * (florestas, pântanos, taiga, geleiras, planícies etc.) cactos são proibidos.
+ */
+export const BIOMAS_COM_CACTO: ReadonlySet<number> = new Set<number>([3, 16, 17, 18]);
+
+/** Retorna se o bioma pode ter cactos (tiles de cacto ou cactal especial). */
+export function biomaPermiteCacto(biomaIdx: number): boolean {
+  return BIOMAS_COM_CACTO.has(biomaIdx);
+}
+
 const CELULA_CLUSTER = 48;
 const RAIO_CLUSTER = 7; // 15×15 blocos (-7..+7)
 
@@ -348,7 +360,8 @@ export function obterClusterEspecial(
   } else if (biomaIdx === 8) {
     // Costa/dunas: pedreira, bosque (palmeiras) ou pomar
     tipo = r < 0.42 ? 'bosque' : r < 0.72 ? 'pedreira' : r < 0.88 ? 'pomar' : 'mina_ouro';
-  } else {
+  } else if (biomaPermiteCacto(biomaIdx)) {
+    // Outros biomas áridos (cânion vermelho, chapada, salar): podem ter cactal
     tipo =
       r < 0.28
         ? 'bosque'
@@ -361,6 +374,18 @@ export function obterClusterEspecial(
               : r < 0.91
                 ? 'cristais'
                 : 'cactal';
+  } else {
+    // Biomas não áridos: nunca cactal — o sorteio de cactal vira cristais
+    tipo =
+      r < 0.28
+        ? 'bosque'
+        : r < 0.48
+          ? 'mina_ouro'
+          : r < 0.66
+            ? 'pedreira'
+            : r < 0.80
+              ? 'pomar'
+              : 'cristais';
   }
 
   switch (tipo) {
@@ -470,6 +495,9 @@ export const TIPOS_ARVORE_PROP = new Set<TipoProp>([
   'baoba',
   'cipreste',
   'arvore_morta',
+  'arvore_nobre',
+  'arvore_outonal',
+  'arvore_salgueiro',
 ]);
 
 /** Indica se a definição de tile usa um prop de árvore sujeito à densidade N×N. */

@@ -37,7 +37,14 @@ import {
   type ReceitaFabricacao,
   type SlotEquipamentoId,
   type SlotInventario,
-  type TipoBlocoConstrucao,
+  limparAtalhosConstrucaoSemEstoque,
+  obterItemConstrucaoAtivo,
+  equiparConstrucaoDaMochila,
+  desequiparConstrucao,
+  selecionarAtalhoConstrucao,
+  proximoAtalhoConstrucao,
+  ehEstacaoPosicionavel,
+  type IndiceConstrucao,
   type TipoItemId,
 } from './jogo/inventarioLogica';
 import {
@@ -68,8 +75,56 @@ import { BarraEnergia } from './ui/BarraEnergia';
 import { BarraProgresso } from './ui/BarraProgresso';
 import { BarraVida } from './ui/BarraVida';
 import { MenuBau } from './ui/MenuBau';
+import { MenuLojaVila } from './ui/MenuLojaVila';
+import { comprarItemLoja, ehNoiteVila, venderItemLoja } from './jogo/iaVilaLogica';
+import { MenuForja, type EstadoForjaDados } from './ui/MenuForja';
 import { MenuForno, type EstadoFornoDados } from './ui/MenuForno';
+import { fabricarNaForja, type ReceitaForja, type TipoForja } from './jogo/recursosForjasLogica';
+import {
+  ativarBuffSopaRoxa,
+  avancarBuffSopaRoxa,
+  buffSopaRoxaAtivo,
+  desequiparConsumivel,
+  equiparConsumivelDaMochila,
+  formatarTempoBuff,
+  BUFF_SOPA_ROXA_INATIVO,
+  type EstadoBuffSopaRoxa,
+} from './jogo/culinariaLogica';
+import {
+  TOCHA_INATIVA,
+  alternarTochaMaoEsquerda,
+  avancarTocha,
+  equiparTochaDaMochila,
+  tochaIluminando,
+  type EstadoTocha,
+} from './jogo/tochaLogica';
+import { IconeItem } from './ui/IconeItem';
 import { MenuInventario } from './ui/MenuInventario';
+import {
+  aplicarSonoSobrevivencia,
+  avancarSobrevivencia,
+  calcularEnergiaMaximaSobrevivencia,
+  energiaTravadaPorSobrevivencia,
+  revelarAreaExplorada,
+  type MarcadorMapa,
+} from './jogo/sobrevivenciaLogica';
+import { MapaExpandido } from './ui/MapaExpandido';
+import { DialogoMissaoEvento } from './ui/DialogoMissaoEvento';
+import {
+  aceitarMissaoEvento,
+  avancarTempoMissoesEvento,
+  criarEstadoMissoesInicial,
+  deveMostrarExclamacaoNpc,
+  formatarResumoHudMissao,
+  registrarAbateCriaturaMissao,
+  registrarColetaItemPerdidoMissao,
+  registrarEntregaMensagemOutraVilaMissao,
+  registrarEstacaoConstruidaMissao,
+  registrarVendaLojaMissao,
+  resgatarRecompensaMissaoEvento,
+  sanitizarEstadoMissoesEvento,
+  type EstadoMissoesEvento,
+} from './jogo/missoesEventoLogica';
 import { Minimapa, type HandleMinimapa, type MarcadoresMinimapa } from './ui/Minimapa';
 import {
   BIOMAS_SELECIONAVEIS,
@@ -100,8 +155,19 @@ interface SaveLimpo {
   posX: number;
   posZ: number;
   horaDia: number;
+  /** Horas de jogo decorridas desde o início do mundo (usado na taxa de inimigos após o Dia 1). */
+  horasDecorridas?: number;
   energia: number;
   atualizadoEm: number;
+  forjas?: EstadoForjaDados[];
+  nodosEsgotados?: string[];
+  moitasRespawn?: Record<string, number>;
+  recursosChaoColetados?: string[];
+  fome?: number;
+  sono?: number;
+  celulasExploradas?: string[];
+  marcadoresMapa?: MarcadorMapa[];
+  missoesEvento?: EstadoMissoesEvento | null;
 }
 
 function sortearSeed(prefixo?: string): string {
@@ -131,8 +197,21 @@ function carregarSaveLimpo(): SaveLimpo | null {
       posX: data.posX,
       posZ: data.posZ,
       horaDia: typeof data.horaDia === 'number' ? data.horaDia : HORA_INICIAL_JOGO,
+      horasDecorridas:
+        typeof data.horasDecorridas === 'number' && Number.isFinite(data.horasDecorridas) && data.horasDecorridas >= 0
+          ? data.horasDecorridas
+          : undefined,
       energia: typeof data.energia === 'number' ? data.energia : 100,
       atualizadoEm: typeof data.atualizadoEm === 'number' ? data.atualizadoEm : Date.now(),
+      forjas: Array.isArray(data.forjas) ? data.forjas : [],
+      nodosEsgotados: Array.isArray(data.nodosEsgotados) ? data.nodosEsgotados : [],
+      moitasRespawn: data.moitasRespawn && typeof data.moitasRespawn === 'object' ? data.moitasRespawn : {},
+      recursosChaoColetados: Array.isArray(data.recursosChaoColetados) ? data.recursosChaoColetados : [],
+      fome: typeof data.fome === 'number' ? data.fome : 100,
+      sono: typeof data.sono === 'number' ? data.sono : 100,
+      celulasExploradas: Array.isArray(data.celulasExploradas) ? data.celulasExploradas : [],
+      marcadoresMapa: Array.isArray(data.marcadoresMapa) ? data.marcadoresMapa : [],
+      missoesEvento: sanitizarEstadoMissoesEvento(data.missoesEvento),
     };
   } catch {
     return null;
@@ -177,13 +256,62 @@ export default function App() {
   const [cicloAutomatico, setCicloAutomatico] = useState(true);
   const [audioMudo, setAudioMudo] = useState(() => obterConfigAudio().mudo);
   const [energiaFP, setEnergiaFP] = useState(100);
+  const [tensaoArco, setTensaoArco] = useState(0);
   const [vida, setVida] = useState<EstadoVida>(() => criarEstadoVidaInicial());
   const [inventario, setInventario] = useState<EstadoInventario>(() => criarEstadoInventarioInicial());
   const [bau, setBau] = useState<Array<SlotInventario | null>>(() => criarBauTesteInicial());
   const [bauAberto, setBauAberto] = useState(false);
+  const [lojaVilaAberto, setLojaVilaAberto] = useState(false);
+  const [dialogoMissaoAberto, setDialogoMissaoAberto] = useState(false);
+  const [missoesEvento, setMissoesEvento] = useState<EstadoMissoesEvento | null>(null);
   const [inventarioAberto, setInventarioAberto] = useState(false);
+  const [buffSopaRoxa, setBuffSopaRoxa] = useState<EstadoBuffSopaRoxa>(BUFF_SOPA_ROXA_INATIVO);
+  const buffSopaAtivo = buffSopaRoxaAtivo(buffSopaRoxa);
+  // Tocha Improvisada na mão esquerda (slot próprio, independente da arma da mão direita)
+  const [tocha, setTocha] = useState<EstadoTocha>(TOCHA_INATIVA);
+  const tochaRef = useRef<EstadoTocha>(tocha);
+  tochaRef.current = tocha;
+  const tochaAcesa = tochaIluminando(tocha);
+  useEffect(() => {
+    engineRef.current?.definirTochaMaoEsquerda(tochaAcesa);
+  }, [tochaAcesa, sessao3DAtiva]);
+  useEffect(() => {
+    if (!tochaAcesa || tela !== 'jogando') return;
+    const id = window.setInterval(() => {
+      const r = avancarTocha(tochaRef.current, 0.25);
+      tochaRef.current = r.estado;
+      setTocha(r.estado);
+      if (r.apagou) setAvisoHud('A Tocha Improvisada queimou até o fim e se apagou.');
+      if (timerAvisoRef.current !== null) window.clearTimeout(timerAvisoRef.current);
+      timerAvisoRef.current = window.setTimeout(() => {
+        setAvisoHud(null);
+        timerAvisoRef.current = null;
+      }, 2400);
+    }, 250);
+    return () => window.clearInterval(id);
+  }, [tochaAcesa, tela]);
+  useEffect(() => {
+    engineRef.current?.definirBuffSopaRoxa(buffSopaAtivo);
+  }, [buffSopaAtivo, sessao3DAtiva]);
+  useEffect(() => {
+    if (!buffSopaAtivo || tela !== 'jogando') return;
+    const id = window.setInterval(() => {
+      setBuffSopaRoxa((b) => avancarBuffSopaRoxa(b, 0.25));
+    }, 250);
+    return () => window.clearInterval(id);
+  }, [buffSopaAtivo, tela]);
+  const [mapaExpandidoAberto, setMapaExpandidoAberto] = useState(false);
+  const [celulasExploradas, setCelulasExploradas] = useState<Set<string>>(() => new Set());
+  const [marcadoresMapa, setMarcadoresMapa] = useState<MarcadorMapa[]>([]);
+  const [posJogadorMapa, setPosJogadorMapa] = useState<{ x: number; z: number; yaw: number }>({
+    x: 0,
+    z: 0,
+    yaw: 0,
+  });
   const [fornos, setFornos] = useState<Record<string, EstadoFornoDados>>({});
   const [fornoAbertoId, setFornoAbertoId] = useState<string | null>(null);
+  const [forjas, setForjas] = useState<Record<string, EstadoForjaDados>>({});
+  const [forjaAbertoId, setForjaAbertoId] = useState<string | null>(null);
   const [alvoMira, setAlvoMira] = useState<AlvoMiraFP>({ tipo: 'nenhum' });
   const [avisoHud, setAvisoHud] = useState<string | null>(null);
   const [modalDormirAberto, setModalDormirAberto] = useState(false);
@@ -210,6 +338,7 @@ export default function App() {
   const timerAvisoRef = useRef<number | null>(null);
   const rafSonoRef = useRef<number | null>(null);
   const contadorFornoRef = useRef(1);
+  const contadorForjaRef = useRef(1);
   const [saveExistente, setSaveExistente] = useState<SaveLimpo | null>(null);
   const [biomaAtual, setBiomaAtual] = useState<{ id: string; nome: string }>({
     id: BIOMAS_SELECIONAVEIS[0].id,
@@ -242,10 +371,18 @@ export default function App() {
   const inventarioRef = useRef(inventario);
   const bauRef = useRef(bau);
   const bauAbertoRef = useRef(bauAberto);
+  const lojaVilaAbertoRef = useRef(lojaVilaAberto);
+  const dialogoMissaoAbertoRef = useRef(dialogoMissaoAberto);
+  const missoesEventoRef = useRef<EstadoMissoesEvento | null>(missoesEvento);
   const inventarioAbertoRef = useRef(inventarioAberto);
   const fornosRef = useRef(fornos);
   const fornoAbertoIdRef = useRef(fornoAbertoId);
+  const forjasRef = useRef(forjas);
+  const forjaAbertoIdRef = useRef(forjaAbertoId);
   const modalDormirRef = useRef(modalDormirAberto);
+  const mapaExpandidoRef = useRef(mapaExpandidoAberto);
+  const celulasExploradasRef = useRef(celulasExploradas);
+  const marcadoresMapaRef = useRef(marcadoresMapa);
   const dormindoRef = useRef(dormindo);
   const vidaMortaRef = useRef(vida.morto);
   const modoConstrucaoRef = useRef(modoConstrucao);
@@ -266,13 +403,44 @@ export default function App() {
   useEffect(() => { biomaAtualRef.current = biomaAtual; }, [biomaAtual]);
   useEffect(() => { mapaRef.current = mapa; }, [mapa]);
   useEffect(() => { atributosRef.current = atributos; }, [atributos]);
-  useEffect(() => { inventarioRef.current = inventario; }, [inventario]);
+  useEffect(() => {
+    inventarioRef.current = inventario;
+    const maxEfetiva = calcularEnergiaMaximaSobrevivencia({ fome: inventario.fome, sono: inventario.sono });
+    const travada = energiaTravadaPorSobrevivencia({ fome: inventario.fome, sono: inventario.sono });
+    engineRef.current?.definirEnergiaMax(maxEfetiva);
+    engineRef.current?.definirEnergiaTravadaSobrevivencia(travada);
+    if (travada) {
+      setEnergiaFP(0);
+    } else {
+      setEnergiaFP((atual) => Math.min(atual, maxEfetiva));
+    }
+  }, [inventario]);
   useEffect(() => { bauRef.current = bau; }, [bau]);
   useEffect(() => { bauAbertoRef.current = bauAberto; }, [bauAberto]);
+  useEffect(() => { lojaVilaAbertoRef.current = lojaVilaAberto; }, [lojaVilaAberto]);
+  useEffect(() => { dialogoMissaoAbertoRef.current = dialogoMissaoAberto; }, [dialogoMissaoAberto]);
+  useEffect(() => { missoesEventoRef.current = missoesEvento; }, [missoesEvento]);
+
+  // Sincroniza '!' amarelo do NPC, área laranja no mapa, item perdido e segunda vila com a engine 3D
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine || !missoesEvento) return;
+    engine.definirExclamacaoMissao(deveMostrarExclamacaoNpc(missoesEvento, inventario));
+    engine.sincronizarAlvoMissaoEvento(
+      missoesEvento.missao,
+      missoesEvento.status,
+      missoesEvento.outraVila,
+    );
+  }, [missoesEvento, inventario]);
   useEffect(() => { inventarioAbertoRef.current = inventarioAberto; }, [inventarioAberto]);
   useEffect(() => { fornosRef.current = fornos; }, [fornos]);
   useEffect(() => { fornoAbertoIdRef.current = fornoAbertoId; }, [fornoAbertoId]);
+  useEffect(() => { forjasRef.current = forjas; }, [forjas]);
+  useEffect(() => { forjaAbertoIdRef.current = forjaAbertoId; }, [forjaAbertoId]);
   useEffect(() => { modalDormirRef.current = modalDormirAberto; }, [modalDormirAberto]);
+  useEffect(() => { mapaExpandidoRef.current = mapaExpandidoAberto; }, [mapaExpandidoAberto]);
+  useEffect(() => { celulasExploradasRef.current = celulasExploradas; }, [celulasExploradas]);
+  useEffect(() => { marcadoresMapaRef.current = marcadoresMapa; }, [marcadoresMapa]);
   useEffect(() => { dormindoRef.current = dormindo; }, [dormindo]);
   useEffect(() => { vidaMortaRef.current = vida.morto; }, [vida.morto]);
   useEffect(() => { modoConstrucaoRef.current = modoConstrucao; }, [modoConstrucao]);
@@ -367,11 +535,63 @@ export default function App() {
         },
         onViewportMinimap: (vp) => {
           minimapRef.current?.atualizarViewportMundo(vp);
+          setPosJogadorMapa((prev) => {
+            if (
+              Math.abs(prev.x - vp.mundoX) < 0.25 &&
+              Math.abs(prev.z - vp.mundoZ) < 0.25 &&
+              Math.abs(prev.yaw - (0)) < 0.08
+            ) {
+              return prev;
+            }
+            return { x: vp.mundoX, z: vp.mundoZ, yaw: 0 };
+          });
+          if (telaRef.current === 'jogando') {
+            const mudou = revelarAreaExplorada(celulasExploradasRef.current, vp.mundoX, vp.mundoZ);
+            if (mudou) {
+              setCelulasExploradas(new Set(celulasExploradasRef.current));
+            }
+          }
         },
         onContextoPerdido: (perdido) => setContextoPerdido(perdido),
         onHoraAuto: (h) => {
+          const horaAnterior = horaRef.current;
           horaRef.current = h;
           setHora(h);
+          if (telaRef.current === 'jogando' && !dormindoRef.current && !vidaMortaRef.current) {
+            let deltaHoras = h - horaAnterior;
+            if (deltaHoras < -12) deltaHoras += 24;
+            if (deltaHoras > 0 && deltaHoras < 2) {
+              setInventario((prev) => {
+                const prox = avancarSobrevivencia(
+                  { fome: prev.fome, sono: prev.sono },
+                  deltaHoras,
+                );
+                if (prox.fome === prev.fome && prox.sono === prev.sono) return prev;
+                return { ...prev, fome: prox.fome, sono: prox.sono };
+              });
+              const atualM = missoesEventoRef.current;
+              const mAtual = mapaRef.current;
+              const vPos = engineRef.current?.obterPosicaoVilaMundo();
+              if (atualM && mAtual && vPos) {
+                const av = avancarTempoMissoesEvento(
+                  atualM,
+                  horaAnterior,
+                  deltaHoras,
+                  mAtual.parametros.seed,
+                  vPos.mundoX,
+                  vPos.mundoZ,
+                  mAtual.parametros,
+                );
+                if (av.estado !== atualM) {
+                  missoesEventoRef.current = av.estado;
+                  setMissoesEvento(av.estado);
+                  if (av.novoDia && av.estado.status === 'disponivel' && av.estado.missao) {
+                    mostrarAvisoHud('Dia ' + av.estado.diaAtual + ': nova Missão de Evento disponível na vila!');
+                  }
+                }
+              }
+            }
+          }
           sistemaTrilha.atualizarContexto({
             emJogo: telaRef.current === 'jogando',
             biomaId: ambienteAudioRef.current.biomaId,
@@ -396,17 +616,102 @@ export default function App() {
             timerFlashRef.current = null;
           }, 300);
         },
+        onQuedaComDano: (alturaTiles, dano, zeraEnergia) => {
+          if (vidaMortaRef.current) return;
+          tocarSfxUi('drop');
+          const tilesTxt = Math.round(alturaTiles);
+          if (dano > 0) {
+            const protecao = atributosRef.current.protecao;
+            const danoFinal = Math.max(1, dano - Math.floor(protecao * 0.25));
+            setVida((atual) => (atual.morto ? atual : aplicarDanoVida(atual, danoFinal, 'Queda')));
+            setFlashDano(true);
+            if (timerFlashRef.current !== null) window.clearTimeout(timerFlashRef.current);
+            timerFlashRef.current = window.setTimeout(() => {
+              setFlashDano(false);
+              timerFlashRef.current = null;
+            }, 300);
+            mostrarAvisoHud(`Queda de ${tilesTxt} tiles! -${danoFinal} vida${zeraEnergia ? ' e energia zerada' : ''}`);
+          } else if (zeraEnergia) {
+            mostrarAvisoHud(`Aterrissagem pesada (${tilesTxt} tiles)! Energia zerada`);
+          }
+        },
         onInteragirSacoDormir: () => {
           if (
             dormindoRef.current ||
             inventarioAbertoRef.current ||
             bauAbertoRef.current ||
             fornoAbertoIdRef.current !== null ||
+            forjaAbertoIdRef.current !== null ||
             vidaMortaRef.current
           ) {
             return;
           }
           setModalDormirAberto(true);
+        },
+        onInteragirLojaVila: () => {
+          if (
+            dormindoRef.current ||
+            inventarioAbertoRef.current ||
+            bauAbertoRef.current ||
+            fornoAbertoIdRef.current !== null ||
+            forjaAbertoIdRef.current !== null ||
+            modalDormirRef.current ||
+            vidaMortaRef.current
+          ) {
+            return;
+          }
+          if (ehNoiteVila(horaRef.current)) {
+            mostrarAvisoHud('A Loja está fechada à noite — o vendedor está dormindo!');
+            tocarSfxUi('denied');
+            return;
+          }
+          tocarSfxUi('menu_open');
+          setLojaVilaAberto(true);
+        },
+        onInteragirNpcMissaoEvento: () => {
+          if (
+            dormindoRef.current ||
+            inventarioAbertoRef.current ||
+            bauAbertoRef.current ||
+            lojaVilaAbertoRef.current ||
+            fornoAbertoIdRef.current !== null ||
+            forjaAbertoIdRef.current !== null ||
+            modalDormirRef.current ||
+            vidaMortaRef.current
+          ) {
+            return;
+          }
+          if (ehNoiteVila(horaRef.current)) {
+            mostrarAvisoHud('O aldeão está descansando — volte falar com ele de dia!');
+            tocarSfxUi('denied');
+            return;
+          }
+          tocarSfxUi('menu_open');
+          setDialogoMissaoAberto(true);
+        },
+        onInteragirNpcOutraVila: () => {
+          const atualM = missoesEventoRef.current;
+          if (atualM && atualM.status === 'ativa' && atualM.missao?.tipo === 'mensagem_outra_vila') {
+            const prox = registrarEntregaMensagemOutraVilaMissao(atualM);
+            missoesEventoRef.current = prox;
+            setMissoesEvento(prox);
+            tocarSfxUi('confirm');
+            mostrarAvisoHud('Mensagem entregue! Volte ao aldeão da sua vila para receber as moedas.');
+          } else {
+            tocarSfxUi('menu_open');
+            mostrarAvisoHud('Aldeão da vila vizinha: “Seja bem-vindo à nossa vila!”');
+          }
+        },
+        onColetarItemPerdidoMissao: () => {
+          const atualM = missoesEventoRef.current;
+          if (atualM && atualM.status === 'ativa' && atualM.missao?.tipo === 'item_perdido') {
+            const nomeItem = atualM.missao.nomeItemPerdido ?? 'Item Perdido';
+            const prox = registrarColetaItemPerdidoMissao(atualM);
+            missoesEventoRef.current = prox;
+            setMissoesEvento(prox);
+            tocarSfxUi('confirm');
+            mostrarAvisoHud(nomeItem + ' recuperado! Volte ao aldeão da vila para devolver.');
+          }
         },
         onInteragirBau: () => {
           if (
@@ -414,11 +719,50 @@ export default function App() {
             inventarioAbertoRef.current ||
             modalDormirRef.current ||
             fornoAbertoIdRef.current !== null ||
+            forjaAbertoIdRef.current !== null ||
             vidaMortaRef.current
           ) {
             return;
           }
           setBauAberto(true);
+        },
+        onInteragirForja: (forjaId) => {
+          if (
+            dormindoRef.current ||
+            inventarioAbertoRef.current ||
+            bauAbertoRef.current ||
+            fornoAbertoIdRef.current !== null ||
+            modalDormirRef.current ||
+            vidaMortaRef.current
+          ) {
+            return;
+          }
+          if (!forjasRef.current[forjaId]) return;
+          setForjaAbertoId(forjaId);
+        },
+        onColetarDropsNodo: (drops) => {
+          let inv = inventarioRef.current;
+          const partes: string[] = [];
+          for (const d of drops) {
+            const add = adicionarItemNaMochila(inv, d.itemId, d.quantidade);
+            if (add.adicionados > 0) {
+              inv = add.inv;
+              partes.push(`+${add.adicionados} ${CATALOGO_ITENS[d.itemId].nome}`);
+            }
+          }
+          if (partes.length > 0) {
+            tocarSfxUi('gather');
+            inventarioRef.current = inv;
+            setInventario(inv);
+            mostrarAvisoHud(partes.join(' · '));
+          } else {
+            tocarSfxUi('denied');
+            mostrarAvisoHud('Mochila cheia');
+          }
+        },
+        onAvisoColeta: (mensagem) => {
+          tocarSfxUi('denied');
+          mostrarAvisoHud(mensagem);
         },
         onInteragirForno: (fornoId) => {
           if (
@@ -439,6 +783,7 @@ export default function App() {
             inventarioAbertoRef.current ||
             bauAbertoRef.current ||
             fornoAbertoIdRef.current !== null ||
+            forjaAbertoIdRef.current !== null ||
             modalDormirRef.current ||
             vidaMortaRef.current
           ) {
@@ -453,7 +798,7 @@ export default function App() {
           tocarSfxUi('gather');
           inventarioRef.current = add.inv;
           setInventario(add.inv);
-          mostrarAvisoHud('+0,5 kg Terra seca');
+          mostrarAvisoHud('+1 un. Terra seca');
         },
         onColetarGrama: () => {
           if (
@@ -461,6 +806,7 @@ export default function App() {
             inventarioAbertoRef.current ||
             bauAbertoRef.current ||
             fornoAbertoIdRef.current !== null ||
+            forjaAbertoIdRef.current !== null ||
             modalDormirRef.current ||
             vidaMortaRef.current
           ) {
@@ -472,7 +818,7 @@ export default function App() {
           const addFibra = adicionarItemNaMochila(inv, 'fibra_grama', 1);
           if (addFibra.adicionados > 0) {
             inv = addFibra.inv;
-            coletados.push('+0,2 kg Fibra de grama');
+            coletados.push('+1 un. Fibra de grama');
           }
           if (Math.random() < 0.35) {
             const addSem = adicionarItemNaMochila(inv, 'semente', 1);
@@ -506,6 +852,7 @@ export default function App() {
             inventarioAbertoRef.current ||
             bauAbertoRef.current ||
             fornoAbertoIdRef.current !== null ||
+            forjaAbertoIdRef.current !== null ||
             modalDormirRef.current ||
             vidaMortaRef.current
           ) {
@@ -521,7 +868,7 @@ export default function App() {
           inventarioRef.current = add.inv;
           setInventario(add.inv);
           mostrarAvisoHud(
-            subtipo === 'pedra' ? '+0,2 kg Pedra' : '+0,2 kg Madeira',
+            subtipo === 'pedra' ? '+1 un. Pedra' : '+1 un. Madeira',
           );
           return true;
         },
@@ -531,6 +878,7 @@ export default function App() {
             inventarioAbertoRef.current ||
             bauAbertoRef.current ||
             fornoAbertoIdRef.current !== null ||
+            forjaAbertoIdRef.current !== null ||
             modalDormirRef.current ||
             vidaMortaRef.current
           ) {
@@ -558,10 +906,28 @@ export default function App() {
         },
         onAcertoCriatura: (resultados) => {
           if (resultados.length === 0) return;
-          const abate = resultados.find((r) => r.morreu);
+          const abates = resultados.filter((r) => r.morreu);
+          const abate = abates[0];
           if (abate) {
             tocarSfxUi('drop');
             mostrarAvisoHud(`${abate.nome} derrotado!`);
+            const atualM = missoesEventoRef.current;
+            const eng = engineRef.current;
+            if (atualM && eng && atualM.status === 'ativa') {
+              let proxM = atualM;
+              for (let k = 0; k < abates.length; k++) {
+                const ab = abates[k];
+                const posM = eng.cenaParaMundo(ab.x, ab.z);
+                proxM = registrarAbateCriaturaMissao(proxM, ab.tipo, posM.mundoX, posM.mundoZ);
+              }
+              if (proxM !== atualM) {
+                missoesEventoRef.current = proxM;
+                setMissoesEvento(proxM);
+                if (proxM.status === 'pronta_entrega') {
+                  mostrarAvisoHud('Missão concluída! Volte ao aldeão da vila para receber suas moedas.');
+                }
+              }
+            }
           } else {
             const primeiro = resultados[0];
             tocarSfxUi('pebble');
@@ -572,56 +938,106 @@ export default function App() {
           setAlvoMira(alvo);
         },
         onVerificarDisponivelConstrucao: (tipo, qtdBlocos) => {
-          if (tipo === 'tijolo_argila') {
-            return contarItemNaMochila(inventarioRef.current, 'tijolo_argila') >= qtdBlocos;
-          }
-          if (tipo === 'escada_madeira_amarrada') {
-            return contarItemNaMochila(inventarioRef.current, 'escada_madeira_amarrada') >= qtdBlocos;
-          }
-          return true;
+          // Nenhum bloco é infinito: todo item de construção consome do inventário.
+          return contarItemNaMochila(inventarioRef.current, tipo) >= qtdBlocos;
         },
         onConfirmarConstrucao: (tipo, qtdBlocos) => {
-          if (tipo === 'escada_madeira_amarrada') {
-            const disponivel = contarItemNaMochila(inventarioRef.current, 'escada_madeira_amarrada');
-            const res = removerItemDaMochila(
-              inventarioRef.current,
-              'escada_madeira_amarrada',
-              qtdBlocos,
-            );
-            if (!res.ok) {
-              tocarSfxUi('denied');
-              mostrarAvisoHud(
-                `Escadas insuficientes: precisa de ${qtdBlocos}, você tem ${disponivel}`,
-              );
-              return false;
-            }
-            tocarSfxUi('craft');
-            inventarioRef.current = res.inv;
-            setInventario(res.inv);
-            mostrarAvisoHud('-1 escada de madeira amarrada');
-            return true;
-          }
-          if (tipo !== 'tijolo_argila') return true;
-          const disponivel = contarItemNaMochila(inventarioRef.current, 'tijolo_argila');
-          const res = removerItemDaMochila(inventarioRef.current, 'tijolo_argila', qtdBlocos);
+          const disponivel = contarItemNaMochila(inventarioRef.current, tipo);
+          const res = removerItemDaMochila(inventarioRef.current, tipo, qtdBlocos);
           if (!res.ok) {
             tocarSfxUi('denied');
             mostrarAvisoHud(
-              `Tijolos insuficientes: precisa de ${qtdBlocos}, você tem ${disponivel}`,
+              `${CATALOGO_ITENS[tipo].nome}: precisa de ${qtdBlocos}, você tem ${disponivel}`,
             );
             return false;
           }
           tocarSfxUi('craft');
-          inventarioRef.current = res.inv;
-          setInventario(res.inv);
-          mostrarAvisoHud(`-${qtdBlocos} tijolo${qtdBlocos > 1 ? 's' : ''} de argila usado${qtdBlocos > 1 ? 's' : ''}`);
+          const limpo = limparAtalhosConstrucaoSemEstoque(res.inv);
+          inventarioRef.current = limpo;
+          setInventario(limpo);
+          mostrarAvisoHud(`-${qtdBlocos} ${CATALOGO_ITENS[tipo].nome}`);
+          sincronizarItemModoConstrucao(limpo);
+          return true;
+        },
+        onColocarEstacaoConstrucao: (tipo, pos) => {
+          const engine = engineRef.current;
+          if (!engine) return false;
+          if (contarItemNaMochila(inventarioRef.current, tipo) < 1) {
+            tocarSfxUi('denied');
+            mostrarAvisoHud(`Você não tem ${CATALOGO_ITENS[tipo].nome} na mochila`);
+            return false;
+          }
+          let id: string;
+          if (tipo === 'forno_tijolos') {
+            id = `forno_${contadorFornoRef.current}`;
+            contadorFornoRef.current += 1;
+            engine.colocarEstacaoEm(tipo, id, pos.x, pos.y, pos.z, pos.yaw);
+            const proximoFornos = {
+              ...fornosRef.current,
+              [id]: { id, filaRestante: 0, progressoMs: 0, prontos: 0 },
+            };
+            fornosRef.current = proximoFornos;
+            setFornos(proximoFornos);
+          } else {
+            id = `forja_${contadorForjaRef.current}`;
+            contadorForjaRef.current += 1;
+            engine.colocarEstacaoEm(tipo, id, pos.x, pos.y, pos.z, pos.yaw);
+            const novaForja: EstadoForjaDados = { id, tipo, x: pos.x, y: pos.y, z: pos.z, yaw: pos.yaw };
+            setForjas((prev) => {
+              const next = { ...prev, [id]: novaForja };
+              forjasRef.current = next;
+              return next;
+            });
+          }
+          const rem = removerItemDaMochila(inventarioRef.current, tipo, 1);
+          const limpo = limparAtalhosConstrucaoSemEstoque(rem.ok ? rem.inv : inventarioRef.current);
+          inventarioRef.current = limpo;
+          setInventario(limpo);
+          tocarSfxUi('craft');
+          mostrarAvisoHud(`${CATALOGO_ITENS[tipo].nome} posicionada! (-1)`);
+          sincronizarItemModoConstrucao(limpo);
+          {
+            const atualM = missoesEventoRef.current;
+            const vPos = engine.obterPosicaoVilaMundo();
+            if (atualM && vPos && atualM.status === 'ativa') {
+              const posMundo = engine.cenaParaMundo(pos.x, pos.z);
+              const proxM = registrarEstacaoConstruidaMissao(
+                atualM,
+                tipo,
+                posMundo.mundoX,
+                posMundo.mundoZ,
+                vPos.mundoX,
+                vPos.mundoZ,
+              );
+              if (proxM !== atualM) {
+                missoesEventoRef.current = proxM;
+                setMissoesEvento(proxM);
+                if (proxM.status === 'pronta_entrega') {
+                  mostrarAvisoHud('Estação construída para a vila! Volte ao aldeão para receber suas moedas.');
+                }
+              }
+            }
+          }
           return true;
         },
         onAtaqueArma: () => {
           setInventario((prev) => desgastarArmaAtiva(prev, 1));
         },
+        onVerificarFlecha: () => contarItemNaMochila(inventarioRef.current, 'flecha') > 0,
+        onConsumirFlecha: () => {
+          const rem = removerItemDaMochila(inventarioRef.current, 'flecha', 1);
+          if (!rem.ok) return false;
+          inventarioRef.current = rem.inv;
+          setInventario(rem.inv);
+          return true;
+        },
+        onTensaoArcoChange: (t) => setTensaoArco(t),
         onBotaoDireito: () => {
           if (dormindoRef.current || vidaMortaRef.current) return;
+          if (forjaAbertoIdRef.current !== null) {
+            setForjaAbertoId(null);
+            return;
+          }
           if (fornoAbertoIdRef.current !== null) {
             setFornoAbertoId(null);
             return;
@@ -687,6 +1103,7 @@ export default function App() {
       inventarioAbertoRef.current ||
         bauAbertoRef.current ||
         fornoAbertoIdRef.current !== null ||
+            forjaAbertoIdRef.current !== null ||
         modalDormirRef.current ||
         dormindoRef.current ||
         vidaMortaRef.current,
@@ -726,11 +1143,31 @@ export default function App() {
         setHora(s.horaDia);
         horaRef.current = s.horaDia;
         engine.definirHora(s.horaDia);
+        // Saves antigos não guardam o tempo decorrido: estima pelas horas desde o início (05:00).
+        engine.definirHorasDecorridasMundo(
+          s.horasDecorridas ?? Math.max(0, s.horaDia - HORA_INICIAL_JOGO),
+        );
         setEnergiaFP(s.energia);
         setVida(criarEstadoVidaInicial());
         setFornos({});
         fornosRef.current = {};
         setFornoAbertoId(null);
+        const mapaForjas: Record<string, EstadoForjaDados> = {};
+        if (Array.isArray(s.forjas)) {
+          for (const fj of s.forjas) {
+            mapaForjas[fj.id] = fj;
+            engine.restaurarForja(fj.id, fj.tipo, fj.x, fj.y, fj.z, fj.yaw);
+          }
+          contadorForjaRef.current = s.forjas.length + 1;
+        }
+        setForjas(mapaForjas);
+        forjasRef.current = mapaForjas;
+        setForjaAbertoId(null);
+        engine.importarEstadoColeta({
+          nodosEsgotados: s.nodosEsgotados,
+          moitasRespawn: s.moitasRespawn,
+          recursosChaoColetados: s.recursosChaoColetados,
+        });
         setAlvoMira({ tipo: 'nenhum' });
         setInventarioAberto(false);
         setModalDormirAberto(false);
@@ -739,10 +1176,31 @@ export default function App() {
         setModoConstrucao(false);
         engine.definirModoConstrucao(false);
         engine.definirEstadoSonoAnim(0);
+        setInventario((prev) => ({
+          ...prev,
+          fome: typeof s.fome === 'number' ? s.fome : 100,
+          sono: typeof s.sono === 'number' ? s.sono : 100,
+        }));
+        const celulasSave = new Set<string>(s.celulasExploradas ?? []);
+        revelarAreaExplorada(celulasSave, s.posX, s.posZ);
+        celulasExploradasRef.current = celulasSave;
+        setCelulasExploradas(new Set(celulasSave));
+        setMarcadoresMapa(s.marcadoresMapa ?? []);
+        setMapaExpandidoAberto(false);
         setTela('jogando');
         engine.definirModoJogo(true);
         engine.sincronizarPosicaoPrimeiraPessoa(s.posX, s.posZ);
+        {
+          const vPos = engine.obterPosicaoVilaMundo() ?? { mundoX: s.posX, mundoZ: s.posZ };
+          const estM =
+            s.missoesEvento ??
+            criarEstadoMissoesInicial(res.parametros.seed, vPos.mundoX, vPos.mundoZ, res.parametros);
+          missoesEventoRef.current = estM;
+          setMissoesEvento(estM);
+          setDialogoMissaoAberto(false);
+        }
         engine.cameraCtrl.irParaTile(s.posX, s.posZ, true, 1.3);
+        window.requestAnimationFrame(() => engine.solicitarPointerLock());
       } else if (pendente.tipo === 'novo') {
         const bioma = pendente.bioma;
         const mundo = escolherSpawnJogador(res, bioma?.indice);
@@ -753,6 +1211,7 @@ export default function App() {
         setHora(HORA_INICIAL_JOGO);
         horaRef.current = HORA_INICIAL_JOGO;
         engine.definirHora(HORA_INICIAL_JOGO);
+        engine.definirHorasDecorridasMundo(0);
         setEnergiaFP(100);
         setVida(criarEstadoVidaInicial());
         setInventario(criarEstadoInventarioInicial());
@@ -760,6 +1219,9 @@ export default function App() {
         setFornos({});
         fornosRef.current = {};
         setFornoAbertoId(null);
+        setForjas({});
+        forjasRef.current = {};
+        setForjaAbertoId(null);
         setAlvoMira({ tipo: 'nenhum' });
         setBauAberto(false);
         setInventarioAberto(false);
@@ -769,10 +1231,30 @@ export default function App() {
         setModoConstrucao(false);
         engine.definirModoConstrucao(false);
         engine.definirEstadoSonoAnim(0);
+        setInventario((prev) => ({ ...prev, fome: 100, sono: 100 }));
+        const celulasNovas = new Set<string>();
+        revelarAreaExplorada(celulasNovas, mundo.spawn.x, mundo.spawn.y);
+        celulasExploradasRef.current = celulasNovas;
+        setCelulasExploradas(new Set(celulasNovas));
+        setMarcadoresMapa([]);
+        setMapaExpandidoAberto(false);
         setTela('jogando');
         engine.definirModoJogo(true);
         engine.sincronizarPosicaoPrimeiraPessoa(mundo.spawn.x, mundo.spawn.y);
+        {
+          const vPos = engine.obterPosicaoVilaMundo() ?? { mundoX: mundo.spawn.x, mundoZ: mundo.spawn.y };
+          const estM = criarEstadoMissoesInicial(
+            res.parametros.seed,
+            vPos.mundoX,
+            vPos.mundoZ,
+            res.parametros,
+          );
+          missoesEventoRef.current = estM;
+          setMissoesEvento(estM);
+          setDialogoMissaoAberto(false);
+        }
         engine.cameraCtrl.irParaTile(mundo.spawn.x, mundo.spawn.y, true, 1.3);
+        window.requestAnimationFrame(() => engine.solicitarPointerLock());
 
         const novoSave: SaveLimpo = {
           parametros: res.parametros,
@@ -876,7 +1358,7 @@ export default function App() {
     };
   }, [sessao3DAtiva, tentativaEngine, mostrarAvisoHud, solicitarGeracao]);
 
-  // Regenera +1 pixel por segundo em corações vivos danificados (1..9)
+  // Regenera +1 pixel a cada 4 s em corações vivos danificados (1..9), após 6 s sem levar dano
   useEffect(() => {
     if (tela !== 'jogando' || vida.morto) return;
     const id = window.setInterval(() => {
@@ -938,15 +1420,30 @@ export default function App() {
     const travado =
       inventarioAberto ||
       bauAberto ||
+      lojaVilaAberto ||
+      dialogoMissaoAberto ||
       fornoAbertoId !== null ||
+      forjaAbertoId !== null ||
       modalDormirAberto ||
+      mapaExpandidoAberto ||
       dormindo ||
       vida.morto;
     engineRef.current?.definirBloqueadoInput(travado);
     if (travado) {
       engineRef.current?.sairPointerLock();
     }
-  }, [inventarioAberto, bauAberto, fornoAbertoId, modalDormirAberto, dormindo, vida.morto]);
+  }, [
+    inventarioAberto,
+    bauAberto,
+    lojaVilaAberto,
+    dialogoMissaoAberto,
+    fornoAbertoId,
+    forjaAbertoId,
+    modalDormirAberto,
+    mapaExpandidoAberto,
+    dormindo,
+    vida.morto,
+  ]);
 
   useEffect(() => {
     engineRef.current?.definirBauAberto(bauAberto);
@@ -975,6 +1472,11 @@ export default function App() {
     setInventario(res.inv);
     if (res.def.energiaRestaura) {
       engineRef.current?.adicionarEnergia(res.def.energiaRestaura);
+    }
+    if (itemId === 'sopa_cogumelo_roxa') {
+      setBuffSopaRoxa(ativarBuffSopaRoxa());
+      engineRef.current?.definirBuffSopaRoxa(true);
+      mostrarAvisoHud('Sopa de Cogumelo Roxa: -50% de energia em trabalhos de madeira e pedra por 5:00');
     }
     const cura = res.def.vidaRestaura ?? 0;
     if (cura > 0) {
@@ -1007,18 +1509,27 @@ export default function App() {
     }));
   }, []);
 
-  const selecionarConstrucao = useCallback((idx: 0 | 1 | 2 | 3 | 4, tipo: TipoBlocoConstrucao) => {
-    setInventario((prev) => ({ ...prev, construcaoAtivaIdx: idx }));
+  /** Envia ao motor 3D o item atualmente selecionado nos atalhos de construção (ou null se vazio). */
+  const sincronizarItemModoConstrucao = useCallback((inv: EstadoInventario) => {
+    if (!modoConstrucaoRef.current) return;
+    engineRef.current?.definirTipoConstrucao(obterItemConstrucaoAtivo(inv));
+  }, []);
+
+  const selecionarConstrucao = useCallback((idx: IndiceConstrucao, _tipo: TipoItemId) => {
+    const inv = selecionarAtalhoConstrucao(inventarioRef.current, idx);
+    inventarioRef.current = inv;
+    setInventario(inv);
     setModoConstrucao(true);
-    engineRef.current?.definirModoConstrucao(true, tipo);
+    engineRef.current?.definirModoConstrucao(true, obterItemConstrucaoAtivo(inv));
   }, []);
 
   const alternarModoConstrucao = useCallback(() => {
     const proximo = !modoConstrucaoRef.current;
-    const inv = inventarioRef.current;
-    const tipo = inv.construcaoBarra[inv.construcaoAtivaIdx];
+    const inv = limparAtalhosConstrucaoSemEstoque(inventarioRef.current);
+    inventarioRef.current = inv;
+    setInventario(inv);
     setModoConstrucao(proximo);
-    engineRef.current?.definirModoConstrucao(proximo, tipo);
+    engineRef.current?.definirModoConstrucao(proximo, obterItemConstrucaoAtivo(inv));
   }, []);
 
   const handleCriarItem = useCallback((receita: ReceitaFabricacao): { ok: boolean; erro?: string } => {
@@ -1033,40 +1544,44 @@ export default function App() {
     return { ok: true };
   }, []);
 
-  const handleColocarFornoSlot = useCallback((slotIdx: number) => {
-    const slot = inventarioRef.current.mochila[slotIdx];
-    if (!slot || slot.itemId !== 'forno_tijolos') return;
-    const engine = engineRef.current;
-    if (!engine) return;
-
-    const fornoId = `forno_${contadorFornoRef.current}`;
-    const colocou = engine.colocarFornoNaFrente(fornoId);
-    if (!colocou) {
+  /** "Equipar na construção": o item vai para um atalho de construção e é posicionado pelo modo construção (C). */
+  const handleEquiparConstrucaoSlot = useCallback((slotIdx: number) => {
+    const res = equiparConstrucaoDaMochila(inventarioRef.current, slotIdx);
+    if (!res.ok) {
       tocarSfxUi('denied');
-      mostrarAvisoHud('Coloque o forno em terra firme');
+      mostrarAvisoHud(res.erro ?? 'Não foi possível equipar na construção');
       return;
     }
-
-    tocarSfxUi('craft');
-    contadorFornoRef.current += 1;
-    const res = removerItemDaMochila(inventarioRef.current, 'forno_tijolos', 1);
-    if (res.ok) {
-      inventarioRef.current = res.inv;
-      setInventario(res.inv);
-    }
-
-    const novoEstado: EstadoFornoDados = {
-      id: fornoId,
-      filaRestante: 0,
-      progressoMs: 0,
-      prontos: 0,
-    };
-    const proximoFornos = { ...fornosRef.current, [fornoId]: novoEstado };
-    fornosRef.current = proximoFornos;
-    setFornos(proximoFornos);
-    setInventarioAberto(false);
-    mostrarAvisoHud('Forno de tijolos simples posicionado');
+    tocarSfxUi('equip');
+    inventarioRef.current = res.inv;
+    setInventario(res.inv);
+    const id = res.slot !== undefined ? res.inv.construcaoBarra[res.slot] : null;
+    const nome = id ? CATALOGO_ITENS[id].nome : 'Item';
+    mostrarAvisoHud(
+      res.jaEquipado
+        ? `${nome} já está no atalho de construção. Aperte C para posicionar.`
+        : `${nome} equipado no atalho de construção ${(res.slot ?? 0) + 1}. Aperte C para posicionar.`,
+    );
   }, [mostrarAvisoHud]);
+
+  const handleDesequiparConstrucao = useCallback((idx: IndiceConstrucao) => {
+    const inv = desequiparConstrucao(inventarioRef.current, idx);
+    inventarioRef.current = inv;
+    setInventario(inv);
+    sincronizarItemModoConstrucao(inv);
+  }, [sincronizarItemModoConstrucao]);
+
+  const handleForjarItem = useCallback((receita: ReceitaForja): { ok: boolean; erro?: string } => {
+    const res = fabricarNaForja(inventarioRef.current, receita);
+    if (!res.ok) {
+      tocarSfxUi('denied');
+      return { ok: false, erro: res.erro };
+    }
+    tocarSfxUi('craft');
+    inventarioRef.current = res.inv;
+    setInventario(res.inv);
+    return { ok: true };
+  }, []);
 
   const handleIniciarFabricacaoForno = useCallback((fornoId: string, quantidade: number) => {
     const atualForno = fornosRef.current[fornoId];
@@ -1141,17 +1656,36 @@ export default function App() {
       if (alvo && (alvo.tagName === 'INPUT' || alvo.tagName === 'TEXTAREA')) return;
       if (ev.repeat || dormindoRef.current || vidaMortaRef.current) return;
 
+      if (ev.code === 'KeyM') {
+        ev.preventDefault();
+        setModalDormirAberto(false);
+        setBauAberto(false);
+        setFornoAbertoId(null);
+        setForjaAbertoId(null);
+        setInventarioAberto(false);
+        setMapaExpandidoAberto((aberto) => !aberto);
+        return;
+      }
+
       if (ev.code === 'KeyQ') {
         ev.preventDefault();
         setModalDormirAberto(false);
         setBauAberto(false);
         setFornoAbertoId(null);
+        setForjaAbertoId(null);
+        setMapaExpandidoAberto(false);
         setInventarioAberto((aberto) => !aberto);
         return;
       }
 
       if (ev.code === 'Escape') {
-        if (fornoAbertoIdRef.current !== null) {
+        if (mapaExpandidoRef.current) {
+          ev.preventDefault();
+          setMapaExpandidoAberto(false);
+        } else if (forjaAbertoIdRef.current !== null) {
+          ev.preventDefault();
+          setForjaAbertoId(null);
+        } else if (fornoAbertoIdRef.current !== null) {
           ev.preventDefault();
           setFornoAbertoId(null);
         } else if (bauAbertoRef.current) {
@@ -1179,12 +1713,22 @@ export default function App() {
         inventarioAbertoRef.current ||
         bauAbertoRef.current ||
         fornoAbertoIdRef.current !== null ||
-        modalDormirRef.current
+        forjaAbertoIdRef.current !== null ||
+        modalDormirRef.current ||
+        mapaExpandidoRef.current
       ) {
         return;
       }
 
-      if (ev.code === 'Digit1') {
+      const idxNumero = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].indexOf(ev.code);
+      if (modoConstrucaoRef.current && idxNumero >= 0 && ev.code !== 'Digit3') {
+        // No modo construção, 1–5 escolhem o atalho de construção correspondente.
+        ev.preventDefault();
+        const inv = selecionarAtalhoConstrucao(inventarioRef.current, idxNumero as IndiceConstrucao);
+        inventarioRef.current = inv;
+        setInventario(inv);
+        engineRef.current?.definirTipoConstrucao(obterItemConstrucaoAtivo(inv));
+      } else if (ev.code === 'Digit1') {
         ev.preventDefault();
         alternarArmaAB();
       } else if (ev.code === 'Digit2') {
@@ -1197,6 +1741,26 @@ export default function App() {
         ev.preventDefault();
         const inv = inventarioRef.current;
         consumirPorId(inv.consumiveisBarra[inv.consumivelAtivoIdx]);
+      } else if (ev.code === 'KeyF') {
+        ev.preventDefault();
+        const atual = tochaRef.current;
+        if (atual.equipada) {
+          const prox = alternarTochaMaoEsquerda(atual);
+          tochaRef.current = prox;
+          setTocha(prox);
+          mostrarAvisoHud(prox.acesa ? 'Tocha acesa na mão esquerda.' : 'Tocha apagada (o tempo restante foi guardado).');
+        } else {
+          const r = equiparTochaDaMochila(atual, inventarioRef.current);
+          if (!r.ok) {
+            mostrarAvisoHud('Sem Tocha Improvisada na mochila (crie com madeira, seiva e fibra).');
+            return;
+          }
+          inventarioRef.current = r.inv;
+          setInventario(r.inv);
+          tochaRef.current = r.estado;
+          setTocha(r.estado);
+          mostrarAvisoHud(r.mensagem);
+        }
       } else if (ev.code === 'KeyC') {
         ev.preventDefault();
         alternarModoConstrucao();
@@ -1204,25 +1768,22 @@ export default function App() {
         if (!modoConstrucaoRef.current) return;
         ev.preventDefault();
         const inv = inventarioRef.current;
-        const proximoIdx = ((inv.construcaoAtivaIdx + 1) % inv.construcaoBarra.length) as
-          | 0
-          | 1
-          | 2
-          | 3
-          | 4;
-        const tipo = inv.construcaoBarra[proximoIdx];
-        setInventario((prev) => ({ ...prev, construcaoAtivaIdx: proximoIdx }));
-        engineRef.current?.definirTipoConstrucao(tipo);
+        const prox = proximoAtalhoConstrucao(inventarioRef.current);
+        inventarioRef.current = prox;
+        setInventario(prox);
+        engineRef.current?.definirTipoConstrucao(obterItemConstrucaoAtivo(prox));
       } else if (ev.code === 'KeyT') {
         if (!modoConstrucaoRef.current) return;
         const inv = inventarioRef.current;
-        if (inv.construcaoBarra[inv.construcaoAtivaIdx] === 'escada_madeira_amarrada') return;
+        const ativoC = obterItemConstrucaoAtivo(inv);
+        if (!ativoC || ativoC === 'escada_madeira_amarrada' || ehEstacaoPosicionavel(ativoC)) return;
         ev.preventDefault();
         engineRef.current?.elevarAlturaConstrucao();
       } else if (ev.code === 'KeyV') {
         if (!modoConstrucaoRef.current) return;
         const inv = inventarioRef.current;
-        if (inv.construcaoBarra[inv.construcaoAtivaIdx] === 'escada_madeira_amarrada') return;
+        const ativoC = obterItemConstrucaoAtivo(inv);
+        if (!ativoC || ativoC === 'escada_madeira_amarrada' || ehEstacaoPosicionavel(ativoC)) return;
         ev.preventDefault();
         const novoModo = engineRef.current?.alternarModoConstrucao();
         if (novoModo) {
@@ -1253,8 +1814,10 @@ export default function App() {
       rafSonoRef.current = null;
     }
 
-    const ehNoite = horaRef.current < 6 || horaRef.current >= 18;
+    const horaInicioSono = horaRef.current;
+    const ehNoite = horaInicioSono < 6 || horaInicioSono >= 18;
     const novaHora = ehNoite ? 6.0 : 19.0;
+    const horasDormidas = ((novaHora - horaInicioSono) % 24 + 24) % 24 || 8;
     const tInicio = performance.now();
     let trocouHorario = false;
 
@@ -1274,8 +1837,38 @@ export default function App() {
         horaRef.current = novaHora;
         setHora(novaHora);
         engineRef.current?.definirHora(novaHora);
+        engineRef.current?.adicionarHorasDecorridasMundo(horasDormidas);
         setVida((atual) => restaurarUmCoracao(atual));
-        setInventario((prev) => ({ ...prev, sono: 0 }));
+        setInventario((prev) => {
+          const posSono = aplicarSonoSobrevivencia(
+            { fome: prev.fome, sono: prev.sono },
+            horasDormidas,
+          );
+          return { ...prev, fome: posSono.fome, sono: posSono.sono };
+        });
+        {
+          const atualM = missoesEventoRef.current;
+          const mAtual = mapaRef.current;
+          const vPos = engineRef.current?.obterPosicaoVilaMundo();
+          if (atualM && mAtual && vPos) {
+            const av = avancarTempoMissoesEvento(
+              atualM,
+              horaInicioSono,
+              horasDormidas,
+              mAtual.parametros.seed,
+              vPos.mundoX,
+              vPos.mundoZ,
+              mAtual.parametros,
+            );
+            if (av.estado !== atualM) {
+              missoesEventoRef.current = av.estado;
+              setMissoesEvento(av.estado);
+              if (av.novoDia && av.estado.status === 'disponivel' && av.estado.missao) {
+                mostrarAvisoHud('Dia ' + av.estado.diaAtual + ': nova Missão de Evento disponível na vila!');
+              }
+            }
+          }
+        }
       }
 
       if (decorrido < 1500) {
@@ -1297,6 +1890,9 @@ export default function App() {
   }, []);
 
   const handleEscolherBioma = useCallback((bioma: OpcaoBiomaInicial) => {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    }
     const params: ParametrosGeracao = {
       ...PARAMETROS_PADRAO,
       seed: sortearSeed(bioma.id.split('_')[0]),
@@ -1323,6 +1919,9 @@ export default function App() {
   const handleCarregarJogo = useCallback(() => {
     const salvo = carregarSaveLimpo();
     if (!salvo) return;
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    }
     setSaveExistente(salvo);
     const params: ParametrosGeracao = {
       ...PARAMETROS_PADRAO,
@@ -1356,8 +1955,16 @@ export default function App() {
         posX: gx,
         posZ: gz,
         horaDia: horaRef.current,
+        horasDecorridas: engineRef.current?.obterHorasDecorridasMundo() ?? 0,
         energia: energiaRef.current,
         atualizadoEm: Date.now(),
+        forjas: Object.values(forjasRef.current),
+        fome: inventarioRef.current.fome,
+        sono: inventarioRef.current.sono,
+        celulasExploradas: Array.from(celulasExploradasRef.current),
+        marcadoresMapa: marcadoresMapaRef.current,
+        missoesEvento: missoesEventoRef.current,
+        ...(engineRef.current ? engineRef.current.exportarEstadoColeta() : {}),
       };
       gravarSaveLimpo(save);
       setSaveExistente(save);
@@ -1395,6 +2002,7 @@ export default function App() {
     setBauAberto(false);
     setFornoAbertoId(null);
     setInventarioAberto(false);
+    setMapaExpandidoAberto(false);
     setModalDormirAberto(false);
     setDormindo(false);
     setFadeSono(0);
@@ -1405,7 +2013,9 @@ export default function App() {
 
   const handleRenascer = useCallback(() => {
     setVida(criarEstadoVidaInicial());
+    setInventario((prev) => ({ ...prev, fome: 100, sono: 100 }));
     setEnergiaFP(100);
+    setMapaExpandidoAberto(false);
     setFlashDano(false);
     setBauAberto(false);
     setFornoAbertoId(null);
@@ -1574,11 +2184,58 @@ export default function App() {
             className="pointer-events-none fixed left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2"
             aria-hidden="true"
           >
-            <div className="h-1.5 w-1.5 rounded-full bg-white/85 shadow-[0_0_4px_rgba(0,0,0,0.85)]" />
+            <div
+              className="rounded-full bg-white/90 shadow-[0_0_4px_rgba(0,0,0,0.85)] transition-all duration-75"
+              style={{
+                width: tensaoArco > 0 ? `${Math.max(4, 10 - tensaoArco * 5)}px` : '6px',
+                height: tensaoArco > 0 ? `${Math.max(4, 10 - tensaoArco * 5)}px` : '6px',
+              }}
+            />
+            {tensaoArco > 0.01 && (
+              <div className="mt-3 h-1.5 w-14 overflow-hidden rounded-full border border-white/30 bg-slate-950/80 shadow">
+                <div
+                  className="h-full bg-amber-400 transition-[width] duration-75"
+                  style={{ width: `${Math.round(tensaoArco * 100)}%` }}
+                />
+              </div>
+            )}
           </div>
 
+          {tocha.equipada && (
+            <div
+              className={
+                'fixed left-4 z-30 flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs font-semibold shadow-lg ' +
+                (buffSopaAtivo ? 'top-[7.25rem] ' : 'top-20 ') +
+                (tochaAcesa
+                  ? 'border-orange-300/50 bg-[#2a1608]/88 text-orange-100'
+                  : 'border-stone-400/40 bg-stone-900/85 text-stone-300')
+              }
+              title="Tocha Improvisada na mão esquerda (Tecla F apaga/acende)"
+            >
+              <IconeItem itemId="tocha_improvisada" className="h-6 w-6" />
+              <span>Tocha</span>
+              <span className="tabular-nums">{formatarTempoBuff(tocha.restanteSeg)}</span>
+              {!tochaAcesa && <span className="text-[10px] font-normal">(apagada)</span>}
+            </div>
+          )}
+
+          {buffSopaAtivo && (
+            <div
+              className="pointer-events-none fixed left-4 top-20 z-30 flex items-center gap-1.5 rounded-lg border border-purple-300/45 bg-[#1a1026]/88 px-2 py-1 text-xs font-semibold text-purple-100 shadow-lg"
+              title="Sopa de Cogumelo Roxa: -50% de energia em trabalhos de madeira e pedra"
+            >
+              <IconeItem itemId="sopa_cogumelo_roxa" className="h-6 w-6" />
+              <span className="tabular-nums">{formatarTempoBuff(buffSopaRoxa.restanteSeg)}</span>
+            </div>
+          )}
+
           <BarraVida estado={vida} />
-          <BarraEnergia energia={energiaFP} maxEnergia={atributos.estaminaMax} />
+          <BarraEnergia
+            energia={energiaFP}
+            maxEnergia={atributos.estaminaMax}
+            fome={inventario.fome}
+            sono={inventario.sono}
+          />
           <BarraAcoes
             inventario={inventario}
             modoConstrucao={modoConstrucao}
@@ -1613,15 +2270,121 @@ export default function App() {
                       ? ` (${fornos[alvoMira.fornoId]!.prontos} pronto${fornos[alvoMira.fornoId]!.prontos > 1 ? 's' : ''})`
                       : ''
                   }`}
+                {alvoMira.tipo === 'forja' &&
+                  `Clique esquerdo: Abrir ${alvoMira.forjaTipo === 'forja_ferro'
+                      ? 'Forja de Ferro'
+                      : alvoMira.forjaTipo === 'mesa_artesanato'
+                        ? 'Mesa de Artesanato'
+                        : alvoMira.forjaTipo === 'bancada_culinaria'
+                          ? 'Bancada Culinária'
+                          : alvoMira.forjaTipo === 'forno_tijolos_profissional'
+                            ? 'Forno de Tijolos Profissional'
+                            : 'Forja de Cobre'
+                  }`}
+                {alvoMira.tipo === 'nodo_coleta' &&
+                  `${alvoMira.nome} (${alvoMira.vida}/${alvoMira.vidaMax}) · ${alvoMira.dica}`}
                 {alvoMira.tipo === 'bau' && 'Clique esquerdo: Abrir baú'}
                 {alvoMira.tipo === 'saco_dormir' && 'Clique esquerdo: Dormir'}
+                {alvoMira.tipo === 'loja_vila' && 'Clique esquerdo: Abrir Loja da Vila'}
+                {alvoMira.tipo === 'npc_missao_evento' && 'Clique esquerdo: Falar com Aldeão (Missão de Evento)'}
+                {alvoMira.tipo === 'npc_outra_vila' && 'Clique esquerdo: Falar com Morador da Vila Vizinha'}
+                {alvoMira.tipo === 'item_perdido_missao' && `Clique esquerdo: Recuperar ${alvoMira.nome}`}
               </div>
             )}
+
+          {missoesEvento && formatarResumoHudMissao(missoesEvento, inventario) && (
+            <div className="pointer-events-none fixed left-4 top-16 z-30 max-w-sm rounded-xl border border-amber-300/35 bg-[#0c1520]/88 px-3 py-1.5 text-xs font-semibold text-amber-200 shadow-lg backdrop-blur-sm">
+              {formatarResumoHudMissao(missoesEvento, inventario)}
+            </div>
+          )}
 
           {avisoHud && (
             <div className="pointer-events-none fixed left-1/2 top-16 z-40 -translate-x-1/2 rounded-lg border border-[#f4c668]/45 bg-[#0e161e]/92 px-3.5 py-1.5 text-xs font-semibold text-[#f4c668] shadow-xl">
               {avisoHud}
             </div>
+          )}
+
+          {dialogoMissaoAberto && missoesEvento && !vida.morto && !dormindo && (
+            <DialogoMissaoEvento
+              aberto={dialogoMissaoAberto}
+              estado={missoesEvento}
+              inventario={inventario}
+              onFechar={() => setDialogoMissaoAberto(false)}
+              onAceitar={() => {
+                const prox = aceitarMissaoEvento(missoesEvento);
+                missoesEventoRef.current = prox;
+                setMissoesEvento(prox);
+                tocarSfxUi('confirm');
+                setDialogoMissaoAberto(false);
+                if (prox.missao) {
+                  mostrarAvisoHud('Missão aceita: ' + prox.missao.titulo);
+                }
+              }}
+              onResgatar={() => {
+                const res = resgatarRecompensaMissaoEvento(missoesEvento, inventarioRef.current);
+                if (!res.ok) {
+                  tocarSfxUi('denied');
+                  mostrarAvisoHud(res.motivo ?? 'Não foi possível entregar a missão.');
+                  return;
+                }
+                inventarioRef.current = res.inv;
+                setInventario(res.inv);
+                missoesEventoRef.current = res.estado;
+                setMissoesEvento(res.estado);
+                tocarSfxUi('confirm');
+                setDialogoMissaoAberto(false);
+                mostrarAvisoHud('Recompensa recebida: +' + res.moedasPagas + ' un. de Moedas!');
+              }}
+              onAbrirMapa={() => setMapaExpandidoAberto(true)}
+            />
+          )}
+
+          {lojaVilaAberto && !vida.morto && !dormindo && (
+            <MenuLojaVila
+              inventario={inventario}
+              onComprar={(ofertaId) => {
+                const res = comprarItemLoja(inventarioRef.current, ofertaId);
+                if (res.sucesso) {
+                  setInventario(res.inventario);
+                  tocarSfxUi('craft');
+                } else {
+                  tocarSfxUi('denied');
+                }
+                return { sucesso: res.sucesso, mensagem: res.mensagem };
+              }}
+              onVender={(slotIdx, qtd) => {
+                const itemVendido = inventarioRef.current.mochila[slotIdx]?.itemId;
+                const res = venderItemLoja(inventarioRef.current, slotIdx, qtd);
+                if (res.sucesso) {
+                  setInventario(res.inventario);
+                  tocarSfxUi('confirm');
+                  const atualM = missoesEventoRef.current;
+                  if (itemVendido && atualM && atualM.status === 'ativa') {
+                    const proxM = registrarVendaLojaMissao(atualM, itemVendido, qtd);
+                    if (proxM !== atualM) {
+                      missoesEventoRef.current = proxM;
+                      setMissoesEvento(proxM);
+                      if (proxM.status === 'pronta_entrega') {
+                        mostrarAvisoHud('Venda concluída para a missão! Volte ao aldeão da vila.');
+                      }
+                    }
+                  }
+                } else {
+                  tocarSfxUi('denied');
+                }
+                return { sucesso: res.sucesso, mensagem: res.mensagem };
+              }}
+              onFechar={() => setLojaVilaAberto(false)}
+            />
+          )}
+
+          {forjaAbertoId && forjas[forjaAbertoId] && !vida.morto && !dormindo && (
+            <MenuForja
+              forja={forjas[forjaAbertoId]!}
+              inventario={inventario}
+              onForjar={handleForjarItem}
+              onFechar={() => setForjaAbertoId(null)}
+            />
           )}
 
           {inventarioAberto && !vida.morto && !dormindo && (
@@ -1635,8 +2398,35 @@ export default function App() {
                 if (slot) consumirPorId(slot.itemId);
               }}
               onEquiparSlot={(slotIdx) => {
+                const slotTocha = inventarioRef.current.mochila[slotIdx];
+                if (slotTocha?.itemId === 'tocha_improvisada') {
+                  // Mão esquerda: não mexe na arma/ferramenta da mão direita
+                  const r = equiparTochaDaMochila(tochaRef.current, inventarioRef.current);
+                  if (!r.ok) {
+                    tocarSfxUi('denied');
+                    mostrarAvisoHud(r.mensagem);
+                    return;
+                  }
+                  tocarSfxUi('equip');
+                  inventarioRef.current = r.inv;
+                  setInventario(r.inv);
+                  tochaRef.current = r.estado;
+                  setTocha(r.estado);
+                  mostrarAvisoHud(r.mensagem);
+                  return;
+                }
                 tocarSfxUi('equip');
                 setInventario((prev) => equiparItemDaMochila(prev, slotIdx));
+              }}
+              tochaMaoEsquerda={tocha}
+              onAlternarTocha={() => {
+                const atual = tochaRef.current;
+                if (!atual.equipada) return;
+                const prox = alternarTochaMaoEsquerda(atual);
+                tocarSfxUi('equip');
+                tochaRef.current = prox;
+                setTocha(prox);
+                mostrarAvisoHud(prox.acesa ? 'Tocha acesa na mão esquerda.' : 'Tocha apagada (o tempo restante foi guardado).');
               }}
               onDesequipar={(slotEquip: SlotEquipamentoId) => {
                 tocarSfxUi('equip');
@@ -1647,7 +2437,31 @@ export default function App() {
                 setInventario((prev) => descartarSlotMochila(prev, slotIdx));
               }}
               onCriarItem={handleCriarItem}
-              onColocarFornoSlot={handleColocarFornoSlot}
+              onEquiparConstrucaoSlot={handleEquiparConstrucaoSlot}
+              onDesequiparConstrucao={handleDesequiparConstrucao}
+              onEquiparConsumivelSlot={(slotIdx) => {
+                const res = equiparConsumivelDaMochila(inventarioRef.current, slotIdx);
+                if (!res.ok) {
+                  tocarSfxUi('denied');
+                  return;
+                }
+                tocarSfxUi('equip');
+                inventarioRef.current = res.inv;
+                setInventario(res.inv);
+                const ci = res.slot ?? 0;
+                const idEq = res.inv.consumiveisBarra[ci];
+                const nome = idEq ? CATALOGO_ITENS[idEq].nome : 'Consumível';
+                mostrarAvisoHud(
+                  res.jaEquipado
+                    ? nome + ' já está no slot de consumível ' + (ci + 1)
+                    : nome + ' equipado no slot de consumível ' + (ci + 1) +
+                        (res.substituiu ? ' (substituiu ' + CATALOGO_ITENS[res.substituiu].nome + ')' : ''),
+                );
+              }}
+              onDesequiparConsumivel={(ci) => {
+                tocarSfxUi('equip');
+                setInventario((prev) => desequiparConsumivel(prev, ci));
+              }}
             />
           )}
 
@@ -1770,10 +2584,35 @@ export default function App() {
             tamanhoMapa={mapa?.tamanho ?? 128}
             resolverChunk={resolverChunkMinimap}
             onIrParaTile={(gx, gz) => engineRef.current?.cameraCtrl.irParaTile(gx, gz, false)}
-            onCentralizar={() => engineRef.current?.cameraCtrl.centralizarNaIlha(false)}
-            onZoom={(fator) => engineRef.current?.cameraCtrl.ajustarZoom(fator)}
-            onGirar={(delta) => engineRef.current?.cameraCtrl.girar(delta)}
             marcadores={marcadoresMinimapa}
+            onAbrirMapaExpandido={() => setMapaExpandidoAberto(true)}
+            celulasExploradas={celulasExploradas}
+            marcadoresCustom={marcadoresMapa}
+          />
+
+          <MapaExpandido
+            aberto={mapaExpandidoAberto}
+            onFechar={() => setMapaExpandidoAberto(false)}
+            rgba={mapa?.minimapRgba ?? null}
+            tamanhoMapa={mapa?.tamanho ?? 128}
+            resolverChunk={resolverChunkMinimap}
+            jogadorMundoX={posJogadorMapa.x}
+            jogadorMundoZ={posJogadorMapa.z}
+            jogadorYaw={posJogadorMapa.yaw}
+            vila={engineRef.current?.obterPosicaoVilaMundo() ?? null}
+            areaMissao={missoesEvento?.status === 'ativa' ? (missoesEvento.missao?.areaMapa ?? null) : null}
+            outraVila={missoesEvento?.outraVila ? { mundoX: missoesEvento.outraVila.mundoX, mundoZ: missoesEvento.outraVila.mundoZ, nome: missoesEvento.outraVila.nome } : null}
+            celulasExploradas={celulasExploradas}
+            marcadores={marcadoresMapa}
+            onAdicionarMarcador={(m) =>
+              setMarcadoresMapa((prev) => [
+                ...prev,
+                { ...m, id: `mk_${Date.now()}_${Math.floor(Math.random() * 9999)}` },
+              ])
+            }
+            onRemoverMarcador={(id) =>
+              setMarcadoresMapa((prev) => prev.filter((m) => m.id !== id))
+            }
           />
         </>
       )}

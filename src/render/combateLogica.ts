@@ -266,3 +266,268 @@ export function obterDropsCriatura(tipo: TipoCriatura, rng: () => number = Math.
       ];
   }
 }
+
+export interface ParametrosAtaqueArma {
+  custoEnergia: number;
+  cooldownSeg: number;
+}
+
+/**
+ * Retorna o custo de energia (stamina) e o tempo de recarga (cooldown em segundos)
+ * de acordo com o peso/tipo da arma ou ferramenta equipada.
+ */
+export const PAUSA_RECUPERACAO_ATAQUE_SEG = 0.9;
+export const REGEN_ENERGIA_PARADO_SEG = 19.5;
+export const REGEN_ENERGIA_ANDANDO_SEG = 12;
+
+export function obterParametrosAtaqueArma(itemId?: TipoItemId | null): ParametrosAtaqueArma {
+  if (!itemId) return { custoEnergia: 12, cooldownSeg: 0.42 };
+  if (itemId === 'adaga' || itemId === 'adaga_ferro' || itemId.startsWith('foice_')) {
+    return { custoEnergia: 14, cooldownSeg: 0.44 };
+  }
+  if (itemId.startsWith('espada')) {
+    return { custoEnergia: 17, cooldownSeg: 0.52 };
+  }
+  if (itemId.startsWith('lanca_')) {
+    return { custoEnergia: 19, cooldownSeg: 0.64 };
+  }
+  if (itemId.startsWith('arco_')) {
+    return { custoEnergia: 16, cooldownSeg: 0.55 };
+  }
+  if (itemId.startsWith('machado_') || itemId.startsWith('picareta_') || itemId.startsWith('martelo_')) {
+    return { custoEnergia: 20, cooldownSeg: 0.64 };
+  }
+  if (itemId === 'pa_madeira') {
+    return { custoEnergia: 15, cooldownSeg: 0.52 };
+  }
+  return { custoEnergia: 16, cooldownSeg: 0.52 };
+}
+
+/**
+ * Atualiza a barra de energia com pausa de exaustão pós-ataque.
+ * Durante a pausa (>0), a energia não regenera; após a pausa, regenera gradualmente.
+ */
+export function atualizarRegenEnergia(
+  energia: number,
+  energiaMax: number,
+  pausaRestanteSeg: number,
+  dt: number,
+  movendo: boolean,
+  travadaSobrevivencia: boolean,
+): { energia: number; pausaRestanteSeg: number } {
+  const dtLim = Math.max(0, dt);
+  if (travadaSobrevivencia) {
+    return { energia: 0, pausaRestanteSeg: Math.max(0, pausaRestanteSeg - dtLim) };
+  }
+  if (pausaRestanteSeg > 0) {
+    return {
+      energia: Math.max(0, Math.min(energiaMax, energia)),
+      pausaRestanteSeg: Math.max(0, pausaRestanteSeg - dtLim),
+    };
+  }
+  const taxa = movendo ? REGEN_ENERGIA_ANDANDO_SEG : REGEN_ENERGIA_PARADO_SEG;
+  return {
+    energia: Math.min(energiaMax, Math.max(0, energia) + taxa * dtLim),
+    pausaRestanteSeg: 0,
+  };
+}
+
+export interface EstadoTensaoArco {
+  puxando: boolean;
+  tensao: number; // 0..1
+  armaId: TipoItemId | null;
+}
+
+export const TEMPO_PUXADA_COMPLETA_ARCO_SEG = 0.85;
+
+export function criarEstadoTensaoArco(): EstadoTensaoArco {
+  return { puxando: false, tensao: 0, armaId: null };
+}
+
+export function iniciarPuxadaArco(
+  estado: EstadoTensaoArco,
+  armaId: TipoItemId | null,
+  temFlecha: boolean,
+  temEnergia: boolean,
+): EstadoTensaoArco {
+  if ((armaId !== 'arco_simples' && armaId !== 'arco_ferro') || !temFlecha || !temEnergia) {
+    return { puxando: false, tensao: 0, armaId: null };
+  }
+  if (estado.puxando && estado.armaId === armaId) return estado;
+  return { puxando: true, tensao: 0.08, armaId };
+}
+
+export function atualizarPuxadaArco(estado: EstadoTensaoArco, dt: number): EstadoTensaoArco {
+  if (!estado.puxando) return estado;
+  const prox = Math.min(1, estado.tensao + Math.max(0, dt) / TEMPO_PUXADA_COMPLETA_ARCO_SEG);
+  return { ...estado, tensao: prox };
+}
+
+export function cancelarPuxadaArco(): EstadoTensaoArco {
+  return { puxando: false, tensao: 0, armaId: null };
+}
+
+export function soltarPuxadaArco(
+  estado: EstadoTensaoArco,
+  danoBase: number,
+): {
+  disparou: boolean;
+  velocidade: number;
+  dano: number;
+  tensaoFinal: number;
+  proximo: EstadoTensaoArco;
+} {
+  if (!estado.puxando) {
+    return { disparou: false, velocidade: 0, dano: 0, tensaoFinal: 0, proximo: estado };
+  }
+  const t = Math.max(0.1, Math.min(1, estado.tensao));
+  const velocidade = 16 + t * 20;
+  const dano = Math.max(2, Math.round(danoBase * (0.4 + 0.6 * t)));
+  return {
+    disparou: true,
+    velocidade,
+    dano,
+    tensaoFinal: t,
+    proximo: { puxando: false, tensao: 0, armaId: null },
+  };
+}
+
+export function obterTamanhoBandoCriatura(
+  tipo: TipoCriatura,
+  rng: () => number = Math.random,
+): number {
+  const r = Math.max(0, Math.min(0.999999, rng()));
+  if (tipo === 'goblin' || tipo === 'goblin_neve') {
+    return 3 + Math.floor(r * 3); // 3, 4 ou 5
+  }
+  if (tipo === 'lobo') {
+    return 2 + Math.floor(r * 2); // 2 ou 3
+  }
+  return 1;
+}
+
+export interface ResultadoColisaoArmaMonstro {
+  emJanelaAtiva: boolean;
+  acertou: boolean;
+  pontoArma: Ponto3D;
+}
+
+/**
+ * Calcula a posição mundial do ponto de colisão da arma/garra de um monstro durante
+ * sua animação de ataque (progresso 0..1) e verifica se esse ponto colide com o corpo
+ * do jogador durante a janela ativa do golpe (0.36..0.64).
+ */
+export function avaliarColisaoArmaMonstro(params: {
+  monstroX: number;
+  monstroY: number;
+  monstroZ: number;
+  monstroYaw: number;
+  escala: number;
+  alcanceArma: number;
+  progressoAnim: number;
+  jogadorX: number;
+  jogadorY: number;
+  jogadorZ: number;
+  raioCorpoJogador?: number;
+  /** Golpe diagonal (ex.: Troll / Monstro das Neves): varre do alto à direita até embaixo à esquerda. */
+  golpeDiagonal?: boolean;
+}): ResultadoColisaoArmaMonstro {
+  const {
+    monstroX,
+    monstroY,
+    monstroZ,
+    monstroYaw,
+    escala,
+    alcanceArma,
+    progressoAnim,
+    jogadorX,
+    jogadorY,
+    jogadorZ,
+    raioCorpoJogador = 0.42,
+    golpeDiagonal = false,
+  } = params;
+
+  // Direção frontal do monstro (Three.js: yaw=0 aponta para +Z)
+  const fx = Math.sin(monstroYaw);
+  const fz = Math.cos(monstroYaw);
+  // Eixo lateral direito para varredura do golpe
+  const rx = Math.cos(monstroYaw);
+  const rz = -Math.sin(monstroYaw);
+
+  const emJanelaAtiva = progressoAnim >= 0.36 && progressoAnim <= 0.64;
+  // Durante a janela ativa, a arma varre à frente do monstro
+  const tVarredura = Math.max(0, Math.min(1, (progressoAnim - 0.36) / 0.28));
+  const escBase = Math.max(0.7, escala);
+  // Diagonal: começa à direita (+lateral) no alto e termina à esquerda (-lateral) embaixo
+  const arcoLateral = golpeDiagonal
+    ? (0.5 - tVarredura) * 1.9 * escBase
+    : Math.sin((tVarredura - 0.5) * Math.PI) * (0.45 * escBase);
+  const deslocVertical = golpeDiagonal ? (0.5 - tVarredura) * 1.5 * escBase : 0;
+  const avanco = Math.max(0.85, alcanceArma * 0.68) * (0.75 + 0.25 * Math.sin(tVarredura * Math.PI));
+
+  const pontoArma: Ponto3D = {
+    x: monstroX + fx * avanco + rx * arcoLateral,
+    y: monstroY + 0.85 * Math.max(0.75, escala) + deslocVertical,
+    z: monstroZ + fz * avanco + rz * arcoLateral,
+  };
+
+  if (!emJanelaAtiva) {
+    return { emJanelaAtiva: false, acertou: false, pontoArma };
+  }
+
+  const dx = jogadorX - pontoArma.x;
+  const dz = jogadorZ - pontoArma.z;
+  const distHoriz = Math.hypot(dx, dz);
+  const distVert = Math.abs((jogadorY - 0.5) - pontoArma.y);
+  const raioArma = Math.max(0.58, 0.48 * escala);
+  const acertou = distHoriz <= raioArma + raioCorpoJogador && distVert <= Math.max(1.5, 1.15 * escala);
+
+  return { emJanelaAtiva: true, acertou, pontoArma };
+}
+
+/**
+ * Combate com inimigo por perto: enquanto houver monstro hostil vivo perto do jogador,
+ * o clique/ação de ataque NÃO coleta itens do chão nem colhe recursos — ele ataca.
+ */
+export const RAIO_COMBATE_INIMIGO_PROXIMO = 8;
+/** Inimigo que está perseguindo o jogador conta como "em combate" até um pouco mais longe. */
+export const RAIO_COMBATE_INIMIGO_PERSEGUINDO = 12;
+
+export interface InimigoCombateInfo {
+  x: number;
+  z: number;
+  vivo: boolean;
+  hostil: boolean;
+  perseguindo?: boolean;
+}
+
+export function estaEmCombateComInimigoProximo(
+  jogadorX: number,
+  jogadorZ: number,
+  inimigos: ReadonlyArray<InimigoCombateInfo>,
+  raio: number = RAIO_COMBATE_INIMIGO_PROXIMO,
+  raioPerseguindo: number = RAIO_COMBATE_INIMIGO_PERSEGUINDO,
+): boolean {
+  for (let i = 0; i < inimigos.length; i++) {
+    const e = inimigos[i];
+    if (!e.vivo || !e.hostil) continue;
+    const d = Math.hypot(e.x - jogadorX, e.z - jogadorZ);
+    if (d <= raio) return true;
+    if (e.perseguindo && d <= raioPerseguindo) return true;
+  }
+  return false;
+}
+
+export type AcaoCliquePrincipal = 'coletar' | 'atacar';
+
+/**
+ * Decide o que o clique principal faz quando há algo coletável na mira:
+ * em combate com inimigo próximo, sempre ataca; fora de combate, coleta normalmente.
+ */
+export function decidirAcaoCliquePrincipal(
+  temColetavelNaMira: boolean,
+  emCombateComInimigoProximo: boolean,
+): AcaoCliquePrincipal {
+  if (temColetavelNaMira && !emCombateComInimigoProximo) return 'coletar';
+  return 'atacar';
+}

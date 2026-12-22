@@ -1015,9 +1015,12 @@ function tick(t){
     rx('shoulderL',-.3+s*.45);rx('shoulderR',-.3-s*.45);
   }else if(mode=='atk'){
     const p=(t%1.8)/1.8;
+    // Golpe DIAGONAL com os dois braços: do alto à direita até embaixo à esquerda
     const arm=key(p,[[0,-.3],[.4,-2.7],[.52,-.9],[.74,-.9],[1,-.3]]);
-    for(const k of['L','R']){rx('shoulder'+k,arm);rx('elbow'+k,key(p,[[0,-.35],[.4,-.6],[.52,-.1],[.74,-.1],[1,-.35]]))}
+    const lat=key(p,[[0,0],[.4,-.95],[.52,.8],[.74,.8],[1,0]]);
+    for(const k of['L','R']){rx('shoulder'+k,arm);rx('elbow'+k,key(p,[[0,-.35],[.4,-.6],[.52,-.1],[.74,-.1],[1,-.35]]));B['shoulder'+k].rotation.z=lat}
     spine.rotation.x=key(p,[[0,.18],[.4,-.2],[.52,.55],[.74,.55],[1,.18]]);
+    spine.rotation.y=key(p,[[0,0],[.4,-.4],[.52,.5],[.74,.5],[1,0]]);
     jaw.rotation.x=key(p,[[0,.12],[.4,.65],[.65,.5],[1,.12]]);
     hips.position.y=key(p,[[0,.6],[.4,.61],[.52,.53],[.74,.53],[1,.6]]);
     const c=Math.acos(Math.min(1,(hips.position.y-.11)/.49));
@@ -1136,10 +1139,15 @@ function tick(t){
     rx('shinL',Math.max(0,Math.cos(a))*.7);rx('shinR',Math.max(0,-Math.cos(a))*.7);
     rx('shoulderL',-.3+s*.45);rx('shoulderR',-.3-s*.15);
   }else if(mode=='atk'){
+    // Golpe DIAGONAL: o porrete sobe para o alto à direita e desce varrendo até embaixo à esquerda
     const p=(t%2)/2,k=(a,c,d)=>key(p,[[0,a],[.4,c],[.52,d],[.74,d],[1,a]]);
     rx('shoulderR',k(-.3,-2.7,-.7));rx('elbowR',k(-.6,-.7,-.1));
+    B.shoulderR.rotation.z=k(-.18,-1.05,.85);
+    B.shoulderR.rotation.y=k(0,-.35,.4);
     rx('shoulderL',k(-.3,-1.2,.3));
     rx('spine',k(.2,-.2,.5));rx('chest',k(.26,0,.25));
+    B.spine.rotation.y=k(0,-.35,.4);B.chest.rotation.y=k(0,-.45,.5);
+    B.hips.rotation.y=k(0,-.2,.22);
     rx('jaw',k(.08,.6,.45));
     hips.position.y=k(.62,.63,.54);
     const c=Math.acos(Math.min(1,(hips.position.y-.12)/.5));

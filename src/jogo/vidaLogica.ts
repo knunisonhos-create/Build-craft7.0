@@ -3,8 +3,9 @@
  * - 4 corações vermelhos em pixel 10×10 (cada coração = 10 pontos/colunas de vida).
  * - Dano < 10: remove pixels da direita para a esquerda no coração ativo (mais à direita vivo).
  * - Se um coração chegar a 0: explode permanentemente e não regenera mais.
- * - Dano > 10 em um único golpe: explode imediatamente o coração vivo mais à esquerda.
- * - Regeneração automática: corações vivos danificados (1..9) recuperam +1 pixel por segundo.
+ * - Dano > 10 em um único golpe: explode imediatamente o coração vivo mais à direita.
+ * - Regeneração automática (lenta): corações vivos danificados (1..9) recuperam +1 pixel a cada
+ *   INTERVALO_REGEN_VIDA_SEG segundos, e só depois de ATRASO_REGEN_VIDA_APOS_DANO_SEG segundos sem levar dano.
  * - Perder os 4 corações mata o jogador.
  */
 
@@ -25,7 +26,16 @@ export interface EstadoVida {
   seqDano: number;
   ultimoDanoValor: number;
   ultimoDanoFonte: string;
+  /** Segundos desde o último dano recebido (conta o atraso antes de voltar a regenerar). */
+  segundosSemDano: number;
+  /** Segundos acumulados rumo ao próximo pixel de regeneração. */
+  acumuloRegenSeg: number;
 }
+
+/** Regeneração passiva: +1 pixel por coração vivo danificado a cada 4 s (antes era +1 pixel por segundo). */
+export const INTERVALO_REGEN_VIDA_SEG = 4;
+/** Depois de levar dano, a regeneração passiva fica pausada por 6 s. */
+export const ATRASO_REGEN_VIDA_APOS_DANO_SEG = 6;
 
 export function criarEstadoVidaInicial(): EstadoVida {
   return {
@@ -37,6 +47,8 @@ export function criarEstadoVidaInicial(): EstadoVida {
     seqDano: 0,
     ultimoDanoValor: 0,
     ultimoDanoFonte: '',
+    segundosSemDano: ATRASO_REGEN_VIDA_APOS_DANO_SEG,
+    acumuloRegenSeg: 0,
   };
 }
 
@@ -71,8 +83,8 @@ export function aplicarDanoVida(estado: EstadoVida, dano: number, fonte = ''): E
   const novasExplosoes: EventoExplosaoCoracao[] = [];
 
   if (valor > VIDA_POR_CORACAO) {
-    // Golpe > 10 explode imediatamente o coração vivo mais à esquerda
-    for (let i = 0; i < TOTAL_CORACOES; i++) {
+    // Golpe > 10 explode imediatamente o coração vivo mais à direita
+    for (let i = TOTAL_CORACOES - 1; i >= 0; i--) {
       if (!explodido[i]) {
         coracoes[i] = 0;
         explodido[i] = true;
@@ -110,29 +122,58 @@ export function aplicarDanoVida(estado: EstadoVida, dano: number, fonte = ''): E
     seqDano: estado.seqDano + 1,
     ultimoDanoValor: valor,
     ultimoDanoFonte: fonte,
+    // Levar dano reinicia o atraso e o progresso da regeneração
+    segundosSemDano: 0,
+    acumuloRegenSeg: 0,
   };
 }
 
 /**
- * Regenera automaticamente +1 pixel por segundo em corações vivos danificados (1..9).
- * Corações explodidos nunca regeneram.
+ * Passo de 1 segundo da regeneração automática (lenta):
+ * - Espera ATRASO_REGEN_VIDA_APOS_DANO_SEG segundos após o último dano.
+ * - Depois disso, corações vivos danificados (1..9) recuperam +1 pixel a cada INTERVALO_REGEN_VIDA_SEG s.
+ * - Corações explodidos nunca regeneram.
  */
 export function regenerarVidaSegundo(estado: EstadoVida): EstadoVida {
   if (estado.morto) return estado;
 
-  let mudou = false;
+  const semDanoAntes = estado.segundosSemDano ?? ATRASO_REGEN_VIDA_APOS_DANO_SEG;
+  const segundosSemDano = Math.min(ATRASO_REGEN_VIDA_APOS_DANO_SEG, semDanoAntes + 1);
+
+  let precisaRegen = false;
+  for (let i = 0; i < TOTAL_CORACOES; i++) {
+    if (!estado.explodido[i] && estado.coracoes[i] > 0 && estado.coracoes[i] < VIDA_POR_CORACAO) {
+      precisaRegen = true;
+      break;
+    }
+  }
+
+  if (!precisaRegen) {
+    if (segundosSemDano === semDanoAntes && (estado.acumuloRegenSeg ?? 0) === 0) return estado;
+    return { ...estado, segundosSemDano, acumuloRegenSeg: 0 };
+  }
+
+  if (segundosSemDano < ATRASO_REGEN_VIDA_APOS_DANO_SEG) {
+    return { ...estado, segundosSemDano, acumuloRegenSeg: 0 };
+  }
+
+  const acumulo = (estado.acumuloRegenSeg ?? 0) + 1;
+  if (acumulo < INTERVALO_REGEN_VIDA_SEG) {
+    return { ...estado, segundosSemDano, acumuloRegenSeg: acumulo };
+  }
+
   const coracoes: [number, number, number, number] = [...estado.coracoes];
   for (let i = 0; i < TOTAL_CORACOES; i++) {
     if (!estado.explodido[i] && coracoes[i] > 0 && coracoes[i] < VIDA_POR_CORACAO) {
       coracoes[i] = Math.min(VIDA_POR_CORACAO, coracoes[i] + 1);
-      mudou = true;
     }
   }
 
-  if (!mudou) return estado;
   return {
     ...estado,
     coracoes,
+    segundosSemDano,
+    acumuloRegenSeg: 0,
     explosoes: [],
   };
 }
@@ -183,3 +224,42 @@ export function restaurarUmCoracao(estado: EstadoVida): EstadoVida {
   return estado;
 }
 
+
+/** Altura mínima de queda (em tiles verticais) em que o jogador perde toda a energia (2 blocos = 8 tiles). */
+export const ALTURA_QUEDA_ENERGIA_TILES = 8;
+
+/** Altura mínima de queda (em tiles verticais) a partir da qual o jogador sofre dano de vida (3 blocos = 12 tiles). */
+export const ALTURA_QUEDA_DANO_TILES = 12;
+
+/** Alias legado mantido para compatibilidade. */
+export const ALTURA_QUEDA_SEGURA_BLOCOS = ALTURA_QUEDA_DANO_TILES;
+
+export interface ResultadoImpactoQueda {
+  danoVida: number;
+  zeraEnergia: boolean;
+}
+
+/**
+ * Avalia o impacto de uma queda em tiles verticais (1 tile = ALTURA_LAJE = 0.25 u; 4 tiles = 1 bloco):
+ * - Na água: 0 dano, 0 perda de energia.
+ * - < 8 tiles (< 2 blocos): 0 dano, 0 perda de energia.
+ * - 8 a < 12 tiles (2 a < 3 blocos): 0 dano de vida, mas zera toda a energia.
+ * - >= 12 tiles (>= 3 blocos): dano progressivo de vida (~4,5 por tile a partir do 12º) + zera toda a energia.
+ */
+export function avaliarImpactoQueda(alturaQuedaTiles: number, naAgua: boolean): ResultadoImpactoQueda {
+  if (naAgua || !Number.isFinite(alturaQuedaTiles) || alturaQuedaTiles < ALTURA_QUEDA_ENERGIA_TILES) {
+    return { danoVida: 0, zeraEnergia: false };
+  }
+  if (alturaQuedaTiles < ALTURA_QUEDA_DANO_TILES) {
+    return { danoVida: 0, zeraEnergia: true };
+  }
+  const danoVida = Math.max(1, Math.round((alturaQuedaTiles - (ALTURA_QUEDA_DANO_TILES - 1)) * 4.5));
+  return { danoVida, zeraEnergia: true };
+}
+
+/**
+ * Retorna apenas o dano de vida da queda (0 abaixo de 12 tiles ou na água).
+ */
+export function calcularDanoQueda(alturaQuedaTiles: number, naAgua: boolean): number {
+  return avaliarImpactoQueda(alturaQuedaTiles, naAgua).danoVida;
+}

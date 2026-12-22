@@ -74,8 +74,14 @@ interface DropChaoItem {
 const PROPS_ROCHA = new Set<TipoProp>([
   'pedra',
   'pedra_grande',
+  'rocha_grande',
   'mesa_rocha',
   'veio_minerio',
+  'veio_carvao',
+  'veio_cobre',
+  'veio_ferro',
+  'veio_prata',
+  'veio_ouro',
   'cristal',
 ]);
 
@@ -408,11 +414,17 @@ export class RecursosChao {
     this.itensPorChunk.delete(chave);
   }
 
-  carregarMapa(mapa: ResultadoGeracaoWorker, lotesCena: LotePropInstancias[]): void {
+  carregarMapa(
+    mapa: ResultadoGeracaoWorker,
+    lotesCena: LotePropInstancias[],
+    chunksIgnorados?: ReadonlySet<string>,
+  ): void {
     this.limpar();
 
     const tam = mapa.tamanho;
     const metade = tam * 0.5;
+    const origX = mapa.origemX ?? 0;
+    const origZ = mapa.origemZ ?? 0;
     const seedNum = hashSeed(mapa.parametros.seed) ^ 0x73b91a45;
     const dadosRelevo = extrairDadosRelevoMapa(mapa);
     const geoP = criarGeometriaTopTileVazia();
@@ -449,7 +461,12 @@ export class RecursosChao {
     const coresGraveto = ['#7c502b', '#8d5d35', '#6b4322', '#996a41', '#734b2b'];
 
     for (let tz = 0; tz < tam; tz++) {
+      const czGlobal = Math.floor((origZ + tz) / TAMANHO_CHUNK);
       for (let tx = 0; tx < tam; tx++) {
+        if (chunksIgnorados && chunksIgnorados.size > 0) {
+          const cxGlobal = Math.floor((origX + tx) / TAMANHO_CHUNK);
+          if (chunksIgnorados.has(`${cxGlobal},${czGlobal}`)) continue;
+        }
         const idx = tz * tam + tx;
         if (mapa.tipoAgua[idx] !== AGUA_NENHUMA) continue;
         if (ocupadoProp[idx] === 1) continue;
@@ -472,7 +489,7 @@ export class RecursosChao {
           Math.max(geoP.yNW, geoP.ySW, geoP.ySE, geoP.yNE) -
           Math.min(geoP.yNW, geoP.ySW, geoP.ySE, geoP.yNE);
         // Bloqueia pedras e gravetos em tiles inclinados (ex.: rampas de 45° / >= 2 lajes) para nunca flutuarem
-        if (span > ALTURA_LAJE + 0.03) continue;
+        if (span > ALTURA_LAJE * 0.85) continue;
 
         const bIdx = mapa.bioma[idx];
         const pedreg = mapa.pedregosidade[idx];
@@ -495,7 +512,7 @@ export class RecursosChao {
         if (chancePedra > 0 && hp < chancePedra) {
           const lx = 0.2 + hash2D(tx + 17, tz + 5, seedNum ^ 0x11aa22bb) * 0.6;
           const lz = 0.2 + hash2D(tx + 9, tz + 23, seedNum ^ 0x33cc44dd) * 0.6;
-          const y = Math.max(ALTURA_AGUA_MAR, avaliarAlturaNaSuperficie(geoP, lx, lz)) + 0.008;
+          const y = Math.max(ALTURA_AGUA_MAR, avaliarAlturaNaSuperficie(geoP, lx, lz)) - (0.03 + span * 0.28);
           const esc = 0.85 + hash2D(tx * 3, tz * 5, seedNum ^ 0x55ee66ff) * 0.45;
           const rot = hash2D(tx + 31, tz + 41, seedNum ^ 0x77118822) * Math.PI * 2;
           const corIdx = Math.floor(hash2D(tx * 7, tz * 19, seedNum ^ 0x99330044) * coresPedra.length);
@@ -527,7 +544,7 @@ export class RecursosChao {
         if (chanceGraveto > 0 && hg < chanceGraveto) {
           const lx = 0.2 + hash2D(tx + 23, tz + 13, seedNum ^ 0xbb67ae85) * 0.6;
           const lz = 0.2 + hash2D(tx + 19, tz + 37, seedNum ^ 0x3c6ef372) * 0.6;
-          const y = Math.max(ALTURA_AGUA_MAR, avaliarAlturaNaSuperficie(geoP, lx, lz)) + 0.015;
+          const y = Math.max(ALTURA_AGUA_MAR, avaliarAlturaNaSuperficie(geoP, lx, lz)) - (0.025 + span * 0.26);
           const esc = 0.88 + hash2D(tx * 5, tz * 11, seedNum ^ 0xa54ff53a) * 0.4;
           const rot = hash2D(tx + 43, tz + 47, seedNum ^ 0x510e527f) * Math.PI * 2;
           const corIdx = Math.floor(hash2D(tx * 13, tz * 3, seedNum ^ 0x9b05688c) * coresGraveto.length);
@@ -675,7 +692,7 @@ export class RecursosChao {
         const span =
           Math.max(geoP.yNW, geoP.ySW, geoP.ySE, geoP.yNE) -
           Math.min(geoP.yNW, geoP.ySW, geoP.ySE, geoP.yNE);
-        if (span > ALTURA_LAJE + 0.03) continue;
+        if (span > ALTURA_LAJE * 0.85) continue;
 
         const bIdx = bioma[idx];
         const pedreg = dados.pedregosidade[idx];
@@ -699,7 +716,7 @@ export class RecursosChao {
           if (!this.coletadosChunk.has(key)) {
             const ox = 0.2 + hash2D(gx + 17, gz + 5, seedRec ^ 0x11aa22bb) * 0.6;
             const oz = 0.2 + hash2D(gx + 9, gz + 23, seedRec ^ 0x33cc44dd) * 0.6;
-            const y = Math.max(ALTURA_AGUA_MAR, avaliarAlturaNaSuperficie(geoP, ox, oz)) + 0.008;
+            const y = Math.max(ALTURA_AGUA_MAR, avaliarAlturaNaSuperficie(geoP, ox, oz)) - (0.03 + span * 0.28);
             const esc = 0.85 + hash2D(gx * 3, gz * 5, seedRec ^ 0x55ee66ff) * 0.45;
             const rot = hash2D(gx + 31, gz + 41, seedRec ^ 0x77118822) * Math.PI * 2;
             const corIdx = Math.floor(hash2D(gx * 7, gz * 19, seedRec ^ 0x99330044) * coresPedra.length);
@@ -734,7 +751,7 @@ export class RecursosChao {
           if (!this.coletadosChunk.has(key)) {
             const ox = 0.2 + hash2D(gx + 23, gz + 13, seedRec ^ 0xbb67ae85) * 0.6;
             const oz = 0.2 + hash2D(gx + 19, gz + 37, seedRec ^ 0x3c6ef372) * 0.6;
-            const y = Math.max(ALTURA_AGUA_MAR, avaliarAlturaNaSuperficie(geoP, ox, oz)) + 0.015;
+            const y = Math.max(ALTURA_AGUA_MAR, avaliarAlturaNaSuperficie(geoP, ox, oz)) - (0.025 + span * 0.26);
             const esc = 0.88 + hash2D(gx * 5, gz * 11, seedRec ^ 0xa54ff53a) * 0.4;
             const rot = hash2D(gx + 43, gz + 47, seedRec ^ 0x510e527f) * Math.PI * 2;
             const corIdx = Math.floor(hash2D(gx * 13, gz * 3, seedRec ^ 0x9b05688c) * coresGraveto.length);
@@ -879,5 +896,19 @@ export class RecursosChao {
     this.geoDrops.clear();
     for (const m of this.matDrops.values()) m.dispose();
     this.matDrops.clear();
+  }
+
+  /** Exporta chaves dos galhos/pedregulhos do chão já coletados (nunca reaparecem). */
+  exportarColetados(): string[] {
+    return Array.from(this.coletadosChunk);
+  }
+
+  /** Restaura chaves dos galhos/pedregulhos já coletados ao carregar save. */
+  importarColetados(chaves?: string[]): void {
+    this.coletadosChunk.clear();
+    if (!Array.isArray(chaves)) return;
+    for (const c of chaves) {
+      this.coletadosChunk.add(c);
+    }
   }
 }
