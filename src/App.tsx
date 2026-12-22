@@ -102,6 +102,22 @@ import {
   type MarcadorMapa,
 } from './jogo/sobrevivenciaLogica';
 import { MapaExpandido } from './ui/MapaExpandido';
+import { DialogoMissaoEvento } from './ui/DialogoMissaoEvento';
+import {
+  aceitarMissaoEvento,
+  avancarTempoMissoesEvento,
+  criarEstadoMissoesInicial,
+  deveMostrarExclamacaoNpc,
+  formatarResumoHudMissao,
+  registrarAbateCriaturaMissao,
+  registrarColetaItemPerdidoMissao,
+  registrarEntregaMensagemOutraVilaMissao,
+  registrarEstacaoConstruidaMissao,
+  registrarVendaLojaMissao,
+  resgatarRecompensaMissaoEvento,
+  sanitizarEstadoMissoesEvento,
+  type EstadoMissoesEvento,
+} from './jogo/missoesEventoLogica';
 import { Minimapa, type HandleMinimapa, type MarcadoresMinimapa } from './ui/Minimapa';
 import {
   BIOMAS_SELECIONAVEIS,
@@ -144,6 +160,7 @@ interface SaveLimpo {
   sono?: number;
   celulasExploradas?: string[];
   marcadoresMapa?: MarcadorMapa[];
+  missoesEvento?: EstadoMissoesEvento | null;
 }
 
 function sortearSeed(prefixo?: string): string {
@@ -187,6 +204,7 @@ function carregarSaveLimpo(): SaveLimpo | null {
       sono: typeof data.sono === 'number' ? data.sono : 100,
       celulasExploradas: Array.isArray(data.celulasExploradas) ? data.celulasExploradas : [],
       marcadoresMapa: Array.isArray(data.marcadoresMapa) ? data.marcadoresMapa : [],
+      missoesEvento: sanitizarEstadoMissoesEvento(data.missoesEvento),
     };
   } catch {
     return null;
@@ -237,6 +255,8 @@ export default function App() {
   const [bau, setBau] = useState<Array<SlotInventario | null>>(() => criarBauTesteInicial());
   const [bauAberto, setBauAberto] = useState(false);
   const [lojaVilaAberto, setLojaVilaAberto] = useState(false);
+  const [dialogoMissaoAberto, setDialogoMissaoAberto] = useState(false);
+  const [missoesEvento, setMissoesEvento] = useState<EstadoMissoesEvento | null>(null);
   const [inventarioAberto, setInventarioAberto] = useState(false);
   const [buffSopaRoxa, setBuffSopaRoxa] = useState<EstadoBuffSopaRoxa>(BUFF_SOPA_ROXA_INATIVO);
   const buffSopaAtivo = buffSopaRoxaAtivo(buffSopaRoxa);
@@ -345,6 +365,8 @@ export default function App() {
   const bauRef = useRef(bau);
   const bauAbertoRef = useRef(bauAberto);
   const lojaVilaAbertoRef = useRef(lojaVilaAberto);
+  const dialogoMissaoAbertoRef = useRef(dialogoMissaoAberto);
+  const missoesEventoRef = useRef<EstadoMissoesEvento | null>(missoesEvento);
   const inventarioAbertoRef = useRef(inventarioAberto);
   const fornosRef = useRef(fornos);
   const fornoAbertoIdRef = useRef(fornoAbertoId);
@@ -389,6 +411,20 @@ export default function App() {
   useEffect(() => { bauRef.current = bau; }, [bau]);
   useEffect(() => { bauAbertoRef.current = bauAberto; }, [bauAberto]);
   useEffect(() => { lojaVilaAbertoRef.current = lojaVilaAberto; }, [lojaVilaAberto]);
+  useEffect(() => { dialogoMissaoAbertoRef.current = dialogoMissaoAberto; }, [dialogoMissaoAberto]);
+  useEffect(() => { missoesEventoRef.current = missoesEvento; }, [missoesEvento]);
+
+  // Sincroniza '!' amarelo do NPC, área laranja no mapa, item perdido e segunda vila com a engine 3D
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine || !missoesEvento) return;
+    engine.definirExclamacaoMissao(deveMostrarExclamacaoNpc(missoesEvento, inventario));
+    engine.sincronizarAlvoMissaoEvento(
+      missoesEvento.missao,
+      missoesEvento.status,
+      missoesEvento.outraVila,
+    );
+  }, [missoesEvento, inventario]);
   useEffect(() => { inventarioAbertoRef.current = inventarioAberto; }, [inventarioAberto]);
   useEffect(() => { fornosRef.current = fornos; }, [fornos]);
   useEffect(() => { fornoAbertoIdRef.current = fornoAbertoId; }, [fornoAbertoId]);
@@ -526,6 +562,27 @@ export default function App() {
                 if (prox.fome === prev.fome && prox.sono === prev.sono) return prev;
                 return { ...prev, fome: prox.fome, sono: prox.sono };
               });
+              const atualM = missoesEventoRef.current;
+              const mAtual = mapaRef.current;
+              const vPos = engineRef.current?.obterPosicaoVilaMundo();
+              if (atualM && mAtual && vPos) {
+                const av = avancarTempoMissoesEvento(
+                  atualM,
+                  horaAnterior,
+                  deltaHoras,
+                  mAtual.parametros.seed,
+                  vPos.mundoX,
+                  vPos.mundoZ,
+                  mAtual.parametros,
+                );
+                if (av.estado !== atualM) {
+                  missoesEventoRef.current = av.estado;
+                  setMissoesEvento(av.estado);
+                  if (av.novoDia && av.estado.status === 'disponivel' && av.estado.missao) {
+                    mostrarAvisoHud('Dia ' + av.estado.diaAtual + ': nova Missão de Evento disponível na vila!');
+                  }
+                }
+              }
             }
           }
           sistemaTrilha.atualizarContexto({
@@ -603,6 +660,51 @@ export default function App() {
           }
           tocarSfxUi('menu_open');
           setLojaVilaAberto(true);
+        },
+        onInteragirNpcMissaoEvento: () => {
+          if (
+            dormindoRef.current ||
+            inventarioAbertoRef.current ||
+            bauAbertoRef.current ||
+            lojaVilaAbertoRef.current ||
+            fornoAbertoIdRef.current !== null ||
+            forjaAbertoIdRef.current !== null ||
+            modalDormirRef.current ||
+            vidaMortaRef.current
+          ) {
+            return;
+          }
+          if (ehNoiteVila(horaRef.current)) {
+            mostrarAvisoHud('O aldeão está descansando — volte falar com ele de dia!');
+            tocarSfxUi('denied');
+            return;
+          }
+          tocarSfxUi('menu_open');
+          setDialogoMissaoAberto(true);
+        },
+        onInteragirNpcOutraVila: () => {
+          const atualM = missoesEventoRef.current;
+          if (atualM && atualM.status === 'ativa' && atualM.missao?.tipo === 'mensagem_outra_vila') {
+            const prox = registrarEntregaMensagemOutraVilaMissao(atualM);
+            missoesEventoRef.current = prox;
+            setMissoesEvento(prox);
+            tocarSfxUi('confirm');
+            mostrarAvisoHud('Mensagem entregue! Volte ao aldeão da sua vila para receber as moedas.');
+          } else {
+            tocarSfxUi('menu_open');
+            mostrarAvisoHud('Aldeão da vila vizinha: “Seja bem-vindo à nossa vila!”');
+          }
+        },
+        onColetarItemPerdidoMissao: () => {
+          const atualM = missoesEventoRef.current;
+          if (atualM && atualM.status === 'ativa' && atualM.missao?.tipo === 'item_perdido') {
+            const nomeItem = atualM.missao.nomeItemPerdido ?? 'Item Perdido';
+            const prox = registrarColetaItemPerdidoMissao(atualM);
+            missoesEventoRef.current = prox;
+            setMissoesEvento(prox);
+            tocarSfxUi('confirm');
+            mostrarAvisoHud(nomeItem + ' recuperado! Volte ao aldeão da vila para devolver.');
+          }
         },
         onInteragirBau: () => {
           if (
@@ -797,10 +899,28 @@ export default function App() {
         },
         onAcertoCriatura: (resultados) => {
           if (resultados.length === 0) return;
-          const abate = resultados.find((r) => r.morreu);
+          const abates = resultados.filter((r) => r.morreu);
+          const abate = abates[0];
           if (abate) {
             tocarSfxUi('drop');
             mostrarAvisoHud(`${abate.nome} derrotado!`);
+            const atualM = missoesEventoRef.current;
+            const eng = engineRef.current;
+            if (atualM && eng && atualM.status === 'ativa') {
+              let proxM = atualM;
+              for (let k = 0; k < abates.length; k++) {
+                const ab = abates[k];
+                const posM = eng.cenaParaMundo(ab.x, ab.z);
+                proxM = registrarAbateCriaturaMissao(proxM, ab.tipo, posM.mundoX, posM.mundoZ);
+              }
+              if (proxM !== atualM) {
+                missoesEventoRef.current = proxM;
+                setMissoesEvento(proxM);
+                if (proxM.status === 'pronta_entrega') {
+                  mostrarAvisoHud('Missão concluída! Volte ao aldeão da vila para receber suas moedas.');
+                }
+              }
+            }
           } else {
             const primeiro = resultados[0];
             tocarSfxUi('pebble');
@@ -1026,6 +1146,15 @@ export default function App() {
         setTela('jogando');
         engine.definirModoJogo(true);
         engine.sincronizarPosicaoPrimeiraPessoa(s.posX, s.posZ);
+        {
+          const vPos = engine.obterPosicaoVilaMundo() ?? { mundoX: s.posX, mundoZ: s.posZ };
+          const estM =
+            s.missoesEvento ??
+            criarEstadoMissoesInicial(res.parametros.seed, vPos.mundoX, vPos.mundoZ, res.parametros);
+          missoesEventoRef.current = estM;
+          setMissoesEvento(estM);
+          setDialogoMissaoAberto(false);
+        }
         engine.cameraCtrl.irParaTile(s.posX, s.posZ, true, 1.3);
         window.requestAnimationFrame(() => engine.solicitarPointerLock());
       } else if (pendente.tipo === 'novo') {
@@ -1068,6 +1197,18 @@ export default function App() {
         setTela('jogando');
         engine.definirModoJogo(true);
         engine.sincronizarPosicaoPrimeiraPessoa(mundo.spawn.x, mundo.spawn.y);
+        {
+          const vPos = engine.obterPosicaoVilaMundo() ?? { mundoX: mundo.spawn.x, mundoZ: mundo.spawn.y };
+          const estM = criarEstadoMissoesInicial(
+            res.parametros.seed,
+            vPos.mundoX,
+            vPos.mundoZ,
+            res.parametros,
+          );
+          missoesEventoRef.current = estM;
+          setMissoesEvento(estM);
+          setDialogoMissaoAberto(false);
+        }
         engine.cameraCtrl.irParaTile(mundo.spawn.x, mundo.spawn.y, true, 1.3);
         window.requestAnimationFrame(() => engine.solicitarPointerLock());
 
@@ -1236,6 +1377,7 @@ export default function App() {
       inventarioAberto ||
       bauAberto ||
       lojaVilaAberto ||
+      dialogoMissaoAberto ||
       fornoAbertoId !== null ||
       forjaAbertoId !== null ||
       modalDormirAberto ||
@@ -1250,6 +1392,7 @@ export default function App() {
     inventarioAberto,
     bauAberto,
     lojaVilaAberto,
+    dialogoMissaoAberto,
     fornoAbertoId,
     forjaAbertoId,
     modalDormirAberto,
@@ -1384,6 +1527,28 @@ export default function App() {
     });
     setInventarioAberto(false);
     mostrarAvisoHud(`${CATALOGO_ITENS[tipo].nome} posicionada!`);
+    {
+      const atualM = missoesEventoRef.current;
+      const vPos = engine.obterPosicaoVilaMundo();
+      if (atualM && vPos && atualM.status === 'ativa') {
+        const posMundo = engine.cenaParaMundo(pos.x, pos.z);
+        const proxM = registrarEstacaoConstruidaMissao(
+          atualM,
+          tipo,
+          posMundo.mundoX,
+          posMundo.mundoZ,
+          vPos.mundoX,
+          vPos.mundoZ,
+        );
+        if (proxM !== atualM) {
+          missoesEventoRef.current = proxM;
+          setMissoesEvento(proxM);
+          if (proxM.status === 'pronta_entrega') {
+            mostrarAvisoHud('Estação construída para a vila! Volte ao aldeão para receber suas moedas.');
+          }
+        }
+      }
+    }
   }, [mostrarAvisoHud]);
 
   const handleForjarItem = useCallback((receita: ReceitaForja): { ok: boolean; erro?: string } => {
@@ -1431,6 +1596,28 @@ export default function App() {
     setFornos(proximoFornos);
     setInventarioAberto(false);
     mostrarAvisoHud('Forno de tijolos simples posicionado');
+    {
+      const atualM = missoesEventoRef.current;
+      const vPos = engine.obterPosicaoVilaMundo();
+      if (atualM && vPos && atualM.status === 'ativa') {
+        const jPos = engine.obterPosicaoJogadorMundo();
+        const proxM = registrarEstacaoConstruidaMissao(
+          atualM,
+          'forno_tijolos',
+          jPos.mundoX,
+          jPos.mundoZ,
+          vPos.mundoX,
+          vPos.mundoZ,
+        );
+        if (proxM !== atualM) {
+          missoesEventoRef.current = proxM;
+          setMissoesEvento(proxM);
+          if (proxM.status === 'pronta_entrega') {
+            mostrarAvisoHud('Forno construído para a vila! Volte ao aldeão para receber suas moedas.');
+          }
+        }
+      }
+    }
   }, [mostrarAvisoHud]);
 
   const handleIniciarFabricacaoForno = useCallback((fornoId: string, quantidade: number) => {
@@ -1691,6 +1878,29 @@ export default function App() {
           );
           return { ...prev, fome: posSono.fome, sono: posSono.sono };
         });
+        {
+          const atualM = missoesEventoRef.current;
+          const mAtual = mapaRef.current;
+          const vPos = engineRef.current?.obterPosicaoVilaMundo();
+          if (atualM && mAtual && vPos) {
+            const av = avancarTempoMissoesEvento(
+              atualM,
+              horaInicioSono,
+              horasDormidas,
+              mAtual.parametros.seed,
+              vPos.mundoX,
+              vPos.mundoZ,
+              mAtual.parametros,
+            );
+            if (av.estado !== atualM) {
+              missoesEventoRef.current = av.estado;
+              setMissoesEvento(av.estado);
+              if (av.novoDia && av.estado.status === 'disponivel' && av.estado.missao) {
+                mostrarAvisoHud('Dia ' + av.estado.diaAtual + ': nova Missão de Evento disponível na vila!');
+              }
+            }
+          }
+        }
       }
 
       if (decorrido < 1500) {
@@ -1785,6 +1995,7 @@ export default function App() {
         sono: inventarioRef.current.sono,
         celulasExploradas: Array.from(celulasExploradasRef.current),
         marcadoresMapa: marcadoresMapaRef.current,
+        missoesEvento: missoesEventoRef.current,
         ...(engineRef.current ? engineRef.current.exportarEstadoColeta() : {}),
       };
       gravarSaveLimpo(save);
@@ -2107,13 +2318,57 @@ export default function App() {
                 {alvoMira.tipo === 'bau' && 'Clique esquerdo: Abrir baú'}
                 {alvoMira.tipo === 'saco_dormir' && 'Clique esquerdo: Dormir'}
                 {alvoMira.tipo === 'loja_vila' && 'Clique esquerdo: Abrir Loja da Vila'}
+                {alvoMira.tipo === 'npc_missao_evento' && 'Clique esquerdo: Falar com Aldeão (Missão de Evento)'}
+                {alvoMira.tipo === 'npc_outra_vila' && 'Clique esquerdo: Falar com Morador da Vila Vizinha'}
+                {alvoMira.tipo === 'item_perdido_missao' && `Clique esquerdo: Recuperar ${alvoMira.nome}`}
               </div>
             )}
+
+          {missoesEvento && formatarResumoHudMissao(missoesEvento, inventario) && (
+            <div className="pointer-events-none fixed left-4 top-16 z-30 max-w-sm rounded-xl border border-amber-300/35 bg-[#0c1520]/88 px-3 py-1.5 text-xs font-semibold text-amber-200 shadow-lg backdrop-blur-sm">
+              {formatarResumoHudMissao(missoesEvento, inventario)}
+            </div>
+          )}
 
           {avisoHud && (
             <div className="pointer-events-none fixed left-1/2 top-16 z-40 -translate-x-1/2 rounded-lg border border-[#f4c668]/45 bg-[#0e161e]/92 px-3.5 py-1.5 text-xs font-semibold text-[#f4c668] shadow-xl">
               {avisoHud}
             </div>
+          )}
+
+          {dialogoMissaoAberto && missoesEvento && !vida.morto && !dormindo && (
+            <DialogoMissaoEvento
+              aberto={dialogoMissaoAberto}
+              estado={missoesEvento}
+              inventario={inventario}
+              onFechar={() => setDialogoMissaoAberto(false)}
+              onAceitar={() => {
+                const prox = aceitarMissaoEvento(missoesEvento);
+                missoesEventoRef.current = prox;
+                setMissoesEvento(prox);
+                tocarSfxUi('confirm');
+                setDialogoMissaoAberto(false);
+                if (prox.missao) {
+                  mostrarAvisoHud('Missão aceita: ' + prox.missao.titulo);
+                }
+              }}
+              onResgatar={() => {
+                const res = resgatarRecompensaMissaoEvento(missoesEvento, inventarioRef.current);
+                if (!res.ok) {
+                  tocarSfxUi('denied');
+                  mostrarAvisoHud(res.motivo ?? 'Não foi possível entregar a missão.');
+                  return;
+                }
+                inventarioRef.current = res.inv;
+                setInventario(res.inv);
+                missoesEventoRef.current = res.estado;
+                setMissoesEvento(res.estado);
+                tocarSfxUi('confirm');
+                setDialogoMissaoAberto(false);
+                mostrarAvisoHud('Recompensa recebida: +' + res.moedasPagas + ' un. de Moedas!');
+              }}
+              onAbrirMapa={() => setMapaExpandidoAberto(true)}
+            />
           )}
 
           {lojaVilaAberto && !vida.morto && !dormindo && (
@@ -2130,10 +2385,22 @@ export default function App() {
                 return { sucesso: res.sucesso, mensagem: res.mensagem };
               }}
               onVender={(slotIdx, qtd) => {
+                const itemVendido = inventarioRef.current.mochila[slotIdx]?.itemId;
                 const res = venderItemLoja(inventarioRef.current, slotIdx, qtd);
                 if (res.sucesso) {
                   setInventario(res.inventario);
                   tocarSfxUi('confirm');
+                  const atualM = missoesEventoRef.current;
+                  if (itemVendido && atualM && atualM.status === 'ativa') {
+                    const proxM = registrarVendaLojaMissao(atualM, itemVendido, qtd);
+                    if (proxM !== atualM) {
+                      missoesEventoRef.current = proxM;
+                      setMissoesEvento(proxM);
+                      if (proxM.status === 'pronta_entrega') {
+                        mostrarAvisoHud('Venda concluída para a missão! Volte ao aldeão da vila.');
+                      }
+                    }
+                  }
                 } else {
                   tocarSfxUi('denied');
                 }
@@ -2367,6 +2634,9 @@ export default function App() {
             jogadorMundoX={posJogadorMapa.x}
             jogadorMundoZ={posJogadorMapa.z}
             jogadorYaw={posJogadorMapa.yaw}
+            vila={engineRef.current?.obterPosicaoVilaMundo() ?? null}
+            areaMissao={missoesEvento?.status === 'ativa' ? (missoesEvento.missao?.areaMapa ?? null) : null}
+            outraVila={missoesEvento?.outraVila ? { mundoX: missoesEvento.outraVila.mundoX, mundoZ: missoesEvento.outraVila.mundoZ, nome: missoesEvento.outraVila.nome } : null}
             celulasExploradas={celulasExploradas}
             marcadores={marcadoresMapa}
             onAdicionarMarcador={(m) =>

@@ -180,6 +180,14 @@ interface EntidadeAtiva {
   ultZSeguidor: number;
   /** Caminho A* por tiles até o destino atual (waypoints). */
   caminho: EstadoCaminhoAgente;
+  /** Morador designado como NPC de Missões de Evento (fica parado perto da casa com '!' amarelo piscando). */
+  ehNpcMissaoEvento?: boolean;
+  /** Morador destinatário na segunda vila distante (missão de mensagem). */
+  ehNpcOutraVila?: boolean;
+  /** Criatura gerada por uma Missão de Evento (não desaparece fora de horário nem despawna cedo). */
+  ehCriaturaMissao?: boolean;
+  /** Marcador 3D de ponto de exclamação amarelo ('!') flutuando sobre a cabeça do NPC. */
+  marcadorExclamacao?: THREE.Group;
 }
 
 function calcularRaioCorpo(def: DefinicaoCriatura): number {
@@ -247,6 +255,9 @@ export class GerenciadorCriaturas {
   private cooldownGlobalDano = 0;
   private aldeiaPopulada = false;
   private frameCount = 0;
+  private exclamacaoMissaoAtiva = true;
+  private exclamacaoOutraVilaAtiva = false;
+  private outraVilaPopulada = false;
   private filaAldeia: Array<{
     tipo: TipoCriatura;
     x: number;
@@ -256,6 +267,8 @@ export class GerenciadorCriaturas {
     papelVila?: PapelMoradorVila;
     casaVilaIdx?: number;
     vincularAoPapel?: PapelMoradorVila;
+    ehNpcMissaoEvento?: boolean;
+    ehNpcOutraVila?: boolean;
   }> = [];
 
   private obterCache(tipo: TipoCriatura): CacheMateriaisEspecie {
@@ -280,6 +293,7 @@ export class GerenciadorCriaturas {
     this.entidades.length = 0;
     this.filaAldeia.length = 0;
     this.aldeiaPopulada = false;
+    this.outraVilaPopulada = false;
     this.cooldownGlobalDano = 0;
     this.acumuladorSpawn = 0;
     this.cooldownSpawnHostil = 18;
@@ -629,6 +643,15 @@ export class GerenciadorCriaturas {
         raio = 11.0;
       }
 
+      const ehNpcMissaoEvento = m.papel === 'morador' && m.indice === 8;
+      if (ehNpcMissaoEvento && casa) {
+        // Fica parado perto da sua casa o dia todo com o ponto de exclamação amarelo piscando
+        const angLado = casa.yaw + Math.PI * 0.35;
+        x = casa.portaX + Math.sin(angLado) * 1.15;
+        z = casa.portaZ + Math.cos(angLado) * 1.15;
+        raio = 0;
+      }
+
       this.filaAldeia.push({
         tipo: m.modelo,
         x,
@@ -637,6 +660,7 @@ export class GerenciadorCriaturas {
         ang,
         papelVila: m.papel,
         casaVilaIdx: m.casaIdx,
+        ehNpcMissaoEvento,
       });
 
       // Animais acompanhantes (vaca na corda para o condutor; 3 galinhas para a cuidadora)
@@ -940,6 +964,23 @@ export class GerenciadorCriaturas {
         ent.papelVila = item.papelVila;
         ent.casaVilaIdx = item.casaVilaIdx;
         ent.anguloPasseioVila = item.ang;
+        ent.ehNpcMissaoEvento = item.ehNpcMissaoEvento;
+        ent.ehNpcOutraVila = item.ehNpcOutraVila;
+        if (item.ehNpcMissaoEvento) {
+          ent.origemX = pxFinal;
+          ent.origemZ = pzFinal;
+          const marcador = this.criarMarcadorExclamacao3D(0xfacc15);
+          ent.inst.root.add(marcador);
+          ent.marcadorExclamacao = marcador;
+          marcador.visible = this.exclamacaoMissaoAtiva;
+        } else if (item.ehNpcOutraVila) {
+          ent.origemX = pxFinal;
+          ent.origemZ = pzFinal;
+          const marcador = this.criarMarcadorExclamacao3D(0x38bdf8);
+          ent.inst.root.add(marcador);
+          ent.marcadorExclamacao = marcador;
+          marcador.visible = this.exclamacaoOutraVilaAtiva;
+        }
         if (item.papelVila === 'agricultor') {
           this.anexarEnxada3D(ent);
           ent.hortaCelulaIdx = (item.casaVilaIdx ?? 0) * 7;
@@ -999,16 +1040,24 @@ export class GerenciadorCriaturas {
       if (!e.ehAldeia) {
         const dxJ = e.x - ctx.jogadorX;
         const dzJ = e.z - ctx.jogadorZ;
-        if (dxJ * dxJ + dzJ * dzJ > rDespawnSq) {
-          this.removerEntidade(i);
-          continue;
-        }
-        const foraHorario =
-          (e.def.horario === 'noite' && !ehNoite) ||
-          (e.def.horario === 'dia' && ehNoite && e.def.comportamento === 'hostil');
-        if (foraHorario && dxJ * dxJ + dzJ * dzJ > 16 * 16) {
-          this.removerEntidade(i);
-          continue;
+        if (e.ehCriaturaMissao) {
+          // Criaturas de missão permanecem ativas na área laranja independente do horário
+          if (dxJ * dxJ + dzJ * dzJ > 210 * 210) {
+            this.removerEntidade(i);
+            continue;
+          }
+        } else {
+          if (dxJ * dxJ + dzJ * dzJ > rDespawnSq) {
+            this.removerEntidade(i);
+            continue;
+          }
+          const foraHorario =
+            (e.def.horario === 'noite' && !ehNoite) ||
+            (e.def.horario === 'dia' && ehNoite && e.def.comportamento === 'hostil');
+          if (foraHorario && dxJ * dxJ + dzJ * dzJ > 16 * 16) {
+            this.removerEntidade(i);
+            continue;
+          }
         }
       }
 
@@ -1569,6 +1618,212 @@ export class GerenciadorCriaturas {
     }
   }
 
+  /** Liga ou desliga o ponto de exclamação amarelo piscando sobre o NPC de Missão de Evento. */
+  definirExclamacaoMissao(ativa: boolean): void {
+    this.exclamacaoMissaoAtiva = ativa;
+    for (let i = 0; i < this.entidades.length; i++) {
+      const e = this.entidades[i];
+      if (e.ehNpcMissaoEvento && e.marcadorExclamacao) {
+        e.marcadorExclamacao.visible = ativa && !e.dormindoNaCasa;
+      }
+    }
+  }
+
+  /** Liga ou desliga o indicador sobre o destinatário da segunda vila distante. */
+  definirExclamacaoOutraVila(ativa: boolean): void {
+    this.exclamacaoOutraVilaAtiva = ativa;
+    for (let i = 0; i < this.entidades.length; i++) {
+      const e = this.entidades[i];
+      if (e.ehNpcOutraVila && e.marcadorExclamacao) {
+        e.marcadorExclamacao.visible = ativa;
+      }
+    }
+  }
+
+  /** Verifica se o jogador está mirando no NPC de Missão de Evento ou no aldeão da outra vila. */
+  buscarNpcMissaoAlvo(
+    orig: THREE.Vector3,
+    dir: THREE.Vector3,
+    maxDist = 4.5,
+  ): { tipo: 'npc_missao_evento' | 'npc_outra_vila'; dist: number } | null {
+    let melhor: { tipo: 'npc_missao_evento' | 'npc_outra_vila'; dist: number } | null = null;
+    for (let i = 0; i < this.entidades.length; i++) {
+      const e = this.entidades[i];
+      if (!e.ehNpcMissaoEvento && !e.ehNpcOutraVila) continue;
+      if (e.dormindoNaCasa || !e.inst.root.visible) continue;
+      const tHit = intersecarSegmentoCilindroVertical(
+        orig,
+        {
+          x: orig.x + dir.x * maxDist,
+          y: orig.y + dir.y * maxDist,
+          z: orig.z + dir.z * maxDist,
+        },
+        0.18,
+        {
+          x: e.x,
+          y: e.y,
+          z: e.z,
+          raio: Math.max(0.65, e.raioCorpo + 0.25),
+          altura: Math.max(1.9, e.alturaCorpo * e.def.escala + 0.3),
+        },
+      );
+      const dist = tHit !== null ? tHit * maxDist : null;
+      if (dist !== null && (!melhor || dist < melhor.dist)) {
+        melhor = {
+          tipo: e.ehNpcOutraVila ? 'npc_outra_vila' : 'npc_missao_evento',
+          dist,
+        };
+      }
+    }
+    return melhor;
+  }
+
+  /** Garante o spawn do grupo de inimigos de uma Missão de Evento dentro/próximo à área laranja. */
+  spawnarGrupoMissao(
+    tipo: TipoCriatura,
+    quantidade: number,
+    centroX: number,
+    centroZ: number,
+    amostrarMundo: (sx: number, sz: number) => InfoAmostraMundoCriatura | null,
+    usarSombras: boolean,
+  ): number {
+    // Conta quantas criaturas vivas de missão desse tipo já estão naquela área
+    let existentes = 0;
+    for (let i = 0; i < this.entidades.length; i++) {
+      const e = this.entidades[i];
+      if (!e.ehCriaturaMissao || e.vida <= 0) continue;
+      if (e.def.id !== tipo) continue;
+      if (Math.hypot(e.x - centroX, e.z - centroZ) <= 32) existentes++;
+    }
+    const faltam = Math.max(0, quantidade - existentes);
+    let criados = 0;
+    for (let k = 0; k < faltam; k++) {
+      let sx = centroX;
+      let sz = centroZ;
+      let altura = 1.5;
+      let achou = false;
+      for (let t = 0; t < 16; t++) {
+        const ang = ((k + t * 0.37) / Math.max(1, faltam)) * Math.PI * 2 + Math.random() * 0.4;
+        const r = 3.0 + (t % 4) * 2.5 + Math.random() * 2.0;
+        const cx = centroX + Math.cos(ang) * r;
+        const cz = centroZ + Math.sin(ang) * r;
+        const am = amostrarMundo(cx, cz);
+        if (am && !am.ehAgua) {
+          sx = cx;
+          sz = cz;
+          altura = am.altura;
+          achou = true;
+          break;
+        }
+      }
+      if (!achou) {
+        const amC = amostrarMundo(centroX, centroZ);
+        if (amC) altura = amC.altura;
+      }
+      const ent = this.criarEntidade(tipo, sx, sz, altura, false, usarSombras);
+      ent.ehCriaturaMissao = true;
+      ent.origemX = centroX;
+      ent.origemZ = centroZ;
+      ent.alvoX = sx;
+      ent.alvoZ = sz;
+      criados++;
+    }
+    return criados;
+  }
+
+  /** Popula a segunda vila distante com o aldeão destinatário da mensagem + moradores básicos. */
+  popularOutraVila(
+    vila: VilaHexagonal,
+    amostrarMundo: (sx: number, sz: number) => InfoAmostraMundoCriatura | null,
+    usarSombras: boolean,
+  ): void {
+    if (!vila.ativa || this.outraVilaPopulada) return;
+    this.outraVilaPopulada = true;
+
+    const casa0 = vila.casas[0];
+    const rx = casa0 ? casa0.portaX : vila.centroX + 3.5;
+    const rz = casa0 ? casa0.portaZ : vila.centroZ + 3.5;
+    const am0 = amostrarMundo(rx, rz);
+    const y0 = am0 ? am0.altura : vila.alturaBase;
+
+    const destinatario = this.criarEntidade('aldeao', rx, rz, y0, true, usarSombras);
+    destinatario.ehNpcOutraVila = true;
+    destinatario.origemX = rx;
+    destinatario.origemZ = rz;
+    const marcador = this.criarMarcadorExclamacao3D(0x38bdf8);
+    destinatario.inst.root.add(marcador);
+    destinatario.marcadorExclamacao = marcador;
+    marcador.visible = this.exclamacaoOutraVilaAtiva;
+
+    // Adiciona mais 3 moradores estáticos nas portas das outras casas para dar vida à segunda vila
+    for (let i = 1; i < Math.min(4, vila.casas.length); i++) {
+      const c = vila.casas[i];
+      const am = amostrarMundo(c.portaX, c.portaZ);
+      const ent = this.criarEntidade(
+        i % 2 === 0 ? 'aldeao' : 'aldea',
+        c.portaX,
+        c.portaZ,
+        am ? am.altura : vila.alturaBase,
+        true,
+        usarSombras,
+      );
+      ent.ehNpcOutraVila = true;
+      ent.origemX = c.portaX;
+      ent.origemZ = c.portaZ;
+      ent.yaw = c.yaw;
+    }
+  }
+
+  private criarMarcadorExclamacao3D(corHex: number): THREE.Group {
+    const grp = new THREE.Group();
+    grp.position.set(0, 2.55, 0);
+
+    const mat = new THREE.MeshBasicMaterial({
+      color: corHex,
+      transparent: true,
+      opacity: 1,
+    });
+    const matBorda = new THREE.MeshBasicMaterial({
+      color: 0x1a1204,
+      transparent: true,
+      opacity: 0.9,
+    });
+
+    // Barra vertical do '!'
+    const barra = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.56, 0.16), mat);
+    barra.position.y = 0.34;
+    grp.add(barra);
+
+    const barraBorda = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.62, 0.11), matBorda);
+    barraBorda.position.set(0, 0.34, -0.02);
+    grp.add(barraBorda);
+
+    // Ponto inferior do '!'
+    const ponto = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 0.18), mat);
+    ponto.position.y = -0.08;
+    grp.add(ponto);
+
+    const pontoBorda = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, 0.11), matBorda);
+    pontoBorda.position.set(0, -0.08, -0.02);
+    grp.add(pontoBorda);
+
+    grp.userData.matExclamacao = mat;
+    return grp;
+  }
+
+  private animarMarcadorExclamacao(grp: THREE.Group, tempo: number): void {
+    // Pisca claramente (pulso de opacidade e escala) + flutuação suave
+    const pulso = 0.5 + 0.5 * Math.sin(tempo * 7.0);
+    grp.position.y = 2.52 + Math.sin(tempo * 3.5) * 0.1;
+    grp.rotation.y = tempo * 1.4;
+    const escala = 0.92 + pulso * 0.22;
+    grp.scale.setScalar(escala);
+    const mat = grp.userData.matExclamacao as THREE.MeshBasicMaterial | undefined;
+    if (mat) {
+      mat.opacity = 0.3 + pulso * 0.7;
+    }
+  }
+
   private criarCorda3D(): THREE.Mesh {
     const geo = new THREE.CylinderGeometry(0.025, 0.025, 1.0, 5);
     const mat = new THREE.MeshStandardMaterial({ color: 0xc29b61, roughness: 0.95 });
@@ -1885,7 +2140,49 @@ export class GerenciadorCriaturas {
   }
 
   private atualizarAldeao(e: EntidadeAtiva, ctx: ContextoAtualizacaoCriaturas, dt: number): void {
-    if (this.gerenciarSonoNaCasa(e, ctx, dt)) return;
+    if (e.ehNpcOutraVila) {
+      const dJog = Math.hypot(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+      if (dJog < 9.0) {
+        const yawAlvo = Math.atan2(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+        e.yaw = aproximarAngulo(e.yaw, yawAlvo, dt * 4.0);
+      }
+      e.modoAnim = 'idle';
+      if (e.marcadorExclamacao) {
+        e.marcadorExclamacao.visible = this.exclamacaoOutraVilaAtiva;
+        if (this.exclamacaoOutraVilaAtiva) {
+          this.animarMarcadorExclamacao(e.marcadorExclamacao, ctx.tempo);
+        }
+      }
+      return;
+    }
+
+    if (this.gerenciarSonoNaCasa(e, ctx, dt)) {
+      if (e.marcadorExclamacao) e.marcadorExclamacao.visible = false;
+      return;
+    }
+
+    if (e.ehNpcMissaoEvento) {
+      // Fica parado próximo à casa durante todo o dia com o '!' amarelo piscando
+      const dCasa = Math.hypot(e.origemX - e.x, e.origemZ - e.z);
+      if (dCasa > 0.6) {
+        this.moverEmDirecao(e, e.origemX, e.origemZ, e.def.velocidade * 0.9, dt, ctx);
+        e.modoAnim = 'walk';
+      } else {
+        const dJog = Math.hypot(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+        if (dJog < 8.0) {
+          const yawAlvo = Math.atan2(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+          e.yaw = aproximarAngulo(e.yaw, yawAlvo, dt * 4.0);
+        }
+        e.modoAnim = 'idle';
+      }
+      if (e.marcadorExclamacao) {
+        e.marcadorExclamacao.visible = this.exclamacaoMissaoAtiva;
+        if (this.exclamacaoMissaoAtiva) {
+          this.animarMarcadorExclamacao(e.marcadorExclamacao, ctx.tempo);
+        }
+      }
+      return;
+    }
 
     if (e.papelVila === 'vendedor') {
       const loja = ctx.vila.casas[0];

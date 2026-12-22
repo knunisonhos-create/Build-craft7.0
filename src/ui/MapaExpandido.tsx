@@ -8,6 +8,7 @@ import {
 import { TAMANHO_CHUNK } from '../tipos';
 import { chunksVisiveisMapa } from './mapaTerrenoLogica';
 import type { ResolverChunkMinimap } from './Minimapa';
+import type { AreaMapaMissao } from '../jogo/missoesEventoLogica';
 
 export interface MapaExpandidoProps {
   aberto: boolean;
@@ -19,6 +20,8 @@ export interface MapaExpandidoProps {
   jogadorYaw: number;
   acampamento?: { mundoX: number; mundoZ: number } | null;
   vila?: { mundoX: number; mundoZ: number } | null;
+  areaMissao?: AreaMapaMissao | null;
+  outraVila?: { mundoX: number; mundoZ: number; nome: string } | null;
   celulasExploradas: Set<string>;
   /** Mesmo resolvedor de chunks do minimapa: devolve o terreno real (tiles) de cada chunk 16×16. */
   resolverChunk?: ResolverChunkMinimap;
@@ -45,6 +48,8 @@ export function MapaExpandido({
   jogadorYaw,
   acampamento,
   vila,
+  areaMissao,
+  outraVila,
   celulasExploradas,
   resolverChunk,
   marcadores,
@@ -246,7 +251,42 @@ export function MapaExpandido({
       ctx.fillText(label, sx, sy - 13);
     };
 
-    if (acampamento) {
+    // Área/marcador da Missão de Evento (sempre visível mesmo sob névoa, pois o aldeão marcou no mapa)
+    if (areaMissao) {
+      const mx = mundoParaTelaX(areaMissao.mundoX);
+      const my = mundoParaTelaY(areaMissao.mundoZ);
+      const rPx = Math.max(12, areaMissao.raio * pxPorTile);
+      if (areaMissao.tipoVisual === 'area_laranja') {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(mx, my, rPx, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(249, 115, 22, 0.24)';
+        ctx.fill();
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([6, 4]);
+        ctx.strokeStyle = '#fb923c';
+        ctx.stroke();
+        ctx.restore();
+        desenharPino(areaMissao.mundoX, areaMissao.mundoZ, '#f97316', areaMissao.rotulo);
+      } else if (areaMissao.tipoVisual === 'item_perdido') {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(mx, my, Math.max(10, areaMissao.raio * pxPorTile * 0.7), 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(250, 204, 21, 0.18)';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#facc15';
+        ctx.stroke();
+        ctx.restore();
+        desenharPino(areaMissao.mundoX, areaMissao.mundoZ, '#facc15', areaMissao.rotulo);
+      } else if (areaMissao.tipoVisual === 'outra_vila') {
+        desenharPino(areaMissao.mundoX, areaMissao.mundoZ, '#38bdf8', areaMissao.rotulo + ' (Outra Vila)');
+      }
+    } else if (outraVila) {
+      desenharPino(outraVila.mundoX, outraVila.mundoZ, '#38bdf8', outraVila.nome);
+    }
+
+        if (acampamento) {
       desenharPino(acampamento.mundoX, acampamento.mundoZ, '#f97316', 'Acampamento');
     }
     if (vila) {

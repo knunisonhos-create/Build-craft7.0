@@ -111,6 +111,13 @@ import { RecursosChao, type SubtipoRecursoChao } from './recursosChao';
 import { StreamingMundo, type TelemetriaStreaming } from './streamingMundo';
 import { centroGlobalChunkJanela } from './exclusaoJanelaLogica';
 import { VilaHexagonal } from './vila';
+import type { TipoCriatura } from './criaturas/catalogo';
+import type {
+  AreaMapaMissao,
+  DadosOutraVila,
+  MissaoEvento,
+  StatusMissaoEvento,
+} from '../jogo/missoesEventoLogica';
 import { RAIO_PLANO_VILA, RAIO_PLANO_ACAMPAMENTO, alturaNaLaje } from '../jogo/iaVilaLogica';
 import {
   ErroInicializacaoWebGL,
@@ -134,6 +141,8 @@ export interface ViewportMinimap {
   versaoChunks: number;
   seedKey: string;
   acampamento?: { mundoX: number; mundoZ: number } | null;
+  areaMissao?: AreaMapaMissao | null;
+  outraVila?: { mundoX: number; mundoZ: number; nome: string } | null;
 }
 
 export type AlvoMiraFP =
@@ -147,7 +156,10 @@ export type AlvoMiraFP =
   | { tipo: 'nodo_coleta'; nome: string; dica: string; vida: number; vidaMax: number }
   | { tipo: 'bau' }
   | { tipo: 'saco_dormir' }
-  | { tipo: 'loja_vila' };
+  | { tipo: 'loja_vila' }
+  | { tipo: 'npc_missao_evento' }
+  | { tipo: 'npc_outra_vila' }
+  | { tipo: 'item_perdido_missao'; nome: string };
 
 export interface CallbacksEngine {
   onHoverTile: (info: InfoTileInspecionado | null) => void;
@@ -164,6 +176,9 @@ export interface CallbacksEngine {
   onInteragirForno?: (fornoId: string) => void;
   onInteragirForja?: (forjaId: string) => void;
   onInteragirLojaVila?: () => void;
+  onInteragirNpcMissaoEvento?: () => void;
+  onInteragirNpcOutraVila?: () => void;
+  onColetarItemPerdidoMissao?: () => void;
   onColetarDropsNodo?: (drops: DropColeta[], nomeNodo: string) => void;
   onAvisoColeta?: (mensagem: string) => void;
   onColetarTerra?: (gx: number, gz: number) => void;
@@ -527,6 +542,20 @@ export class EngineIlha {
   private readonly coberturaGrama: CoberturaGrama;
   private readonly recursosChao: RecursosChao;
   private readonly vila = new VilaHexagonal();
+  private readonly outraVila = new VilaHexagonal();
+  private outraVilaConstruida = false;
+  private outraVilaInfo: { mundoX: number; mundoZ: number; nome: string } | null = null;
+  private areaMissaoAtiva: AreaMapaMissao | null = null;
+  private readonly grupoItemPerdido = new THREE.Group();
+  private itemPerdidoAtivo: { sx: number; y: number; sz: number; nome: string } | null = null;
+  private spawnMissaoPendente: {
+    missaoId: string;
+    tipo: TipoCriatura;
+    quantidade: number;
+    mundoX: number;
+    mundoZ: number;
+    spawnado: boolean;
+  } | null = null;
   private readonly acampamento = new AcampamentoInicial();
   private readonly construcao = new SistemaConstrucao();
   private readonly fornos = new GerenciadorFornos();
@@ -730,6 +759,9 @@ export class EngineIlha {
     this.scene.add(this.recursosChao.grupo);
 
     this.scene.add(this.vila.grupo);
+    this.scene.add(this.outraVila.grupo);
+    this.grupoItemPerdido.visible = false;
+    this.scene.add(this.grupoItemPerdido);
     this.scene.add(this.acampamento.grupo);
     this.scene.add(this.construcao.grupo);
     this.scene.add(this.fornos.grupo);
@@ -1130,6 +1162,13 @@ export class EngineIlha {
     this.coberturaGrama.carregarMapa(resultado);
     this.recursosChao.carregarMapa(resultado, lotesCena);
     this.vila.limpar();
+    this.outraVila.limpar();
+    this.outraVilaConstruida = false;
+    this.outraVilaInfo = null;
+    this.areaMissaoAtiva = null;
+    this.itemPerdidoAtivo = null;
+    this.spawnMissaoPendente = null;
+    this.grupoItemPerdido.visible = false;
     this.acampamento.limpar();
     this.construcao.limpar();
     this.fornos.limpar();
@@ -1719,6 +1758,44 @@ export class EngineIlha {
       }
     }
 
+    // 1a-missao. Interação com NPC de Missão de Evento, aldeão da outra vila ou item perdido
+    {
+      if (usarCentro) {
+        this.ndcInteracao.set(0, 0);
+      } else {
+        const rect = this.renderer.domElement.getBoundingClientRect();
+        this.ndcInteracao.set(
+          ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
+          -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1,
+        );
+      }
+      this.raycasterInteracao.setFromCamera(this.ndcInteracao, this.cameraFP.camera);
+      const npcAlvo = this.criaturas.buscarNpcMissaoAlvo(
+        this.raycasterInteracao.ray.origin,
+        this.raycasterInteracao.ray.direction,
+        4.6,
+      );
+      if (npcAlvo) {
+        if (npcAlvo.tipo === 'npc_missao_evento') {
+          this.callbacks.onInteragirNpcMissaoEvento?.();
+        } else {
+          this.callbacks.onInteragirNpcOutraVila?.();
+        }
+        return true;
+      }
+      if (this.itemPerdidoAtivo && this.grupoItemPerdido.visible) {
+        const ip = this.itemPerdidoAtivo;
+        const distIp = Math.hypot(
+          this.cameraFP.posicao.x - ip.sx,
+          this.cameraFP.posicao.z - ip.sz,
+        );
+        if (distIp <= 4.0) {
+          this.callbacks.onColetarItemPerdidoMissao?.();
+          return true;
+        }
+      }
+    }
+
         // 1b. Interação com fornos de tijolos simples posicionados no mundo
     const alvosForno = this.fornos.obterAlvosInteracao();
     if (alvosForno.length > 0) {
@@ -2199,6 +2276,38 @@ export class EngineIlha {
       }
     }
 
+    {
+      this.ndcInteracao.set(0, 0);
+      this.raycasterInteracao.setFromCamera(this.ndcInteracao, this.cameraFP.camera);
+      const npcAlvo = this.criaturas.buscarNpcMissaoAlvo(
+        this.raycasterInteracao.ray.origin,
+        this.raycasterInteracao.ray.direction,
+        4.6,
+      );
+      if (npcAlvo) {
+        if (this.ultimoAlvoMiraChave !== npcAlvo.tipo) {
+          this.ultimoAlvoMiraChave = npcAlvo.tipo;
+          this.callbacks.onAlvoMiraChange?.({ tipo: npcAlvo.tipo });
+        }
+        return;
+      }
+      if (this.itemPerdidoAtivo && this.grupoItemPerdido.visible) {
+        const ip = this.itemPerdidoAtivo;
+        const distIp = Math.hypot(
+          this.cameraFP.posicao.x - ip.sx,
+          this.cameraFP.posicao.z - ip.sz,
+        );
+        if (distIp <= 4.0) {
+          const chave = 'item_perdido_missao';
+          if (this.ultimoAlvoMiraChave !== chave) {
+            this.ultimoAlvoMiraChave = chave;
+            this.callbacks.onAlvoMiraChange?.({ tipo: 'item_perdido_missao', nome: ip.nome });
+          }
+          return;
+        }
+      }
+    }
+
     if (this.acampamento.ativo) {
       this.raycasterInteracao.far = 4.2;
       const hitsCamp = this.raycasterInteracao.intersectObjects(
@@ -2428,6 +2537,177 @@ export class EngineIlha {
   private readonly chunksTerrenoJanelaRemovidos = new Set<string>();
   private readonly chunksAguaJanelaRemovidos = new Set<string>();
   private lotesCenaJanela: LotePropInstancias[] = [];
+
+  /** Retorna a posição da vila principal em coordenadas globais do mundo. */
+  obterPosicaoVilaMundo(): { mundoX: number; mundoZ: number } | null {
+    if (!this.vila.ativa) return null;
+    return {
+      mundoX: this.vila.centroX - this.offsetCenaX,
+      mundoZ: this.vila.centroZ - this.offsetCenaZ,
+    };
+  }
+
+  /** Retorna a posição atual do jogador em coordenadas globais do mundo. */
+  obterPosicaoJogadorMundo(): { mundoX: number; mundoZ: number } {
+    return {
+      mundoX: this.cameraFP.posicao.x - this.offsetCenaX,
+      mundoZ: this.cameraFP.posicao.z - this.offsetCenaZ,
+    };
+  }
+
+  /** Converte coordenadas de cena (Three.js) em coordenadas globais do mundo. */
+  cenaParaMundo(sx: number, sz: number): { mundoX: number; mundoZ: number } {
+    return {
+      mundoX: sx - this.offsetCenaX,
+      mundoZ: sz - this.offsetCenaZ,
+    };
+  }
+
+  /** Atualiza visibilidade do '!' amarelo piscando sobre o NPC de Missão de Evento. */
+  definirExclamacaoMissao(ativa: boolean): void {
+    this.criaturas.definirExclamacaoMissao(ativa);
+  }
+
+  /** Atualiza visibilidade do marcador sobre o destinatário da segunda vila distante. */
+  definirExclamacaoOutraVila(ativa: boolean): void {
+    this.criaturas.definirExclamacaoOutraVila(ativa);
+  }
+
+  /**
+   * Sincroniza o estado visual/mundial da Missão de Evento ativa:
+   * - Área laranja no minimapa e spawn garantido dos inimigos solicitados;
+   * - Objeto 3D brilhante do Item Perdido no ponto distante;
+   * - Geração real da Segunda Vila distante seguindo as mesmas regras de aplanamento e VilaHexagonal.
+   */
+  sincronizarAlvoMissaoEvento(
+    missao: MissaoEvento | null,
+    status: StatusMissaoEvento,
+    outraVila?: DadosOutraVila | null,
+  ): void {
+    const ativa = status === 'ativa' && missao !== null;
+    this.areaMissaoAtiva = ativa && missao.areaMapa ? missao.areaMapa : null;
+    this.criaturas.definirExclamacaoOutraVila(
+      Boolean(ativa && missao.tipo === 'mensagem_outra_vila'),
+    );
+
+    if (outraVila) {
+      this.outraVilaInfo = {
+        mundoX: outraVila.mundoX,
+        mundoZ: outraVila.mundoZ,
+        nome: outraVila.nome,
+      };
+      if (!this.outraVilaConstruida && this.mapaAtual) {
+        this.construirOutraVilaDistante(outraVila);
+      }
+    }
+
+    // Spawn pendente de goblins / lobos / monstros fortes na área laranja
+    if (
+      ativa &&
+      missao.criaturaAlvo &&
+      missao.areaMapa &&
+      (missao.tipo === 'eliminar_goblins' ||
+        missao.tipo === 'eliminar_lobos' ||
+        missao.tipo === 'eliminar_monstros_fortes')
+    ) {
+      if (!this.spawnMissaoPendente || this.spawnMissaoPendente.missaoId !== missao.id) {
+        this.spawnMissaoPendente = {
+          missaoId: missao.id,
+          tipo: missao.criaturaAlvo,
+          quantidade: Math.max(1, missao.alvo - missao.progresso),
+          mundoX: missao.areaMapa.mundoX,
+          mundoZ: missao.areaMapa.mundoZ,
+          spawnado: false,
+        };
+      }
+    } else {
+      this.spawnMissaoPendente = null;
+    }
+
+    // Item perdido 3D brilhante
+    if (ativa && missao.tipo === 'item_perdido' && missao.areaMapa) {
+      const sx = missao.areaMapa.mundoX + this.offsetCenaX;
+      const sz = missao.areaMapa.mundoZ + this.offsetCenaZ;
+      const am = this.amostrarMundoCriatura(sx, sz);
+      const y = am ? am.altura : 1.5;
+      this.garantirMalhaItemPerdido();
+      this.itemPerdidoAtivo = {
+        sx,
+        y,
+        sz,
+        nome: missao.nomeItemPerdido ?? 'Item Perdido',
+      };
+      this.grupoItemPerdido.position.set(sx, y + 0.55, sz);
+      this.grupoItemPerdido.visible = true;
+    } else {
+      this.itemPerdidoAtivo = null;
+      this.grupoItemPerdido.visible = false;
+    }
+  }
+
+  private garantirMalhaItemPerdido(): void {
+    if (this.grupoItemPerdido.children.length > 0) return;
+    // Baú/fardo reluzente + feixe vertical âmbar para fácil visualização à distância
+    const matOuro = new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      emissive: 0xd97706,
+      emissiveIntensity: 0.65,
+      roughness: 0.35,
+      metalness: 0.6,
+    });
+    const caixa = new THREE.Mesh(new THREE.OctahedronGeometry(0.45, 0), matOuro);
+    this.grupoItemPerdido.add(caixa);
+
+    const anel = new THREE.Mesh(
+      new THREE.TorusGeometry(0.68, 0.06, 8, 24),
+      new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.85 }),
+    );
+    anel.rotation.x = Math.PI * 0.5;
+    this.grupoItemPerdido.add(anel);
+
+    const feixe = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.14, 0.32, 9.0, 10, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0xfbbf24,
+        transparent: true,
+        opacity: 0.28,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    feixe.position.y = 4.5;
+    this.grupoItemPerdido.add(feixe);
+  }
+
+  private construirOutraVilaDistante(outraVila: DadosOutraVila): void {
+    this.outraVilaConstruida = true;
+    const zonaOutra = {
+      mundoX: outraVila.mundoX,
+      mundoZ: outraVila.mundoZ,
+      alturaAlvo: outraVila.alturaBase,
+      raioPlano: RAIO_PLANO_VILA,
+      raioTransicao: 7.0,
+    };
+    this.aplicarZonaAplanamentoGlobal(zonaOutra);
+
+    const cenaX = outraVila.mundoX + this.offsetCenaX;
+    const cenaZ = outraVila.mundoZ + this.offsetCenaZ;
+    const usarSombras = !this.isSoftwareGl && this.qualidade !== 'baixa';
+    this.outraVila.construir(
+      cenaX,
+      cenaZ,
+      (x, z) => this.amostrarMundoCriatura(x, z)?.altura ?? outraVila.alturaBase,
+      usarSombras,
+      (x, z) => Boolean(this.amostrarMundoCriatura(x, z)?.ehAgua),
+      outraVila.alturaBase,
+    );
+    this.colisaoProps.registrarCilindros('outra_vila_estruturas', this.outraVila.obterCilindrosColisao());
+    this.criaturas.popularOutraVila(
+      this.outraVila,
+      (x, z) => this.amostrarMundoCriatura(x, z),
+      usarSombras,
+    );
+  }
 
   private posicionarVilaPertoSpawn(
     spawnGx: number,
@@ -2976,6 +3256,37 @@ export class EngineIlha {
       if (m.tipoAgua[idx] !== 1) {
         tintBioma = LISTA_BIOMAS[m.bioma[idx]].corCorrecao;
       }
+      // Spawn garantido dos inimigos da Missão de Evento ao se aproximar da área laranja
+      if (emFP && this.spawnMissaoPendente && !this.spawnMissaoPendente.spawnado) {
+        const sp = this.spawnMissaoPendente;
+        const jMx = this.cameraFP.posicao.x - this.offsetCenaX;
+        const jMz = this.cameraFP.posicao.z - this.offsetCenaZ;
+        if (Math.hypot(jMx - sp.mundoX, jMz - sp.mundoZ) <= 108) {
+          const usarSombras = !this.isSoftwareGl && this.qualidade !== 'baixa';
+          const sx = sp.mundoX + this.offsetCenaX;
+          const sz = sp.mundoZ + this.offsetCenaZ;
+          this.criaturas.spawnarGrupoMissao(
+            sp.tipo,
+            sp.quantidade,
+            sx,
+            sz,
+            (x, z) => this.amostrarMundoCriatura(x, z),
+            usarSombras,
+          );
+          sp.spawnado = true;
+        }
+      }
+      if (this.itemPerdidoAtivo && this.grupoItemPerdido.visible) {
+        this.grupoItemPerdido.rotation.y = this.tempoAcumulado * 1.3;
+        const amIp = this.amostrarMundoCriatura(this.itemPerdidoAtivo.sx, this.itemPerdidoAtivo.sz);
+        const yBaseIp = amIp ? amIp.altura : this.itemPerdidoAtivo.y;
+        this.grupoItemPerdido.position.set(
+          this.itemPerdidoAtivo.sx,
+          yBaseIp + 0.55 + Math.sin(this.tempoAcumulado * 3.0) * 0.14,
+          this.itemPerdidoAtivo.sz,
+        );
+      }
+
       // Atualiza quadrilátero / cone de visão no minimapa (limitado a ~13 Hz ou movimento/rotação real)
       if (emFP && this.callbacks.onViewportMinimap) {
         const mx = this.cameraFP.posicao.x - this.offsetCenaX;
@@ -3013,6 +3324,8 @@ export class EngineIlha {
                   mundoZ: this.acampamento.centroZ - this.offsetCenaZ,
                 }
               : null,
+            areaMissao: this.areaMissaoAtiva,
+            outraVila: this.outraVilaInfo,
           });
         }
       } else if (agora - this.ultimoMinimapMs >= 75) {

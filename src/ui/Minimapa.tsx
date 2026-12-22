@@ -279,7 +279,70 @@ export const Minimapa = forwardRef<HandleMinimapa, PropsMinimapa>(function Minim
         }
       }
 
-      // Marcador do acampamento inicial (fogueira + saco de dormir)
+      // Área/marcador da Missão de Evento ativa (área laranja de combate, item perdido ou outra vila)
+      if (vp.areaMissao) {
+        const am = vp.areaMissao;
+        const rawX = LADO_PX * 0.5 + (am.mundoX - vp.mundoX) * esc;
+        const rawY = LADO_PX * 0.5 + (am.mundoZ - vp.mundoZ) * esc;
+        const raioPx = Math.max(8, am.raio * esc);
+
+        if (am.tipoVisual === 'area_laranja') {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(rawX, rawY, raioPx, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(249, 115, 22, 0.28)';
+          ctx.fill();
+          ctx.lineWidth = 1.8;
+          ctx.strokeStyle = '#fb923c';
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Indicador preso na borda caso o alvo da missão esteja fora do zoom atual do minimapa
+        const padM = 11;
+        const foraM = rawX < padM || rawX > LADO_PX - padM || rawY < padM || rawY > LADO_PX - padM;
+        let mx = rawX;
+        let my = rawY;
+        if (foraM) {
+          const dx = rawX - cpx;
+          const dy = rawY - cpx;
+          const lim = cpx - padM;
+          const s = Math.min(
+            Math.abs(dx) > 1e-4 ? lim / Math.abs(dx) : Infinity,
+            Math.abs(dy) > 1e-4 ? lim / Math.abs(dy) : Infinity,
+          );
+          mx = cpx + dx * s;
+          my = cpx + dy * s;
+        }
+        const corMarcador =
+          am.tipoVisual === 'outra_vila'
+            ? '#38bdf8'
+            : am.tipoVisual === 'item_perdido'
+              ? '#facc15'
+              : '#f97316';
+        ctx.beginPath();
+        ctx.arc(mx, my, foraM ? 5.2 : 4.2, 0, Math.PI * 2);
+        ctx.fillStyle = corMarcador;
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = '#091018';
+        ctx.stroke();
+      } else if (vp.outraVila) {
+        const ov = vp.outraVila;
+        const ox = LADO_PX * 0.5 + (ov.mundoX - vp.mundoX) * esc;
+        const oy = LADO_PX * 0.5 + (ov.mundoZ - vp.mundoZ) * esc;
+        if (ox >= -6 && ox <= LADO_PX + 6 && oy >= -6 && oy <= LADO_PX + 6) {
+          ctx.beginPath();
+          ctx.arc(ox, oy, 4.2, 0, Math.PI * 2);
+          ctx.fillStyle = '#38bdf8';
+          ctx.fill();
+          ctx.lineWidth = 1.4;
+          ctx.strokeStyle = '#091018';
+          ctx.stroke();
+        }
+      }
+
+            // Marcador do acampamento inicial (fogueira + saco de dormir)
       if (vp.acampamento) {
         const rawX = LADO_PX * 0.5 + (vp.acampamento.mundoX - vp.mundoX) * esc;
         const rawY = LADO_PX * 0.5 + (vp.acampamento.mundoZ - vp.mundoZ) * esc;
