@@ -57,6 +57,7 @@ export function MapaExpandido({
   onRemoverMarcador,
 }: MapaExpandidoProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const areaMapaRef = useRef<HTMLDivElement | null>(null);
   const offscreenRef = useRef<HTMLCanvasElement | null>(null);
   const cacheChunksRef = useRef<Map<string, { canvas: HTMLCanvasElement; provisorio: boolean; quadro: number }>>(new Map());
   const quadroRef = useRef(0);
@@ -336,6 +337,28 @@ export function MapaExpandido({
     if (aberto) desenhar();
   }, [aberto, desenhar]);
 
+  // Tela cheia: o canvas interno acompanha o tamanho real da área do mapa (nítido em qualquer resolução).
+  useEffect(() => {
+    if (!aberto) return;
+    const area = areaMapaRef.current;
+    const canvas = canvasRef.current;
+    if (!area || !canvas) return;
+    const ajustar = () => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = Math.max(1, Math.round(area.clientWidth * dpr));
+      const h = Math.max(1, Math.round(area.clientHeight * dpr));
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      desenhar();
+    };
+    ajustar();
+    const observador = new ResizeObserver(ajustar);
+    observador.observe(area);
+    return () => observador.disconnect();
+  }, [aberto, desenhar]);
+
   if (!aberto) return null;
 
   const telaParaMundo = (clientX: number, clientY: number): [number, number] | null => {
@@ -366,18 +389,18 @@ export function MapaExpandido({
 
   return (
     <div
-      className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+      className="pointer-events-auto fixed inset-0 z-50 flex overflow-hidden bg-[#0c141d]"
       onClick={(e) => {
         if (e.target === e.currentTarget) onFechar();
       }}
     >
-      <div className="flex h-[84vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-amber-200/25 bg-[#0c141d] shadow-2xl">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/10 bg-[#091018] px-4 py-3">
+      <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#0c141d]">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200/10 bg-[#091018] px-3 py-1.5">
           <div className="flex items-center gap-2.5">
             <Compass className="h-5 w-5 text-amber-300" />
             <div>
               <h2 className="text-sm font-bold text-amber-100">Mapa do Mundo (Área Explorada)</h2>
-              <p className="text-[11px] text-slate-400">
+              <p className="hidden text-[11px] text-slate-400 md:block">
                 Arraste para mover • Roda do mouse para zoom • Botão direito ou Marcar Ponto para criar marcador
               </p>
             </div>
@@ -425,7 +448,7 @@ export function MapaExpandido({
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-          <div className="relative flex-1 bg-[#070c12]">
+          <div ref={areaMapaRef} className="relative min-h-0 flex-1 overflow-hidden bg-[#070c12]">
             <canvas
               ref={canvasRef}
               width={780}
@@ -527,7 +550,7 @@ export function MapaExpandido({
               </div>
             </div>
 
-            <div className="flex-1 space-y-1.5 overflow-y-auto pr-1">
+            <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden">
               {marcadores.length === 0 ? (
                 <p className="py-4 text-center text-xs text-slate-500">
                   Nenhum marcador salvo. Clique com o botão direito no mapa ou use Marcar Ponto.

@@ -2616,9 +2616,6 @@ export default function App() {
             tamanhoMapa={mapa?.tamanho ?? 128}
             resolverChunk={resolverChunkMinimap}
             onIrParaTile={(gx, gz) => engineRef.current?.cameraCtrl.irParaTile(gx, gz, false)}
-            onCentralizar={() => engineRef.current?.cameraCtrl.centralizarNaIlha(false)}
-            onZoom={(fator) => engineRef.current?.cameraCtrl.ajustarZoom(fator)}
-            onGirar={(delta) => engineRef.current?.cameraCtrl.girar(delta)}
             marcadores={marcadoresMinimapa}
             onAbrirMapaExpandido={() => setMapaExpandidoAberto(true)}
             celulasExploradas={celulasExploradas}

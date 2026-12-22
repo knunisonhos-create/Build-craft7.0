@@ -7,7 +7,7 @@
  * para evitar re-renders React a 60 FPS.
  */
 
-import { Crosshair, Minus, Plus, RotateCcw, RotateCw, Route } from 'lucide-react';
+import { Maximize2 } from 'lucide-react';
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import { clamp } from '../gen/ruido';
 import type { ViewportMinimap } from '../render/engine';
@@ -40,12 +40,7 @@ interface PropsMinimapa {
   tamanhoMapa: number;
   resolverChunk?: ResolverChunkMinimap;
   onIrParaTile: (gx: number, gz: number) => void;
-  onCentralizar: () => void;
-  onZoom: (fator: number) => void;
-  onGirar: (deltaRad: number) => void;
   marcadores?: MarcadoresMinimapa;
-  mostrarTrajetoria?: boolean;
-  onAlternarTrajetoria?: () => void;
   onAbrirMapaExpandido?: () => void;
   celulasExploradas?: Set<string>;
   marcadoresCustom?: MarcadorMapa[];
@@ -67,12 +62,7 @@ export const Minimapa = forwardRef<HandleMinimapa, PropsMinimapa>(function Minim
     tamanhoMapa,
     resolverChunk,
     onIrParaTile,
-    onCentralizar,
-    onZoom,
-    onGirar,
     marcadores,
-    mostrarTrajetoria = false,
-    onAlternarTrajetoria,
     onAbrirMapaExpandido,
     celulasExploradas,
     marcadoresCustom,
@@ -90,8 +80,6 @@ export const Minimapa = forwardRef<HandleMinimapa, PropsMinimapa>(function Minim
   resolverChunkRef.current = resolverChunk;
   const marcadoresRef = useRef<MarcadoresMinimapa | undefined>(marcadores);
   marcadoresRef.current = marcadores;
-  const mostrarTrajRef = useRef(mostrarTrajetoria);
-  mostrarTrajRef.current = mostrarTrajetoria;
   const arrastandoRef = useRef(false);
   const celulasExploradasRef = useRef(celulasExploradas);
   const marcadoresCustomRef = useRef(marcadoresCustom);
@@ -530,7 +518,7 @@ export const Minimapa = forwardRef<HandleMinimapa, PropsMinimapa>(function Minim
   useEffect(() => {
     redesenhar();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [marcadores, mostrarTrajetoria]);
+  }, [marcadores]);
 
   useImperativeHandle(ref, () => ({
     atualizarCantos(cantos) {
@@ -585,7 +573,7 @@ export const Minimapa = forwardRef<HandleMinimapa, PropsMinimapa>(function Minim
   };
 
   return (
-    <div className="pointer-events-auto fixed right-4 bottom-16 z-20 hidden flex-col overflow-hidden rounded-lg border border-slate-200/14 bg-[#0e161e]/96 shadow-xl sm:bottom-4 sm:flex">
+    <div className="pointer-events-auto fixed right-4 bottom-16 z-20 hidden overflow-hidden rounded-lg border border-slate-200/14 bg-[#0e161e]/96 shadow-xl sm:bottom-4 sm:block">
       <canvas
         ref={canvasRef}
         width={LADO_PX}
@@ -613,73 +601,21 @@ export const Minimapa = forwardRef<HandleMinimapa, PropsMinimapa>(function Minim
           }
         }}
       />
-      <div
-        className={`grid items-center border-t border-slate-200/10 bg-[#0b1219] px-1 py-1 ${
-          marcadores?.modoJogo && onAlternarTrajetoria ? 'grid-cols-6' : 'grid-cols-5'
-        }`}
-      >
+      {onAbrirMapaExpandido && (
         <button
           type="button"
-          onClick={() => onZoom(1 / 1.35)}
-          aria-label="Afastar zoom"
-          title="Afastar zoom (-)"
-          className="flex items-center justify-center rounded p-1.5 text-slate-300 hover:bg-[#1b2937] hover:text-white focus-visible:outline-2 focus-visible:outline-[#e7b963]"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            onAbrirMapaExpandido();
+          }}
+          aria-label="Abrir mapa em tela cheia"
+          title="Abrir mapa em tela cheia (M)"
+          className="pointer-events-auto absolute right-1.5 top-1.5 z-10 flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-amber-200/40 bg-[#0b1219]/90 text-amber-200 shadow-md transition-colors hover:border-amber-300 hover:bg-[#1b2937] hover:text-white focus-visible:outline-2 focus-visible:outline-[#e7b963]"
         >
-          <Minus className="h-3.5 w-3.5" />
+          <Maximize2 className="h-3.5 w-3.5" />
         </button>
-        <button
-          type="button"
-          onClick={() => onGirar(-Math.PI / 4)}
-          aria-label="Girar câmera à esquerda"
-          title="Girar câmera (Q ou botão direito)"
-          className="flex items-center justify-center rounded p-1.5 text-slate-300 hover:bg-[#1b2937] hover:text-white focus-visible:outline-2 focus-visible:outline-[#e7b963]"
-        >
-          <RotateCcw className="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={onCentralizar}
-          aria-label="Centralizar no jogador"
-          title="Centralizar no jogador com zoom (Espaço / Home)"
-          className="flex items-center justify-center rounded p-1.5 text-slate-300 hover:bg-[#1b2937] hover:text-white focus-visible:outline-2 focus-visible:outline-[#e7b963]"
-        >
-          <Crosshair className="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={() => onGirar(Math.PI / 4)}
-          aria-label="Girar câmera à direita"
-          title={marcadores?.modoJogo ? 'Girar câmera (R ou botão direito)' : 'Girar câmera (E ou botão direito)'}
-          className="flex items-center justify-center rounded p-1.5 text-slate-300 hover:bg-[#1b2937] hover:text-white focus-visible:outline-2 focus-visible:outline-[#e7b963]"
-        >
-          <RotateCw className="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={() => onZoom(1.35)}
-          aria-label="Aproximar zoom"
-          title="Aproximar zoom (+)"
-          className="flex items-center justify-center rounded p-1.5 text-slate-300 hover:bg-[#1b2937] hover:text-white focus-visible:outline-2 focus-visible:outline-[#e7b963]"
-        >
-          <Plus className="h-3.5 w-3.5" />
-        </button>
-        {marcadores?.modoJogo && onAlternarTrajetoria && (
-          <button
-            type="button"
-            onClick={onAlternarTrajetoria}
-            aria-label={mostrarTrajetoria ? 'Ocultar trajetória do jogador' : 'Exibir trajetória do jogador'}
-            aria-pressed={mostrarTrajetoria}
-            title={mostrarTrajetoria ? 'Ocultar trajetória verde nos tiles' : 'Exibir trajetória verde nos tiles'}
-            className={`flex items-center justify-center rounded p-1.5 transition-colors focus-visible:outline-2 focus-visible:outline-[#e7b963] ${
-              mostrarTrajetoria
-                ? 'bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30'
-                : 'text-slate-300 hover:bg-[#1b2937] hover:text-white'
-            }`}
-          >
-            <Route className="h-3.5 w-3.5" />
-          </button>
-        )}
-      </div>
+      )}
     </div>
   );
 });
