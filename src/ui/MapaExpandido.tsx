@@ -7,6 +7,16 @@ import {
 } from '../jogo/sobrevivenciaLogica';
 import { TAMANHO_CHUNK } from '../tipos';
 import { chunksVisiveisMapa } from './mapaTerrenoLogica';
+import {
+  PASSO_ZOOM_MAPA_BOTAO,
+  PASSO_ZOOM_MAPA_RODA,
+  ZOOM_MAPA_PCT_MAX,
+  ZOOM_MAPA_PCT_MIN,
+  ZOOM_MAPA_PCT_PADRAO,
+  passoZoomMapa,
+  pxPorTileMapa,
+  rotuloZoomMapa,
+} from './mapaZoomLogica';
 import type { ResolverChunkMinimap } from './Minimapa';
 import type { AreaMapaMissao } from '../jogo/missoesEventoLogica';
 
@@ -63,7 +73,8 @@ export function MapaExpandido({
   const quadroRef = useRef(0);
   const bufChunkRef = useRef<Uint8ClampedArray>(new Uint8ClampedArray(TAMANHO_CHUNK * TAMANHO_CHUNK * 4));
 
-  const [zoom, setZoom] = useState(1.8);
+  /** Zoom exibido em porcentagem, sempre entre 0% (mais afastado) e 40% (mais aproximado). */
+  const [zoomPct, setZoomPct] = useState(ZOOM_MAPA_PCT_PADRAO);
   const [centroX, setCentroX] = useState(jogadorMundoX);
   const [centroZ, setCentroZ] = useState(jogadorMundoZ);
   const [modoMarcar, setModoMarcar] = useState(false);
@@ -140,7 +151,7 @@ export function MapaExpandido({
     ctx.fillStyle = '#070c12';
     ctx.fillRect(0, 0, w, h);
 
-    const pxPorTile = 4.2 * zoom;
+    const pxPorTile = pxPorTileMapa(zoomPct);
     const metadeMapa = tamanhoMapa * 0.5;
     const mundoParaTelaX = (mx: number) => w * 0.5 + (mx - centroX) * pxPorTile;
     const mundoParaTelaY = (mz: number) => h * 0.5 + (mz - centroZ) * pxPorTile;
@@ -154,21 +165,29 @@ export function MapaExpandido({
     const quadro = quadroRef.current;
 
     if (resolverChunk) {
-      const chunks = chunksVisiveisMapa(centroX, centroZ, w, h, pxPorTile);
-      const ladoChunkPx = TAMANHO_CHUNK * pxPorTile;
+      // Só chunks com alguma célula explorada podem aparecer; em afastamentos grandes
+      // (perto de 0%) a área visível cobre o mundo inteiro, então iterar os chunks
+      // explorados é muito mais barato do que varrer todos os chunks visíveis.
       const porChunk = TAMANHO_CHUNK / TAMANHO_CELULA_NEVOA;
+      const exploradosPorChunk = new Set<string>();
+      for (const chave of celulasExploradas) {
+        const sep = chave.indexOf(',');
+        if (sep < 0) continue;
+        const kx = Number(chave.slice(0, sep));
+        const kz = Number(chave.slice(sep + 1));
+        if (!Number.isFinite(kx) || !Number.isFinite(kz)) continue;
+        exploradosPorChunk.add(String(Math.floor(kx / porChunk)) + ',' + String(Math.floor(kz / porChunk)));
+      }
+      const visiveis = chunksVisiveisMapa(centroX, centroZ, w, h, pxPorTile);
+      const chunks =
+        visiveis.length <= exploradosPorChunk.size
+          ? visiveis.filter(({ cx, cz }) => exploradosPorChunk.has(String(cx) + ',' + String(cz)))
+          : Array.from(exploradosPorChunk, (chave) => {
+              const sep = chave.indexOf(',');
+              return { cx: Number(chave.slice(0, sep)), cz: Number(chave.slice(sep + 1)) };
+            });
+      const ladoChunkPx = TAMANHO_CHUNK * pxPorTile;
       for (const { cx, cz } of chunks) {
-        // Alguma célula explorada neste chunk?
-        let alguma = false;
-        for (let z = 0; z < porChunk && !alguma; z++) {
-          for (let x = 0; x < porChunk; x++) {
-            if (celulasExploradas.has(`${cx * porChunk + x},${cz * porChunk + z}`)) {
-              alguma = true;
-              break;
-            }
-          }
-        }
-        if (!alguma) continue;
         const chunkCanvas = obterChunkCanvasMapa(cx, cz, quadro);
         if (!chunkCanvas) continue;
 
@@ -211,7 +230,9 @@ export function MapaExpandido({
     // Grade sutil
     ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
     ctx.lineWidth = 1;
-    const passoGrade = 32;
+    // Em afastamentos grandes a grade de 32 blocos ficaria menor que 1 px: aumenta o passo.
+    let passoGrade = 32;
+    while (passoGrade * pxPorTile < 6) passoGrade *= 2;
     const gxIni = Math.floor((centroX - w / (2 * pxPorTile)) / passoGrade) * passoGrade;
     const gxFim = centroX + w / (2 * pxPorTile);
     for (let gx = gxIni; gx <= gxFim; gx += passoGrade) {
@@ -329,7 +350,7 @@ export function MapaExpandido({
     marcadores,
     tamanhoMapa,
     vila,
-    zoom,
+    zoomPct,
     resolverChunk,
   ]);
 
@@ -367,7 +388,7 @@ export function MapaExpandido({
     const rect = canvas.getBoundingClientRect();
     const px = ((clientX - rect.left) / rect.width) * canvas.width;
     const py = ((clientY - rect.top) / rect.height) * canvas.height;
-    const pxPorTile = 4.2 * zoom;
+    const pxPorTile = pxPorTileMapa(zoomPct);
     const mx = centroX + (px - canvas.width * 0.5) / pxPorTile;
     const mz = centroZ + (py - canvas.height * 0.5) / pxPorTile;
     return [mx, mz];
@@ -409,19 +430,21 @@ export function MapaExpandido({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setZoom((z) => Math.max(0.4, Number((z / 1.3).toFixed(2))))}
-              className="rounded-lg border border-slate-200/15 bg-slate-800/80 p-1.5 text-slate-200 hover:bg-slate-700"
+              onClick={() => setZoomPct((p) => passoZoomMapa(p, -1, PASSO_ZOOM_MAPA_BOTAO))}
+              disabled={zoomPct <= ZOOM_MAPA_PCT_MIN}
+              className="rounded-lg border border-slate-200/15 bg-slate-800/80 p-1.5 text-slate-200 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
               title="Afastar zoom"
             >
               <Minus className="h-4 w-4" />
             </button>
             <span className="min-w-[46px] text-center text-xs font-semibold text-slate-300">
-              {Math.round(zoom * 100)}%
+              {rotuloZoomMapa(zoomPct)}
             </span>
             <button
               type="button"
-              onClick={() => setZoom((z) => Math.min(6.0, Number((z * 1.3).toFixed(2))))}
-              className="rounded-lg border border-slate-200/15 bg-slate-800/80 p-1.5 text-slate-200 hover:bg-slate-700"
+              onClick={() => setZoomPct((p) => passoZoomMapa(p, 1, PASSO_ZOOM_MAPA_BOTAO))}
+              disabled={zoomPct >= ZOOM_MAPA_PCT_MAX}
+              className="rounded-lg border border-slate-200/15 bg-slate-800/80 p-1.5 text-slate-200 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
               title="Aproximar zoom"
             >
               <Plus className="h-4 w-4" />
@@ -461,8 +484,8 @@ export function MapaExpandido({
               }}
               onWheel={(e) => {
                 e.preventDefault();
-                const fator = e.deltaY < 0 ? 1.18 : 1 / 1.18;
-                setZoom((z) => Math.max(0.4, Math.min(6.0, Number((z * fator).toFixed(3)))));
+                const direcao = e.deltaY < 0 ? 1 : -1;
+                setZoomPct((p) => passoZoomMapa(p, direcao, PASSO_ZOOM_MAPA_RODA));
               }}
               onPointerDown={(e) => {
                 if (e.button !== 0) return;
@@ -482,7 +505,7 @@ export function MapaExpandido({
                 const rect = canvas.getBoundingClientRect();
                 const escalaX = canvas.width / Math.max(1, rect.width);
                 const escalaY = canvas.height / Math.max(1, rect.height);
-                const pxPorTile = 4.2 * zoom;
+                const pxPorTile = pxPorTileMapa(zoomPct);
                 setCentroX((cx) => cx - (dx * escalaX) / pxPorTile);
                 setCentroZ((cz) => cz - (dy * escalaY) / pxPorTile);
               }}
