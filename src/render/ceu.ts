@@ -21,6 +21,13 @@ import {
   deformarVerticeNuvemLowPoly,
   gerarNuvensLowPoly,
 } from './ceuLogica';
+import {
+  BRILHO_CORPO_LUA,
+  OPACIDADE_HALO_LUA,
+  OPACIDADE_MOLDURA_LUA,
+  TAMANHO_TEXTURA_LUA,
+  gerarPixelsTexturaLua,
+} from './luaTextura';
 
 interface EstadoLuzHora {
   corSol: THREE.Color;
@@ -315,6 +322,7 @@ export class ControladorCeuELuz {
   private readonly grupoLua = new THREE.Group();
   private readonly matLuaBorda: THREE.MeshBasicMaterial;
   private readonly matLua: THREE.MeshBasicMaterial;
+  private readonly texturaLua: THREE.DataTexture;
   private readonly matLuaHalo: THREE.ShaderMaterial;
 
   private readonly blocosNuvem: BlocoNuvemLowPoly[];
@@ -436,10 +444,10 @@ export class ControladorCeuELuz {
     this.grupoSol.add(this.meshSolNucleo);
     this.grupoCeu.add(this.grupoSol);
 
-    // Lua hexagonal noturna com moldura azulada e núcleo luminoso
+    // Lua noturna: disco redondo com textura lunar, moldura hexagonal discreta e halo suave reduzido
     this.matLuaHalo = new THREE.ShaderMaterial({
       uniforms: {
-        uCor: { value: new THREE.Color('#9ac8ff') },
+        uCor: { value: new THREE.Color('#7f9fd0') },
         uOpacidade: { value: 0 },
       },
       vertexShader: VERTEX_HALO_ASTRO,
@@ -454,7 +462,7 @@ export class ControladorCeuELuz {
     this.grupoLua.add(meshLuaHalo);
 
     this.matLuaBorda = new THREE.MeshBasicMaterial({
-      color: new THREE.Color('#9ac8ff'),
+      color: new THREE.Color('#7f96b8'),
       transparent: true,
       opacity: 0,
       depthWrite: false,
@@ -465,14 +473,29 @@ export class ControladorCeuELuz {
     meshLuaBorda.renderOrder = -8;
     this.grupoLua.add(meshLuaBorda);
 
+    // Textura lunar procedural (mares de basalto, crateras com borda clara/sombra, tons prata)
+    this.texturaLua = new THREE.DataTexture(
+      gerarPixelsTexturaLua(TAMANHO_TEXTURA_LUA),
+      TAMANHO_TEXTURA_LUA,
+      TAMANHO_TEXTURA_LUA,
+      THREE.RGBAFormat,
+    );
+    this.texturaLua.colorSpace = THREE.SRGBColorSpace;
+    this.texturaLua.magFilter = THREE.LinearFilter;
+    this.texturaLua.minFilter = THREE.LinearMipmapLinearFilter;
+    this.texturaLua.generateMipmaps = true;
+    this.texturaLua.needsUpdate = true;
+
+    // Corpo da lua: disco redondo texturizado com brilho contido (sem estourar em branco)
     this.matLua = new THREE.MeshBasicMaterial({
-      color: new THREE.Color('#f2f8ff').multiplyScalar(1.32),
+      map: this.texturaLua,
+      color: new THREE.Color('#dfe4ec').multiplyScalar(BRILHO_CORPO_LUA),
       transparent: true,
       opacity: 0,
       depthWrite: false,
       fog: false,
     });
-    const meshLuaCorpo = new THREE.Mesh(new THREE.CircleGeometry(26, LADOS_HEXAGONO), this.matLua);
+    const meshLuaCorpo = new THREE.Mesh(new THREE.CircleGeometry(33, 48), this.matLua);
     meshLuaCorpo.position.z = 2;
     meshLuaCorpo.renderOrder = -8;
     this.grupoLua.add(meshLuaCorpo);
@@ -677,8 +700,8 @@ export class ControladorCeuELuz {
     const visLua = smoothstep(-0.08, 0.14, this.dirLuaVisual.y) * smoothstep(0.15, 0.78, noite);
     this.grupoLua.visible = visLua > 0.01;
     this.matLua.opacity = visLua;
-    this.matLuaBorda.opacity = visLua * 0.96;
-    this.matLuaHalo.uniforms.uOpacidade.value = visLua * 0.98;
+    this.matLuaBorda.opacity = visLua * OPACIDADE_MOLDURA_LUA;
+    this.matLuaHalo.uniforms.uOpacidade.value = visLua * OPACIDADE_HALO_LUA;
 
     this.matNuvens.uniforms.uDirSolVisual.value.copy(ehDia ? this.dirSolVisual : this.dirLuaVisual);
     this.matNuvens.uniforms.uCorLuz.value.copy(this.corNuvemLuz);
@@ -780,6 +803,7 @@ export class ControladorCeuELuz {
     this.matLua.dispose();
     this.matLuaBorda.dispose();
     this.matLuaHalo.dispose();
+    this.texturaLua.dispose();
     this.meshNuvens.geometry.dispose();
     this.matNuvens.dispose();
     this.scene.remove(this.grupoCeu);
