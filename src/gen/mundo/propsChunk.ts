@@ -10,6 +10,7 @@ import { LISTA_BIOMAS } from '../../dados/biomas';
 import {
   ehAncoraCelula,
   LISTA_TILES,
+  biomaPermiteCacto,
   obterClusterEspecial,
   propInstanciaVisivel,
 } from '../../dados/tiles';
@@ -277,7 +278,9 @@ export function gerarPropsChunk(
 
       // 1) Verifica se (gx, gz) faz parte de um ponto especial 15×15 de recurso concentrado
       const candidatoRocha = !temAgua && hLajes > 0 && ehCandidatoRochaGrande(gx, gz, bIdx, seedNum);
-      const cluster = !temAgua && hLajes > 0 ? obterClusterEspecial(gx, gz, seedNum, bIdx) : null;
+      let cluster = !temAgua && hLajes > 0 ? obterClusterEspecial(gx, gz, seedNum, bIdx) : null;
+      // Cactos só existem em biomas áridos (deserto, cânion, chapada, salar)
+      if (cluster && cluster.prop === 'cacto' && !biomaPermiteCacto(bIdx)) cluster = null;
       // Dentro de um ponto especial, o candidato a rocha grande que não recebeu objeto do cluster
       // segue para a etapa de mineração (senão a maioria dos candidatos era descartada).
       let pularClusterRocha = false;
@@ -418,6 +421,8 @@ export function gerarPropsChunk(
 
       // 2) Fora de cluster especial: todos os recursos seguem o espaçamento N×N das árvores
       if (!def.prop || !def.densidadeProp) continue;
+      // Tiles de cacto que vazam para biomas vizinhos não áridos (bordas) não geram cacto 3D
+      if (def.prop === 'cacto' && !biomaPermiteCacto(bIdx)) continue;
 
       const ehArvore = TIPOS_ARVORE_EXATA.has(def.prop);
 
